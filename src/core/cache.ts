@@ -119,7 +119,7 @@ export class FileCache<T> {
     let totalSize = 0;
     const entries = Array.from(this.index.entries()).sort((a, b) => a[1].createdAt - b[1].createdAt);
 
-    for (const [key, _entry] of entries) {
+    for (const [key] of entries) {
       const filePath = join(this.cacheDir, `${this.hashKey(key)}.json`);
       try {
         const stats = await stat(filePath);

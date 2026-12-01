@@ -113,6 +113,7 @@ export class NixIndexer {
     ];
 
     for (const _modulePath of knownModules) {
+  void _modulePath;
       // Parse module file for options
       // This is a placeholder for actual implementation
     }

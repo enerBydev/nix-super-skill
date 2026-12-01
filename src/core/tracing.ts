@@ -12,7 +12,7 @@ try {
   SpanStatusCode = otel.SpanStatusCode;
   tracer = traceApi.getTracer("nix-super-skill");
   otelAvailable = true;
-} catch (e) {
+} catch {
   // OpenTelemetry not available
   otelAvailable = false;
 }
@@ -43,7 +43,7 @@ export function initTracing(serviceName: string = "nix-super-skill"): void {
     void resources;
     void semanticConventions;
     void pinoInstrumentation;
-  } catch (e) {
+  } catch {
     // Failed to initialize, disable tracing
     otelAvailable = false;
   }
