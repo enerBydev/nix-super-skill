@@ -1,0 +1,49 @@
+# devenv.yaml for Go microservice
+version: 1
+
+languages:
+  go:
+    version: "1.22"
+
+packages:
+  - go
+  - git
+  - docker
+
+services:
+  postgres:
+    command: "postgres"
+    healthcheck:
+      command: "pg_isready"
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  redis:
+    command: "redis-server"
+    healthcheck:
+      command: "redis-cli ping"
+      interval: 5s
+  rabbitmq:
+    command: "rabbitmq-server"
+    healthcheck:
+      command: "rabbitmqctl status"
+      interval: 5s
+
+env:
+  DATABASE_URL: "postgresql://postgres@localhost:5432/myapp"
+  REDIS_URL: "redis://localhost:6379"
+  RABBITMQ_URL: "amqp://guest:guest@localhost:5672"
+  GOFLAGS: "-mod=mod"
+
+enterShell: |
+  echo "Welcome to the Go microservice project!"
+  echo "Run 'devenv up' to start services"
+  echo "Run 'go run main.go' to start the service"
+  echo "Run 'go test ./...' to run tests"
+
+hooks:
+  pre-commit:
+    commands:
+      - "gofmt -l ."
+      - "go vet ./..."
+      - "go test ./..."

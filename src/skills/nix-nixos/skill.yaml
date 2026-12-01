@@ -1,0 +1,17 @@
+name: "nix-nixos"
+version: "0.1.0"
+description: "NixOS system configuration: rebuild, options, modules, hardware, tests"
+tools:
+  - "nix.nixos.rebuild"
+  - "nix.nixos.option"
+  - "nix.nixos.module.gen"
+  - "nix.nixos.hardware"
+  - "nix.nixos.test"
+knowledge:
+  - "module-patterns.md"
+  - "secrets-management.md"
+  - "imperative-vs-declarative.md"
+  - "migration-guides.md"
+config:
+  nixosBinary: "nixos-rebuild"
+  maxBuildTime: 600000

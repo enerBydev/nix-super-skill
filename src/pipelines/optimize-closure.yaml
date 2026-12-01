@@ -1,0 +1,57 @@
+name: "optimize-closure"
+description: "Analyze and reduce Nix store closure size"
+version: "1.0.0"
+
+params:
+  - name: "flakePath"
+    type: "string"
+    required: true
+    description: "Path to flake to analyze"
+  - name: "targetSize"
+    type: "string"
+    required: false
+    description: "Target closure size (e.g., 500M)"
+
+steps:
+  - id: "analyze_closure"
+    tool: "nix.eval"
+    params:
+      expression: "builtins.toJSON (import ./pkgs/closure-size.nix)"
+      file: "{{flakePath}}"
+    description: "Analyze current closure size and composition"
+
+  - id: "find_large_packages"
+    tool: "nix.eval"
+    params:
+      expression: "builtins.filter (p: p.size > 50000000) (builtins.attrValues pkgs)"
+      file: "{{flakePath}}"
+    description: "Find packages larger than 50MB"
+
+  - id: "suggest_alternatives"
+    tool: "nix.knowledge.query"
+    params:
+      question: "How to reduce Nix closure size for large packages"
+      type: "pattern"
+      limit: 10
+    description: "Query for optimization strategies"
+
+  - id: "generate_report"
+    tool: "nix.eval"
+    params:
+      expression: |
+        let
+          large = (import ./pkgs/large-packages.nix);
+          alternatives = (import ./pkgs/alternatives.nix);
+        in {
+          totalSize = builtins.foldl' (acc: p: acc + p.size) 0 large;
+          packageCount = builtins.length large;
+          recommendations = alternatives;
+        }
+      file: "{{flakePath}}"
+    description: "Generate optimization report"
+
+outputs:
+  closureInfo: "analyze_closure.data"
+  largePackages: "find_large_packages.data"
+  alternatives: "suggest_alternatives.data"
+  report: "generate_report.data"

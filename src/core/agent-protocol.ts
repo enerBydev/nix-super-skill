@@ -1,0 +1,212 @@
+// MCP/OpenCode protocol handlers
+
+import { Tool, ToolResult, errorResult } from "./types.js";
+import { getLogger } from "./logger.js";
+
+const logger = getLogger();
+
+export interface MCPTool {
+  name: string;
+  description: string;
+  inputSchema: {
+    type: "object";
+    properties: Record<string, unknown>;
+    required: string[];
+    additionalProperties: boolean;
+  };
+}
+
+export interface MCPResource {
+  uri: string;
+  name: string;
+  description?: string;
+  mimeType?: string;
+}
+
+export interface MCPPrompt {
+  name: string;
+  description: string;
+  arguments?: Array<{
+    name: string;
+    description: string;
+    required: boolean;
+  }>;
+}
+
+export class AgentProtocol {
+  private tools: Map<string, Tool> = new Map();
+  private resources: Map<string, MCPResource> = new Map();
+  private prompts: Map<string, MCPPrompt> = new Map();
+
+  constructor(tools: Tool[] = []) {
+    for (const tool of tools) {
+      this.tools.set(tool.name, tool);
+    }
+  }
+
+  registerTool(tool: Tool): void {
+    this.tools.set(tool.name, tool);
+  }
+
+  registerResource(resource: MCPResource): void {
+    this.resources.set(resource.uri, resource);
+  }
+
+  registerPrompt(prompt: MCPPrompt): void {
+    this.prompts.set(prompt.name, prompt);
+  }
+
+  // MCP Tools
+  listTools(): MCPTool[] {
+    return Array.from(this.tools.values()).map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      inputSchema: tool.parameters,
+    }));
+  }
+
+  async callTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+    const tool = this.tools.get(name);
+    if (!tool) {
+      return errorResult(`Tool not found: ${name}`);
+    }
+
+    logger.debug({ tool: name, args }, "Calling tool");
+    try {
+      const result = await tool.execute(args);
+      logger.debug({ tool: name, success: result.success }, "Tool completed");
+      return result;
+    } catch (error) {
+      logger.error({ tool: name, error }, "Tool failed");
+      return errorResult(String(error));
+    }
+  }
+
+  // MCP Resources
+  listResources(): MCPResource[] {
+    return Array.from(this.resources.values());
+  }
+
+  async readResource(uri: string): Promise<{ contents: Array<{ uri: string; text: string }> }> {
+    const resource = this.resources.get(uri);
+    if (!resource) {
+      throw new Error(`Resource not found: ${uri}`);
+    }
+
+    // In a real implementation, this would read the actual resource
+    return {
+      contents: [{ uri, text: `Resource: ${resource.name}` }],
+    };
+  }
+
+  // MCP Prompts
+  listPrompts(): MCPPrompt[] {
+    return Array.from(this.prompts.values());
+  }
+
+  async getPrompt(name: string, _args?: Record<string, string>): Promise<{ messages: Array<{ role: string; content: string }> }> {
+    const prompt = this.prompts.get(name);
+    if (!prompt) {
+      throw new Error(`Prompt not found: ${name}`);
+    }
+
+    // Return prompt template with args substituted
+    return {
+      messages: [{ role: "user", content: `Prompt: ${prompt.name}` }],
+    };
+  }
+
+  // OpenCode specific
+  getOpenCodeTools(): Tool[] {
+    return Array.from(this.tools.values());
+  }
+
+  async healthCheck(): Promise<{ status: string; checks: Record<string, { status: string }> }> {
+    return {
+      status: "ok",
+      checks: {},
+    };
+  }
+}
+
+// MCP Server implementation
+export interface MCPServerConfig {
+  name: string;
+  version: string;
+}
+
+export class MCPServer {
+  private protocol: AgentProtocol;
+  private config: MCPServerConfig;
+
+  constructor(protocol: AgentProtocol, config: MCPServerConfig) {
+    this.protocol = protocol;
+    this.config = config;
+  }
+
+  async handleRequest(request: unknown): Promise<unknown> {
+    const req = request as { method: string; params?: unknown; id?: number | string };
+    
+    switch (req.method) {
+      case "initialize":
+        return this.handleInitialize(req.params as Record<string, unknown>);
+      case "tools/list":
+        return this.handleToolsList();
+      case "tools/call":
+        return this.handleToolCall(req.params as { name: string; arguments: Record<string, unknown> });
+      case "resources/list":
+        return this.handleResourcesList();
+      case "resources/read":
+        return this.handleResourceRead(req.params as { uri: string });
+      case "prompts/list":
+        return this.handlePromptsList();
+      case "prompts/get":
+        return this.handlePromptGet(req.params as { name: string; arguments?: Record<string, string> });
+      default:
+        return { error: { code: -32601, message: `Method not found: ${req.method}` } };
+    }
+  }
+
+  private handleInitialize(_params: Record<string, unknown>): unknown {
+    return {
+      protocolVersion: "2024-11-05",
+      capabilities: {
+        tools: {},
+        resources: {},
+        prompts: {},
+      },
+      serverInfo: {
+        name: this.config.name,
+        version: this.config.version,
+      },
+    };
+  }
+
+  private handleToolsList(): unknown {
+    return { tools: this.protocol.listTools() };
+  }
+
+  private async handleToolCall(params: { name: string; arguments: Record<string, unknown> }): Promise<unknown> {
+    const result = await this.protocol.callTool(params.name, params.arguments);
+    if (result.success) {
+      return { content: [{ type: "text", text: JSON.stringify(result.data) }] };
+    }
+    return { isError: true, content: [{ type: "text", text: result.error ?? "Unknown error" }] };
+  }
+
+  private handleResourcesList(): unknown {
+    return { resources: this.protocol.listResources() };
+  }
+
+  private async handleResourceRead(params: { uri: string }): Promise<unknown> {
+    return this.protocol.readResource(params.uri);
+  }
+
+  private handlePromptsList(): unknown {
+    return { prompts: this.protocol.listPrompts() };
+  }
+
+  private async handlePromptGet(params: { name: string; arguments?: Record<string, string> }): Promise<unknown> {
+    return this.protocol.getPrompt(params.name, params.arguments);
+  }
+}

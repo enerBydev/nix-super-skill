@@ -1,0 +1,97 @@
+name: "nix-super-skill"
+version: "0.1.0"
+description: "Active Nix knowledge pipeline for AI agents - flakes, devenv, NixOS, Home Manager"
+author: "Nix Community"
+license: "MIT"
+repository: "https://github.com/enerBydev/nix-super-skill"
+
+capabilities:
+  - "nix-language"
+  - "nix-flakes"
+  - "nix-devenv"
+  - "nix-nixos"
+  - "nix-home-manager"
+  - "nix-packages"
+  - "nix-debugging"
+  - "nix-ci-cd"
+  - "nix-migration"
+
+dependencies:
+  - "nix-core@^0.1.0"
+  - "nix-flakes@^0.1.0"
+  - "nix-devenv@^0.1.0"
+  - "nix-nixos@^0.1.0"
+  - "nix-home-manager@^0.1.0"
+
+tools:
+  # Core
+  - "nix.eval"
+  - "nix.build"
+  - "nix.run"
+  - "nix.search"
+  - "nix.option"
+  - "nix.doctor"
+  
+  # Flakes
+  - "nix.flake.init"
+  - "nix.flake.show"
+  - "nix.flake.check"
+  - "nix.flake.update"
+  - "nix.flake.template"
+  
+  # Devenv
+  - "nix.devenv.up"
+  - "nix.devenv.shell"
+  - "nix.devenv.generate"
+  - "nix.devenv.validate"
+  - "nix.devenv.export"
+  
+  # Knowledge Graph
+  - "nix.knowledge.query"
+  - "nix.knowledge.graph"
+  - "nix.knowledge.example"
+  
+  # Pipelines
+  - "nix.pipeline.run"
+  - "nix.pipeline.list"
+
+hooks:
+  on_load: "integrations/opencode/index.ts#createOpenCodeSkill"
+  on_unload: "integrations/opencode/index.ts#shutdown"
+  pre_tool: "integrations/opencode/opencode-tools.ts#preToolHook"
+  post_tool: "integrations/opencode/opencode-tools.ts#postToolHook"
+
+config:
+  work_dir: "~/.cache/nix-super-skill"
+  nixpkgs_path: "~/.cache/nix-super-skill/nixpkgs"
+  
+  embeddings_model: "nomic-embed-text"
+  vector_db: "sqlite-vec"
+  graph_db: "kuzu"
+  
+  auto_update: true
+  update_interval: "24h"
+  nixpkgs_channels:
+    - "nixos-unstable"
+    - "nixos-24.11"
+  
+  nix_binary: "nix"
+  nix_experimental_features: ["flakes", "nix-command", "ca-derivations"]
+  sandbox: true
+  max_build_time: 300000
+  
+  cache_ttl: "7d"
+  max_cache_size: "2GB"
+
+integrations:
+  opencode:
+    tools_namespace: "nix"
+    hooks_enabled: true
+  claudecode:
+    slash_commands_prefix: "nix:"
+    mcp_server: true
+  codex:
+    tools_namespace: "nix"
+  generic_mcp:
+    transport: "stdio"
+    capabilities: ["tools", "resources", "prompts"]

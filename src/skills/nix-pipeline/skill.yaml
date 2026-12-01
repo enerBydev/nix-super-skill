@@ -1,0 +1,10 @@
+name: "nix-pipeline"
+version: "0.1.0"
+description: "Pipeline execution: run and list Nix pipelines"
+tools:
+  - "nix.pipeline.run"
+  - "nix.pipeline.list"
+knowledge:
+  - "pipeline-reference.md"
+config:
+  defaultPipelineDir: "pipelines"

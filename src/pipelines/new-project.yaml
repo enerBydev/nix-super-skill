@@ -1,0 +1,55 @@
+name: "new-project"
+description: "Create new project with flake + devenv from scratch"
+version: "1.0.0"
+
+params:
+  - name: "language"
+    type: "string"
+    required: true
+    description: "Programming language (rust, python, nodejs, go, haskell, zig)"
+  - name: "framework"
+    type: "string"
+    required: false
+    description: "Framework (optional)"
+  - name: "projectName"
+    type: "string"
+    required: true
+    description: "Project name"
+  - name: "useNixosModule"
+    type: "boolean"
+    default: false
+    description: "Include NixOS module for production deployment"
+
+steps:
+  - id: "init_flake"
+    tool: "nix.flake.init"
+    params:
+      template: "github:nix-super-skill/templates#{{language}}-app"
+      targetDir: "./{{projectName}}"
+    description: "Initialize flake from template"
+
+  - id: "generate_devenv"
+    tool: "nix.devenv.generate"
+    params:
+      projectDir: "./{{projectName}}"
+      language: "{{language}}"
+      framework: "{{framework}}"
+      services: "{{#if useNixosModule}}[postgresql, redis]{{else}}[]{{/if}}"
+    description: "Generate devenv.yaml configuration"
+
+  - id: "validate"
+    tool: "nix.devenv.validate"
+    params:
+      projectDir: "./{{projectName}}"
+    description: "Validate devenv configuration"
+
+  - id: "first_build"
+    tool: "nix.build"
+    params:
+      path: "./{{projectName}}"
+    description: "Build project to verify it compiles"
+
+outputs:
+  projectDir: "init_flake.targetDir"
+  flakePath: "init_flake.targetDir/flake.nix"
+  devenvPath: "generate_devenv.projectDir/devenv.yaml"

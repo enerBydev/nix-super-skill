@@ -1,0 +1,48 @@
+name: "debug-build"
+description: "Analyze failed build and provide diagnostic report"
+version: "1.0.0"
+
+params:
+  - name: "buildPath"
+    type: "string"
+    required: true
+    description: "Path to project with failing build"
+  - name: "errorLog"
+    type: "string"
+    required: true
+    description: "Build error log output"
+
+steps:
+  - id: "parse_error"
+    tool: "nix.eval"
+    params:
+      expression: "''{{errorLog}}''"
+    description: "Parse error log for key patterns"
+
+  - id: "check_deps"
+    tool: "nix.eval"
+    params:
+      file: "{{buildPath}}/flake.nix"
+      expression: "inputs"
+    description: "Check flake inputs for version conflicts"
+
+  - id: "check_nixpkgs_version"
+    tool: "nix.eval"
+    params:
+      file: "{{buildPath}}/flake.nix"
+      expression: "inputs.nixpkgs"
+    description: "Check nixpkgs version in use"
+
+  - id: "suggest_fixes"
+    tool: "nix.knowledge.query"
+    params:
+      question: "How to fix Nix build error: {{errorLog}}"
+      type: "pattern"
+      limit: 5
+    description: "Query knowledge graph for similar errors and fixes"
+
+outputs:
+  errorAnalysis: "parse_error.data"
+  dependencies: "check_deps.data"
+  nixpkgsInfo: "check_nixpkgs_version.data"
+  suggestedFixes: "suggest_fixes.data"

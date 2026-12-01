@@ -1,0 +1,22 @@
+name: "nix-devenv"
+version: "0.1.0"
+description: "Devenv environment management: up, shell, generate, validate, export"
+tools:
+  - "nix.devenv.up"
+  - "nix.devenv.shell"
+  - "nix.devenv.generate"
+  - "nix.devenv.validate"
+  - "nix.devenv.export"
+knowledge:
+  - "devenv-modules.md"
+  - "process-compose.md"
+  - "env-vars.md"
+  - "integration.md"
+examples:
+  - "nodejs-react"
+  - "python-django"
+  - "go-microservice"
+  - "rust-actix"
+config:
+  devenvBinary: "devenv"
+  composeBinary: "process-compose"

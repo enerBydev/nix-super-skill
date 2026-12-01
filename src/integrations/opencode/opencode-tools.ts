@@ -1,0 +1,80 @@
+// OpenCode tools namespace registration
+
+import { Tool } from "../../core/types.js";
+import { NixExecutor } from "../../core/nix-executor.js";
+import { KnowledgeGraph } from "../../core/knowledge-graph.js";
+import { PipelineEngine } from "../../core/pipeline-engine.js";
+
+// Import tool creators
+import { createNixEvalTool } from "../../skills/nix-core/tools/nix-eval.js";
+import { createNixBuildTool } from "../../skills/nix-core/tools/nix-build.js";
+import { createNixRunTool } from "../../skills/nix-core/tools/nix-run.js";
+import { createNixSearchTool } from "../../skills/nix-core/tools/nix-search.js";
+import { createNixOptionTool } from "../../skills/nix-core/tools/nix-option.js";
+import { createNixDoctorTool } from "../../skills/nix-core/tools/nix-doctor.js";
+import { createFlakeInitTool } from "../../skills/nix-flakes/tools/flake-init.js";
+import { createFlakeShowTool } from "../../skills/nix-flakes/tools/flake-show.js";
+import { createFlakeCheckTool } from "../../skills/nix-flakes/tools/flake-check.js";
+import { createFlakeUpdateTool } from "../../skills/nix-flakes/tools/flake-update.js";
+import { createFlakeTemplateTool } from "../../skills/nix-flakes/tools/flake-template.js";
+import { createDevenvUpTool } from "../../skills/nix-devenv/tools/devenv-up.js";
+import { createDevenvShellTool } from "../../skills/nix-devenv/tools/devenv-shell.js";
+import { createDevenvGenerateTool } from "../../skills/nix-devenv/tools/devenv-generate.js";
+import { createDevenvValidateTool } from "../../skills/nix-devenv/tools/devenv-validate.js";
+import { createDevenvExportTool } from "../../skills/nix-devenv/tools/devenv-export.js";
+import { createKnowledgeQueryTool } from "../../skills/nix-knowledge/tools/knowledge-query.js";
+import { createKnowledgeGraphTool } from "../../skills/nix-knowledge/tools/knowledge-graph.js";
+import { createKnowledgeExamplesTool } from "../../skills/nix-knowledge/tools/knowledge-examples.js";
+import { createPipelineRunTool } from "../../skills/nix-pipeline/tools/pipeline-run.js";
+import { createPipelineListTool } from "../../skills/nix-pipeline/tools/pipeline-list.js";
+
+export function createOpenCodeTools(
+  executor: NixExecutor,
+  knowledgeGraph: KnowledgeGraph,
+  pipelineEngine: PipelineEngine
+): Tool[] {
+  return [
+    // Core Nix tools
+    createNixEvalTool(executor),
+    createNixBuildTool(executor),
+    createNixRunTool(executor),
+    createNixSearchTool(executor),
+    createNixOptionTool(executor),
+    createNixDoctorTool(executor),
+
+    // Flake tools
+    createFlakeInitTool(executor),
+    createFlakeShowTool(executor),
+    createFlakeCheckTool(executor),
+    createFlakeUpdateTool(executor),
+    createFlakeTemplateTool(),
+
+    // Devenv tools
+    createDevenvUpTool(executor),
+    createDevenvShellTool(executor),
+    createDevenvGenerateTool(),
+    createDevenvValidateTool(executor),
+    createDevenvExportTool(executor),
+
+    // Knowledge Graph tools
+    createKnowledgeQueryTool(knowledgeGraph),
+    createKnowledgeGraphTool(knowledgeGraph),
+    createKnowledgeExamplesTool(knowledgeGraph),
+
+    // Pipeline tools
+    createPipelineRunTool(pipelineEngine),
+    createPipelineListTool(pipelineEngine),
+  ];
+}
+
+// Hook for pre-tool execution
+export async function preToolHook(toolName: string, _args: Record<string, unknown>): Promise<void> {
+  // Log tool invocation
+  console.debug(`[nix] Pre-tool: ${toolName}`);
+}
+
+// Hook for post-tool execution
+export async function postToolHook(toolName: string, _args: Record<string, unknown>, result: any): Promise<void> {
+  // Log tool completion
+  console.debug(`[nix] Post-tool: ${toolName}`, { success: result?.success });
+}

@@ -1,0 +1,37 @@
+name: Publish to OpenCode Registry
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  publish:
+    name: Publish to OpenCode
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Pack skill
+        run: npm pack
+
+      - name: Install OpenCode CLI
+        run: |
+          curl -fsSL https://opencode.ai/install.sh | bash
+          echo "$HOME/.opencode/bin" >> $GITHUB_PATH
+
+      - name: Publish to OpenCode registry
+        run: opencode skill publish nix-super-skill-*.tgz
+        env:
+          OPENCODE_TOKEN: ${{ secrets.OPENCODE_TOKEN }}

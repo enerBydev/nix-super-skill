@@ -1,0 +1,23 @@
+# Source files
+src/
+tests/
+*.config.*
+tsconfig.json
+eslint.config.js
+vitest.config.ts
+
+# Development
+.git/
+.github/
+.vscode/
+.idea/
+
+# Cache
+.cache/
+*.log
+
+# Nix
+result/
+result-*
+
+# Only publish dist, README, LICENSE

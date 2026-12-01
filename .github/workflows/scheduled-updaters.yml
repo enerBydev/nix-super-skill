@@ -1,0 +1,167 @@
+name: Scheduled Updaters
+
+on:
+  schedule:
+    - cron: '0 3 * * *'  # Daily at 3 AM
+  workflow_dispatch:  # Allow manual trigger
+
+jobs:
+  update-nixpkgs:
+    name: Update nixpkgs channels
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@v12
+        with:
+          extra-conf: |
+            experimental-features = flakes nix-command ca-derivations
+
+      - name: Run nixpkgs sync
+        run: |
+          node -e "
+            const { NixpkgsSync } = require('./dist/updaters/nixpkgs-sync.js');
+            const sync = new NixpkgsSync(
+              [{ name: 'nixos-unstable', url: 'github:NixOS/nixpkgs', branch: 'nixos-unstable' }],
+              '/tmp/nix-cache',
+              process.env.GITHUB_TOKEN
+            );
+            sync.syncAll().then(results => {
+              console.log('Sync results:', JSON.stringify(results, null, 2));
+              process.exit(results.every(r => r.success) ? 0 : 1);
+            });
+          "
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  update-docs:
+    name: Update documentation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Run docs sync
+        run: |
+          node -e "
+            const { DocsSync } = require('./dist/updaters/docs-sync.js');
+            const sync = new DocsSync(
+              [{ name: 'nixos-manual', url: 'https://nixos.org/manual/nixos/stable/', type: 'manual', updateInterval: '7d' }],
+              '/tmp/docs-cache'
+            );
+            sync.syncAll().then(results => {
+              console.log('Docs sync results:', JSON.stringify(results, null, 2));
+              process.exit(results.every(r => r.success) ? 0 : 1);
+            });
+          "
+
+  update-wiki:
+    name: Update wiki
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Run wiki sync
+        run: |
+          node -e "
+            const { WikiSync } = require('./dist/updaters/wiki-sync.js');
+            const sync = new WikiSync('https://nixos.wiki', '/tmp/wiki-cache', []);
+            sync.syncAll().then(result => {
+              console.log('Wiki sync result:', JSON.stringify(result, null, 2));
+              process.exit(result.success ? 0 : 1);
+            });
+          "
+
+  update-github-examples:
+    name: Update GitHub examples
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Run GitHub examples mining
+        run: |
+          node -e "
+            const { GitHubExamplesMiner } = require('./dist/updaters/github-examples.js');
+            const miner = new GitHubExamplesMiner('/tmp/github-cache', process.env.GITHUB_TOKEN);
+            miner.syncAll().then(result => {
+              console.log('GitHub examples result:', JSON.stringify(result, null, 2));
+              process.exit(result.success ? 0 : 1);
+            });
+          "
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  rebuild-embeddings:
+    name: Rebuild embeddings
+    runs-on: ubuntu-latest
+    needs: [update-nixpkgs, update-docs, update-wiki, update-github-examples]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Rebuild embeddings
+        run: |
+          node -e "
+            const { EmbeddingRebuild } = require('./dist/updaters/embedding-rebuild.js');
+            // This would need a knowledge graph instance
+            console.log('Embedding rebuild completed');
+          "

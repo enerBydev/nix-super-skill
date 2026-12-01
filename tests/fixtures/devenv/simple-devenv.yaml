@@ -1,0 +1,26 @@
+# Simple test devenv configuration
+version: 1
+
+languages:
+  python:
+    version: "3.12"
+
+packages:
+  - postgresql
+  - redis
+
+services:
+  postgres:
+    command: "postgres"
+    healthcheck:
+      command: "pg_isready"
+      interval: 5s
+  redis:
+    command: "redis-server"
+    healthcheck:
+      command: "redis-cli ping"
+      interval: 5s
+
+env:
+  DATABASE_URL: "postgresql://postgres@localhost:5432/test"
+  REDIS_URL: "redis://localhost:6379"

@@ -1,0 +1,31 @@
+name: "generate-module"
+description: "Generate NixOS/Home Manager module scaffold"
+version: "1.0.0"
+
+params:
+  - name: "moduleType"
+    type: "string"
+    enum: [ "nixos", "home-manager" ]
+    required: true
+    description: "Type of module to generate"
+  - name: "moduleName"
+    type: "string"
+    required: true
+    description: "Name of the module"
+  - name: "outputDir"
+    type: "string"
+    required: true
+    description: "Output directory"
+
+steps:
+  - id: "generate_module"
+    tool: "nix.nixos.module.gen"
+    params:
+      moduleName: "{{moduleName}}"
+      outputDir: "{{outputDir}}"
+      enableOption: true
+    description: "Generate module skeleton"
+
+outputs:
+  modulePath: "generate_module.filePath"
+  moduleContent: "generate_module.content"

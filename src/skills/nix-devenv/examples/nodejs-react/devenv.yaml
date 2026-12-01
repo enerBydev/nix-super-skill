@@ -1,0 +1,44 @@
+# devenv.yaml for Node.js + React project
+version: 1
+
+languages:
+  nodejs:
+    version: "20"
+    packageManager: "pnpm"
+
+packages:
+  - nodejs
+  - pnpm
+  - git
+
+services:
+  postgres:
+    command: "postgres"
+    healthcheck:
+      command: "pg_isready"
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  redis:
+    command: "redis-server"
+    healthcheck:
+      command: "redis-cli ping"
+      interval: 5s
+
+env:
+  DATABASE_URL: "postgresql://postgres@localhost:5432/myapp"
+  REDIS_URL: "redis://localhost:6379"
+  NODE_ENV: "development"
+  VITE_API_URL: "http://localhost:8000"
+
+enterShell: |
+  echo "Welcome to the Node.js + React project!"
+  echo "Run 'devenv up' to start services"
+  echo "Run 'pnpm dev' to start the frontend"
+  echo "Run 'pnpm --dir backend dev' to start the backend"
+
+hooks:
+  pre-commit:
+    commands:
+      - "pnpm lint"
+      - "pnpm test"

@@ -1,0 +1,106 @@
+import { describe, it, expect } from "vitest";
+import { PipelineEngine } from "../../../src/core/pipeline-engine.js";
+import { Tool, ToolResult, successResult } from "../../../src/core/types.js";
+
+describe("PipelineEngine", () => {
+  let engine: PipelineEngine;
+
+  beforeEach(async () => {
+    const mockTool: Tool = {
+      name: "test.tool",
+      description: "Mock tool",
+      parameters: {
+        type: "object",
+        properties: {
+          value: { type: "string" },
+        },
+        required: ["value"],
+        additionalProperties: false,
+      },
+      execute: async (params: Record<string, unknown>): Promise<ToolResult> => {
+        return successResult({ echoed: params.value });
+      },
+    };
+
+    engine = new PipelineEngine("/tmp", [mockTool]);
+    await engine.loadPipelines("/tmp");
+  });
+
+  it("should list built-in pipelines", () => {
+    const pipelines = engine.listPipelines();
+    expect(pipelines).toContain("new-project");
+    expect(pipelines).toContain("migrate-shell");
+    expect(pipelines).toContain("debug-build");
+  });
+
+  it("should get pipeline definition", () => {
+    const pipeline = engine.getPipeline("new-project");
+    expect(pipeline).toBeDefined();
+    if (pipeline) {
+      expect(pipeline.name).toBe("new-project");
+      expect(pipeline.description).toContain("flake");
+    }
+  });
+
+  it("should return undefined for unknown pipeline", () => {
+    const pipeline = engine.getPipeline("nonexistent");
+    expect(pipeline).toBeUndefined();
+  });
+
+  it("should execute simple pipeline successfully", async () => {
+    // Register a test pipeline directly
+    (engine as any).pipelines.set("test-pipeline", {
+      name: "test-pipeline",
+      description: "Test",
+      version: "1.0.0",
+      params: {
+        value: { type: "string", required: true },
+      },
+      steps: [
+        {
+          id: "step1",
+          tool: "test.tool",
+          params: {
+            value: "{{value}}",
+          },
+        },
+      ],
+      outputs: {},
+    });
+
+    const result = await engine.run({
+      pipeline: "test-pipeline",
+      params: { value: "hello" },
+    });
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.steps[0].success).toBe(true);
+      expect(result.data.steps[0].output).toEqual({ echoed: "hello" });
+    }
+  });
+
+  it("should handle missing required parameter", async () => {
+    const result = await engine.run({
+      pipeline: "new-project",
+      params: {},
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain("Missing required parameter");
+    }
+  });
+
+  it("should handle missing pipeline", async () => {
+    const result = await engine.run({
+      pipeline: "nonexistent",
+      params: {},
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain("Pipeline not found");
+    }
+  });
+});

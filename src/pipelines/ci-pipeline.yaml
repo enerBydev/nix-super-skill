@@ -1,0 +1,28 @@
+name: "ci-pipeline"
+description: "Generate GitHub Actions CI pipeline for Nix project"
+version: "1.0.0"
+
+params:
+  - name: "projectName"
+    type: "string"
+    required: true
+    description: "Project name"
+  - name: "language"
+    type: "string"
+    required: true
+    description: "Programming language"
+  - name: "systems"
+    type: "array"
+    items: { type: "string" }
+    default: [ "x86_64-linux", "aarch64-linux" ]
+    description: "Target systems for CI"
+
+steps:
+  - id: "generate_ci"
+    tool: "nix.eval"
+    params:
+      expression: "builtins.toJSON { projectName = \"{{projectName}}\"; language = \"{{language}}\"; systems = {{#json systems}}; }"
+    description: "Generate CI configuration data"
+
+outputs:
+  ciConfig: "generate_ci.data"

@@ -1,0 +1,40 @@
+name: "migrate-shell"
+description: "Migrate shell.nix to flake + devenv"
+version: "1.0.0"
+
+params:
+  - name: "shellPath"
+    type: "string"
+    required: true
+    description: "Path to shell.nix file"
+  - name: "targetDir"
+    type: "string"
+    required: true
+    description: "Target directory for new flake"
+
+steps:
+  - id: "analyze_shell"
+    tool: "nix.eval"
+    params:
+      file: "{{shellPath}}"
+      expression: "builtins.fromJSON (builtins.toJSON import ./.)"
+    description: "Analyze shell.nix to extract dependencies"
+
+  - id: "init_flake"
+    tool: "nix.flake.init"
+    params:
+      template: "github:nix-super-skill/templates#migrated-project"
+      targetDir: "{{targetDir}}"
+    description: "Initialize new flake with migration template"
+
+  - id: "generate_devenv"
+    tool: "nix.devenv.generate"
+    params:
+      projectDir: "{{targetDir}}"
+      language: "generic"
+    description: "Generate devenv.yaml for migrated project"
+
+outputs:
+  projectDir: "init_flake.targetDir"
+  flakePath: "init_flake.targetDir/flake.nix"
+  devenvPath: "generate_devenv.projectDir/devenv.yaml"

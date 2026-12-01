@@ -1,0 +1,52 @@
+# devenv.yaml for Rust Actix web service
+version: 1
+
+languages:
+  rust:
+    version: "stable"
+    components:
+      - "rust-analyzer"
+      - "clippy"
+      - "rustfmt"
+
+packages:
+  - cargo
+  - rustc
+  - rust-analyzer
+  - postgresql
+  - redis
+  - git
+
+services:
+  postgres:
+    command: "postgres"
+    healthcheck:
+      command: "pg_isready"
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  redis:
+    command: "redis-server"
+    healthcheck:
+      command: "redis-cli ping"
+      interval: 5s
+
+env:
+  DATABASE_URL: "postgresql://postgres@localhost:5432/myapp"
+  REDIS_URL: "redis://localhost:6379"
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  RUST_BACKTRACE: "1"
+
+enterShell: |
+  echo "Welcome to the Rust Actix project!"
+  echo "Run 'devenv up' to start services"
+  echo "Run 'cargo run' to start the server"
+  echo "Run 'cargo test' to run tests"
+  echo "Run 'cargo clippy -- -D warnings' to lint"
+
+hooks:
+  pre-commit:
+    commands:
+      - "cargo fmt --check"
+      - "cargo clippy -- -D warnings"
+      - "cargo test"

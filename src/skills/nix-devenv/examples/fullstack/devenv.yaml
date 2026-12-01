@@ -1,0 +1,57 @@
+# devenv.yaml for Fullstack project (backend + frontend)
+version: 1
+
+languages:
+  rust:
+    version: "stable"
+  nodejs:
+    version: "20"
+    packageManager: "pnpm"
+
+packages:
+  - cargo
+  - rustc
+  - rust-analyzer
+  - nodejs
+  - pnpm
+  - postgresql
+  - redis
+  - git
+
+services:
+  postgres:
+    command: "postgres"
+    healthcheck:
+      command: "pg_isready"
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  redis:
+    command: "redis-server"
+    healthcheck:
+      command: "redis-cli ping"
+      interval: 5s
+
+env:
+  DATABASE_URL: "postgresql://postgres@localhost:5432/myapp"
+  REDIS_URL: "redis://localhost:6379"
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  RUST_BACKTRACE: "1"
+  VITE_API_URL: "http://localhost:8000"
+  NODE_ENV: "development"
+
+enterShell: |
+  echo "Welcome to the Fullstack project!"
+  echo "Run 'devenv up' to start services"
+  echo "Run 'cargo run --manifest-path backend/Cargo.toml' to start backend"
+  echo "Run 'pnpm --dir frontend dev' to start frontend"
+  echo "Run 'cargo test' to run backend tests"
+  echo "Run 'pnpm --dir frontend test' to run frontend tests"
+
+hooks:
+  pre-commit:
+    commands:
+      - "cargo fmt --check --manifest-path backend/Cargo.toml"
+      - "cargo clippy -- -D warnings --manifest-path backend/Cargo.toml"
+      - "pnpm --dir frontend lint"
+      - "pnpm --dir frontend test"

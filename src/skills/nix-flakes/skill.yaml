@@ -1,0 +1,25 @@
+name: "nix-flakes"
+version: "0.1.0"
+description: "Flake management: init, show, check, update, templates"
+tools:
+  - "nix.flake.init"
+  - "nix.flake.show"
+  - "nix.flake.check"
+  - "nix.flake.update"
+  - "nix.flake.lock"
+  - "nix.flake.template"
+knowledge:
+  - "flake-schema.md"
+  - "inputs-patterns.md"
+  - "outputs-modules.md"
+  - "cross-system.md"
+templates:
+  - "rust-app"
+  - "python-pkg"
+  - "nodejs-app"
+  - "go-service"
+  - "haskell-lib"
+  - "nixos-module"
+  - "devenv-project"
+config:
+  templateRegistry: "github:nix-super-skill/templates"

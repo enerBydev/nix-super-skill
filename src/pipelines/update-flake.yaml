@@ -1,0 +1,31 @@
+name: "update-flake"
+description: "Safely update flake inputs and verify with flake check"
+version: "1.0.0"
+
+params:
+  - name: "flakePath"
+    type: "string"
+    required: true
+    description: "Path to flake to update"
+  - name: "inputs"
+    type: "array"
+    items: { type: "string" }
+    description: "Specific inputs to update (default: all)"
+
+steps:
+  - id: "update_inputs"
+    tool: "nix.flake.update"
+    params:
+      flake: "{{flakePath}}"
+      inputs: "{{#if inputs}}{{json inputs}}{{else}}null{{/if}}"
+    description: "Update flake inputs"
+
+  - id: "check_flake"
+    tool: "nix.flake.check"
+    params:
+      flake: "{{flakePath}}"
+    description: "Verify flake after updates"
+
+outputs:
+  updateResult: "update_inputs.data"
+  checkResult: "check_flake.data"

@@ -1,0 +1,14 @@
+name: "nix-home-manager"
+version: "0.1.0"
+description: "Home Manager user configuration: switch, generate, news"
+tools:
+  - "nix.hm.switch"
+  - "nix.hm.generate"
+  - "nix.hm.news"
+knowledge:
+  - "hm-modules.md"
+  - "xdg-integration.md"
+  - "standalone-vs-nixos.md"
+config:
+  homeManagerBinary: "home-manager"
+  maxBuildTime: 300000

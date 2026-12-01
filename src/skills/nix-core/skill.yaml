@@ -1,0 +1,21 @@
+name: "nix-core"
+version: "0.1.0"
+description: "Core Nix operations: eval, build, search, options, doctor"
+tools:
+  - "nix.eval"
+  - "nix.build"
+  - "nix.run"
+  - "nix.search"
+  - "nix.option"
+  - "nix.doctor"
+knowledge:
+  - "language-reference.md"
+  - "builtins.md"
+  - "anti-patterns.md"
+  - "derivation-structure.md"
+prompts:
+  - "debug-derivation.md"
+  - "write-module.md"
+config:
+  nixBinary: "nix"
+  timeout: 300000

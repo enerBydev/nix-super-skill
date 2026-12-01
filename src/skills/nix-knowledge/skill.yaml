@@ -1,0 +1,14 @@
+name: "nix-knowledge"
+version: "0.1.0"
+description: "Knowledge graph queries: semantic search, graph traversal, examples"
+tools:
+  - "nix.knowledge.query"
+  - "nix.knowledge.graph"
+  - "nix.knowledge.example"
+knowledge:
+  - "nix-language-reference.md"
+  - "nixos-options-reference.md"
+  - "home-manager-options-reference.md"
+config:
+  topK: 10
+  graphDepth: 2
