@@ -117,6 +117,18 @@ export class NixExecutor {
     }
   }
 
+  private toErrorResult(error: unknown): ToolResult {
+    if (!(error instanceof NixError)) return this.toErrorResult(error);
+    const truncate = (value?: string): string | undefined => value?.slice(0, 64 * 1024);
+    const stderr = error.stderr?.trim();
+    return errorResult(stderr ? `${error.message}\n${stderr}` : error.message, {
+      code: error.code,
+      exitCode: error.exitCode,
+      stdout: truncate(error.stdout),
+      stderr: truncate(error.stderr),
+    });
+  }
+
   private buildNixConfig(): string {
     const features = this.config.experimentalFeatures.join(" ");
     const sandbox = this.config.sandbox ? "true" : "false";
@@ -159,7 +171,7 @@ export class NixExecutor {
         return successResult(options.json === false ? stdout : JSON.parse(stdout));
       } catch (error) {
         logger.error({ error, args }, "nix eval failed");
-        return errorResult(String(error));
+        return this.toErrorResult(error);
       }
     });
   }
@@ -185,7 +197,7 @@ export class NixExecutor {
         return successResult(data);
       } catch (error) {
         logger.error({ error, args }, "nix build failed");
-        return errorResult(String(error));
+        return this.toErrorResult(error);
       }
     });
   }
@@ -198,7 +210,7 @@ export class NixExecutor {
         return successResult(stdout);
       } catch (error) {
         logger.error({ error, args: nixArgs }, "nix run failed");
-        return errorResult(String(error));
+        return this.toErrorResult(error);
       }
     });
   }
@@ -220,7 +232,7 @@ export class NixExecutor {
         return successResult(Object.fromEntries(entries.slice(0, options.limit ?? entries.length)));
       } catch (error) {
         logger.error({ error, args }, "nix search failed");
-        return errorResult(String(error));
+        return this.toErrorResult(error);
       }
     });
   }
@@ -237,7 +249,7 @@ export class NixExecutor {
         return successResult(stdout.trim());
       } catch (error) {
         logger.error({ error, args }, "nix option failed");
-        return errorResult(String(error));
+        return this.toErrorResult(error);
       }
     });
   }
@@ -254,7 +266,7 @@ export class NixExecutor {
         return successResult(stdout);
       } catch (error) {
         logger.error({ error, args }, "flake init failed");
-        return errorResult(String(error));
+        return this.toErrorResult(error);
       }
     });
   }
@@ -268,7 +280,7 @@ export class NixExecutor {
         return successResult(data);
       } catch (error) {
         logger.error({ error, args }, "flake show failed");
-        return errorResult(String(error));
+        return this.toErrorResult(error);
       }
     });
   }
@@ -284,7 +296,7 @@ export class NixExecutor {
         return successResult([stdout.trim(), stderr.trim()].filter(Boolean).join("\n"));
       } catch (error) {
         logger.error({ error, args }, "flake check failed");
-        return errorResult(String(error));
+        return this.toErrorResult(error);
       }
     });
   }
@@ -300,7 +312,7 @@ export class NixExecutor {
         return successResult([stdout.trim(), stderr.trim()].filter(Boolean).join("\n"));
       } catch (error) {
         logger.error({ error, args }, "flake update failed");
-        return errorResult(String(error));
+        return this.toErrorResult(error);
       }
     });
   }
@@ -314,7 +326,7 @@ export class NixExecutor {
         return successResult(output);
       } catch (error) {
         logger.error({ error, args }, "nix doctor failed");
-        return errorResult(String(error));
+        return this.toErrorResult(error);
       }
     });
   }
@@ -327,7 +339,7 @@ export class NixExecutor {
         return successResult([stdout.trim(), stderr.trim()].filter(Boolean).join("\n"));
       } catch (error) {
         logger.error({ error, args }, "nix gc failed");
-        return errorResult(String(error));
+        return this.toErrorResult(error);
       }
     });
   }

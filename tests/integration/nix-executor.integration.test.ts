@@ -52,7 +52,9 @@ describe("NixExecutor Integration", () => {
     const result = await executor.eval({ expression: "abort \"test error\"" });
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toBeDefined();
+      expect(result.error).toContain("evaluation aborted");
+      expect(result.metadata).toMatchObject({ code: "COMMAND_FAILED", exitCode: 1 });
+      expect(result.metadata?.["stderr"]).toContain("test error");
     }
   });
 
