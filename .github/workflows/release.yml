@@ -32,7 +32,7 @@ jobs:
         run: |
           which nix
           nix --version
-          nix eval --expr '1 + 1'
+          nix --extra-experimental-features 'nix-command flakes' eval --expr '1 + 1'
 
       - name: Build
         run: npm run build
