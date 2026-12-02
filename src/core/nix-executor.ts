@@ -1,6 +1,8 @@
 // Nix CLI wrapper with timeout, output limits, and structured results
 
 import { spawn, SpawnOptions } from "child_process";
+import { mkdir } from "fs/promises";
+import { resolve } from "path";
 import { NixConfig, NixEvalOptions, NixBuildOptions, NixSearchOptions, NixOptionOptions, ToolResult, successResult, errorResult } from "./types.js";
 import { NixError, NixTimeoutError, NixNotFoundError } from "./errors.js";
 import { withSpan } from "./tracing.js";
@@ -232,12 +234,17 @@ export class NixExecutor {
       if (options.noLink) args.push("--no-link");
       if (options.printOutPaths) args.push("--print-out-paths");
 
+      const installable = options.path.startsWith("path:")
+        ? options.path
+        : options.path.startsWith(".") || options.path.startsWith("/")
+          ? `path:${resolve(options.path)}`
+          : options.path;
       if (options.outputs?.length) {
         for (const output of options.outputs) {
-          args.push(`${options.path}^${output}`);
+          args.push(`${installable}^${output}`);
         }
       } else {
-        args.push(options.path);
+        args.push(installable);
       }
 
       try {
@@ -308,9 +315,10 @@ export class NixExecutor {
       if (options.overwrite) {
         return errorResult("overwrite is not supported; choose an empty target directory");
       }
-      const args = ["--extra-experimental-features", "nix-command flakes", "flake", "init", "-t", options.template, "--no-write-lock-file"];
+      const args = ["--extra-experimental-features", "nix-command flakes", "flake", "init", "-t", options.template];
 
       try {
+        await mkdir(options.targetDir, { recursive: true });
         const { stdout } = await this.runCommand(args, { cwd: options.targetDir });
         return successResult(stdout);
       } catch (error) {

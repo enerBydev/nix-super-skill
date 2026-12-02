@@ -5,8 +5,9 @@ version: "1.0.0"
 params:
   - name: "language"
     type: "string"
+    enum: [rust, python, nodejs, go, haskell]
     required: true
-    description: "Programming language (rust, python, nodejs, go, haskell, zig)"
+    description: "Programming language with a registered project template"
   - name: "framework"
     type: "string"
     required: false
@@ -15,6 +16,10 @@ params:
     type: "string"
     required: true
     description: "Project name"
+  - name: "template"
+    type: "string"
+    required: false
+    description: "Optional template reference override, including local paths"
   - name: "useNixosModule"
     type: "boolean"
     default: false
@@ -24,14 +29,14 @@ steps:
   - id: "init_flake"
     tool: "nix.flake.init"
     params:
-      template: "github:nix-super-skill/templates#{{language}}-app"
-      targetDir: "./{{projectName}}"
+      template: "{{#if template}}{{template}}{{else}}github:nix-super-skill/templates#{{#template language}}{{/if}}"
+      targetDir: "{{projectName}}"
     description: "Initialize flake from template"
 
   - id: "generate_devenv"
     tool: "nix.devenv.generate"
     params:
-      projectDir: "./{{projectName}}"
+      projectDir: "{{projectName}}"
       language: "{{language}}"
       framework: "{{framework}}"
       services: "{{#if useNixosModule}}[\"postgresql\", \"redis\"]{{else}}[]{{/if}}"
@@ -40,13 +45,13 @@ steps:
   - id: "validate"
     tool: "nix.devenv.validate"
     params:
-      projectDir: "./{{projectName}}"
+      projectDir: "{{projectName}}"
     description: "Validate devenv configuration"
 
   - id: "first_build"
     tool: "nix.build"
     params:
-      path: "./{{projectName}}"
+      path: "{{projectName}}"
     description: "Build project to verify it compiles"
 
 outputs:
