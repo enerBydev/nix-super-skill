@@ -3,9 +3,16 @@ name: Publish npm Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag to publish or recover
+        required: true
+        type: string
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: release-npm
@@ -37,15 +44,18 @@ jobs:
 
       - name: Verify tag matches package version
         run: |
-          node -e "const pkg = require('./package.json'); if (process.env.GITHUB_REF_NAME !== 'v' + pkg.version) { throw new Error('Tag ' + process.env.GITHUB_REF_NAME + ' does not match package version ' + pkg.version); }"
+          node -e "const pkg = require('./package.json'); const tag = process.env.EXPECTED_TAG; if (tag !== 'v' + pkg.version) { throw new Error('Tag ' + tag + ' does not match package version ' + pkg.version); }"
+        env:
+          EXPECTED_TAG: ${{ inputs.release_tag || github.ref_name }}
 
       - name: Verify project
         run: npm run verify
 
-      - name: Publish to npm
-        run: npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Update npm CLI for Trusted Publishing
+        run: npm install -g npm@latest
+
+      - name: Publish to npm with provenance
+        run: npm publish --access public --provenance
 
       - name: Verify npm publication
         run: |
@@ -57,5 +67,3 @@ jobs:
           done
           echo "npm publication could not be verified"
           exit 1
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

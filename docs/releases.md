@@ -28,11 +28,12 @@ Release PRs use `chore(release): <version>`. The initial configuration proposes 
 
 ## Required checks and review
 
-`main` is protected with required CI checks, one approving review, resolved conversations, linear history, and squash merges. Direct pushes and force-pushes are disabled after the initial repository migration.
+`main` is protected with required CI checks, resolved conversations, linear history, and squash merges. This solo-maintainer repository requires manual PR review but zero additional approvals, since the author cannot approve their own PR. Direct pushes and force-pushes are disabled after the initial repository migration.
 
 ## Secrets
 
-- `NPM_TOKEN` — npm publication.
+- Trusted Publishing/OIDC — npm publication with `--provenance`; no long-lived npm token or OTP is used. Link `enerBydev/nix-super-skill` and `.github/workflows/release.yml` in npm's trusted publisher settings.
+- `NPM_TOKEN` — legacy fallback only; not used by the OIDC workflow.
 - `RELEASE_PLEASE_TOKEN` — recommended PAT with `repo` and `workflow` scopes so release PRs trigger their own CI checks. `GITHUB_TOKEN` is the fallback, but GitHub may suppress CI on bot-created PRs.
 - `OPENCODE_TOKEN` — only needed for a later manual OpenCode Registry publication.
 
