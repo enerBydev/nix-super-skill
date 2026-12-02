@@ -2,6 +2,7 @@
 
 import { readFile, readdir } from "fs/promises";
 import { join } from "path";
+import { createHash } from "node:crypto";
 import { getLogger } from "../core/logger.js";
 import { KnowledgeGraph } from "../core/knowledge-graph.js";
 import { chunkText } from "../core/embedding-pipeline.js";
@@ -37,11 +38,12 @@ export class EmbeddingRebuild {
       try {
         logger.info("Starting embedding rebuild");
         const sources = [join(this.config.cacheDir, "docs"), join(this.config.cacheDir, "wiki")];
+        const seenChunkHashes = new Set<string>();
         let documentsIndexed = 0;
         let chunksIndexed = 0;
 
         for (const sourceDir of sources) {
-          const items = await this.loadItemsFromDir(sourceDir);
+          const items = await this.loadItemsFromDir(sourceDir, seenChunkHashes);
           if (items.length === 0) continue;
           await this.config.knowledgeGraph.indexItems(items);
           documentsIndexed += new Set(items.map((item) => item.metadata["sourceId"])).size;
@@ -65,7 +67,7 @@ export class EmbeddingRebuild {
     });
   }
 
-  private async loadItemsFromDir(dir: string): Promise<KnowledgeItem[]> {
+  private async loadItemsFromDir(dir: string, seenChunkHashes: Set<string>): Promise<KnowledgeItem[]> {
     let files: string[];
     try {
       files = await readdir(dir);
@@ -99,6 +101,9 @@ export class EmbeddingRebuild {
           : {};
 
         chunks.forEach((content, index) => {
+          const hash = createHash("sha256").update(content).digest("hex");
+          if (seenChunkHashes.has(hash)) return;
+          seenChunkHashes.add(hash);
           items.push({
             id: `${sourceId}#chunk-${index}`,
             type,

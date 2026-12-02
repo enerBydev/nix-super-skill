@@ -13,22 +13,32 @@ export interface EmbeddingConfig {
   batchSize: number;
 }
 
-let embedder: any = null;
+const embedders = new Map<string, Promise<any>>();
 
-export function isEmbedderLoaded(): boolean {
-  return embedder !== null;
+export function isEmbedderLoaded(model?: string): boolean {
+  return model ? embedders.has(model) : embedders.size > 0;
 }
 
 export async function getEmbedder(model: string = "nomic-embed-text-v1"): Promise<any> {
-  if (!embedder) {
-    logger.info({ model }, "Loading embedding model...");
-    const { pipeline } = await import("@xenova/transformers");
-    embedder = await pipeline("feature-extraction", `Xenova/${model}`, {
-      quantized: true, // Use quantized for speed
-    });
-    logger.info("Embedding model loaded");
+  let pending = embedders.get(model);
+  if (!pending) {
+    pending = (async () => {
+      logger.info({ model }, "Loading embedding model...");
+      const { pipeline } = await import("@xenova/transformers");
+      const instance = await pipeline("feature-extraction", `Xenova/${model}`, {
+        quantized: true,
+      });
+      logger.info({ model }, "Embedding model loaded");
+      return instance;
+    })();
+    embedders.set(model, pending);
   }
-  return embedder;
+  try {
+    return await pending;
+  } catch (error) {
+    embedders.delete(model);
+    throw error;
+  }
 }
 
 export function chunkText(text: string, chunkSize: number, overlap: number): string[] {

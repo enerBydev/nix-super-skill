@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { chunkText } from "../../../src/core/embedding-pipeline.js";
+import { describe, expect, it, vi } from "vitest";
+import { chunkText, getEmbedder, isEmbedderLoaded } from "../../../src/core/embedding-pipeline.js";
+import { pipeline } from "@xenova/transformers";
 
 describe("chunkText", () => {
   it("splits text with the requested overlap", () => {
@@ -18,5 +19,18 @@ describe("chunkText", () => {
 
   it.each([-1, 4, 5, 1.5])("rejects invalid overlap %s", (overlap) => {
     expect(() => chunkText("abcdef", 4, overlap)).toThrow(RangeError);
+  });
+});
+
+describe("getEmbedder", () => {
+  it("caches one instance per model and reports loaded models", async () => {
+    vi.mocked(pipeline).mockClear();
+    const first = await getEmbedder("test-model-a");
+    expect(await getEmbedder("test-model-a")).toBe(first);
+    const second = await getEmbedder("test-model-b");
+    expect(second).toBeDefined();
+    expect(pipeline).toHaveBeenCalledTimes(2);
+    expect(isEmbedderLoaded("test-model-a")).toBe(true);
+    expect(isEmbedderLoaded("test-model-missing")).toBe(false);
   });
 });

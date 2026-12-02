@@ -52,6 +52,24 @@ describe("EmbeddingRebuild", () => {
     expect(items.every((item) => typeof item.metadata["sourceId"] === "string")).toBe(true);
   });
 
+  it("deduplicates identical chunks across sources", async () => {
+    await mkdir(join(cacheDir, "docs"), { recursive: true });
+    await mkdir(join(cacheDir, "wiki"), { recursive: true });
+    const duplicate = { source: "duplicate", content: "same text" };
+    await writeFile(join(cacheDir, "docs", "one.json"), JSON.stringify(duplicate));
+    await writeFile(join(cacheDir, "wiki", "two.json"), JSON.stringify(duplicate));
+    await writeFile(join(cacheDir, "wiki", "three.json"), JSON.stringify({ source: "other", content: "different text" }));
+
+    const rebuild = new EmbeddingRebuild({
+      knowledgeGraph: { indexItems } as unknown as KnowledgeGraph,
+      cacheDir,
+      batchSize: 2,
+      chunkSize: 100,
+      chunkOverlap: 0,
+    });
+    await expect(rebuild.rebuildAll()).resolves.toEqual({ documentsIndexed: 2, chunksIndexed: 2 });
+  });
+
   it("fails instead of reporting success with no documents", async () => {
     const rebuild = new EmbeddingRebuild({
       knowledgeGraph: { indexItems } as unknown as KnowledgeGraph,
