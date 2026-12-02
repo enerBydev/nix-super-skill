@@ -1,5 +1,6 @@
 // MCP/OpenCode protocol handlers
 
+import { Ajv, ValidateFunction } from "ajv";
 import { Tool, ToolResult, errorResult } from "./types.js";
 import { getLogger } from "./logger.js";
 
@@ -35,17 +36,20 @@ export interface MCPPrompt {
 
 export class AgentProtocol {
   private tools: Map<string, Tool> = new Map();
+  private validators: Map<string, ValidateFunction> = new Map();
+  private ajv = new Ajv({ allErrors: true, strict: false, useDefaults: true });
   private resources: Map<string, MCPResource> = new Map();
   private prompts: Map<string, MCPPrompt> = new Map();
 
   constructor(tools: Tool[] = []) {
     for (const tool of tools) {
-      this.tools.set(tool.name, tool);
+      this.registerTool(tool);
     }
   }
 
   registerTool(tool: Tool): void {
     this.tools.set(tool.name, tool);
+    this.validators.set(tool.name, this.ajv.compile(tool.parameters));
   }
 
   registerResource(resource: MCPResource): void {
@@ -71,7 +75,17 @@ export class AgentProtocol {
       return errorResult(`Tool not found: ${name}`);
     }
 
-    logger.debug({ tool: name, args }, "Calling tool");
+    const validate = this.validators.get(name);
+    if (validate && !validate(args)) {
+      const issues = validate.errors ?? [];
+      const details = issues.map((issue) => `${issue.instancePath || "/"} ${issue.message}`).join("; ");
+      return errorResult(`Invalid arguments for ${name}: ${details}`, {
+        code: "INVALID_ARGUMENTS",
+        issues,
+      });
+    }
+
+    logger.debug({ tool: name }, "Calling tool");
     try {
       const result = await tool.execute(args);
       logger.debug({ tool: name, success: result.success }, "Tool completed");

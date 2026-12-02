@@ -1,0 +1,58 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AgentProtocol } from "../../../src/core/agent-protocol.js";
+import { successResult, Tool } from "../../../src/core/types.js";
+
+describe("AgentProtocol argument validation", () => {
+  const execute = vi.fn(async (params: Record<string, unknown>) => successResult(params));
+  let protocol: AgentProtocol;
+
+  beforeEach(() => {
+    execute.mockClear();
+    const tool: Tool = {
+      name: "test.tool",
+      description: "Test schema validation",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string", minLength: 1 },
+          count: { type: "integer", minimum: 1, default: 1 },
+          mode: { type: "string", enum: ["read", "write"] },
+        },
+        required: ["name"],
+        additionalProperties: false,
+      },
+      execute,
+    };
+    protocol = new AgentProtocol([tool]);
+  });
+
+  it("rejects missing required properties without executing the tool", async () => {
+    const result = await protocol.callTool("test.tool", {});
+    expect(result.success).toBe(false);
+    expect(result.metadata).toMatchObject({ code: "INVALID_ARGUMENTS" });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("rejects wrong types and unknown properties", async () => {
+    expect((await protocol.callTool("test.tool", { name: 42 })).success).toBe(false);
+    expect((await protocol.callTool("test.tool", { name: "valid", extra: true })).success).toBe(false);
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("rejects values outside enums and numeric bounds", async () => {
+    expect((await protocol.callTool("test.tool", { name: "valid", mode: "delete" })).success).toBe(false);
+    expect((await protocol.callTool("test.tool", { name: "valid", count: 0 })).success).toBe(false);
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("applies schema defaults and executes valid input", async () => {
+    const result = await protocol.callTool("test.tool", { name: "valid", mode: "read" });
+    expect(result.success).toBe(true);
+    expect(execute).toHaveBeenCalledWith({ name: "valid", mode: "read", count: 1 });
+  });
+
+  it("returns a stable error for unknown tools", async () => {
+    const result = await protocol.callTool("missing.tool", {});
+    expect(result).toMatchObject({ success: false, error: "Tool not found: missing.tool" });
+  });
+});
