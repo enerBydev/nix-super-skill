@@ -1,9 +1,8 @@
-name: Scheduled Updaters
+name: Experimental Source Fetchers
 
+# Manual only until downloaded data is persisted in a searchable index.
 on:
-  schedule:
-    - cron: '0 3 * * *'  # Daily at 3 AM
-  workflow_dispatch:  # Allow manual trigger
+  workflow_dispatch:
 
 jobs:
   update-nixpkgs:
@@ -134,29 +133,3 @@ jobs:
           "
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  rebuild-embeddings:
-    name: Rebuild embeddings
-    runs-on: ubuntu-latest
-    needs: [update-nixpkgs, update-docs, update-wiki, update-github-examples]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build
-        run: npm run build
-
-      - name: Rebuild embeddings
-        run: |
-          node --experimental-vm-modules -e "
-            import { EmbeddingRebuild } from './dist/updaters/embedding-rebuild.js';
-            console.log('Embedding rebuild completed');
-          "
