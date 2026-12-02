@@ -91,6 +91,7 @@ export interface KnowledgeGraphOptions {
 export interface PipelineRunOptions {
   pipeline: string;
   params: Record<string, unknown>;
+  dryRun?: boolean;
 }
 
 export interface HealthCheck {

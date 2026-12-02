@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { Tool, ToolResult, PipelineRunOptions, PipelineResult, PipelineStepResult, successResult, errorResult } from "./types.js";
+import { AgentProtocol } from "./agent-protocol.js";
 import { withSpan } from "./tracing.js";
 
 const DEFAULT_PIPELINES_DIR = fileURLToPath(new URL("../pipelines/", import.meta.url));
@@ -69,6 +70,7 @@ export interface Pipeline {
 export class PipelineEngine {
   private pipelines: Map<string, Pipeline> = new Map();
   private tools: Map<string, Tool> = new Map();
+  private agentProtocol = new AgentProtocol();
   private pipelinesDir: string;
 
   constructor(pipelinesDir: string = DEFAULT_PIPELINES_DIR, tools: Tool[]) {
@@ -80,6 +82,7 @@ export class PipelineEngine {
 
   registerTool(tool: Tool): void {
     this.tools.set(tool.name, tool);
+    this.agentProtocol.registerTool(tool);
   }
 
   async loadPipelines(pipelinesDir: string = this.pipelinesDir): Promise<void> {
@@ -302,6 +305,24 @@ export class PipelineEngine {
       if ("error" in resolved) return errorResult(resolved.error);
       const pipelineParams = resolved.params;
 
+      if (options.dryRun) {
+        const plannedSteps = pipeline.steps.map((step) => ({
+          id: step.id,
+          tool: step.tool,
+          success: true,
+          output: {
+            params: this.interpolateParams(step.params, pipelineParams, new Map()),
+          },
+          tookMs: 0,
+        }));
+        return successResult({
+          success: true,
+          outputs: {},
+          steps: plannedSteps,
+          tookMs: Date.now() - startTime,
+        }, { dryRun: true });
+      }
+
       // Execute steps in dependency order
       const executed = new Set<string>();
       const remaining = [...pipeline.steps];
@@ -481,7 +502,7 @@ export class PipelineEngine {
     const startTime = Date.now();
     try {
       const interpolatedParams = this.interpolateParams(step.params, pipelineParams, stepResults);
-      const result = await tool.execute(interpolatedParams);
+      const result = await this.agentProtocol.callTool(step.tool, interpolatedParams);
 
       return {
         id: step.id,

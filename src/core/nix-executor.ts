@@ -9,6 +9,23 @@ import { getLogger } from "./logger.js";
 
 const logger = getLogger();
 
+const CHILD_ENV_ALLOWLIST = [
+  "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
+  "TMPDIR", "TMP", "TEMP", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME",
+  "NIX_PATH", "NIX_REMOTE", "NIX_CONF_DIR", "NIX_CONFIG_HOME", "NIXPKGS_ALLOW_UNFREE",
+  "SSL_CERT_FILE", "SSL_CERT_DIR", "SSH_AUTH_SOCK",
+  "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+];
+
+function redact(value?: string): string | undefined {
+  if (!value) return value;
+  return value
+    .replace(/npm_[A-Za-z0-9]+|gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|AKIA[0-9A-Z]{16}/g, "<redacted>")
+    .replace(/(Bearer\s+)[^\s]+/gi, "$1<redacted>")
+    .replace(/((?:token|password|secret|passwd|api[_-]?key)\s*[=:]\s*)([^\s"']+)/gi, "$1<redacted>")
+    .replace(/\/home\/[^\s/]+/g, "~");
+}
+
 export class NixExecutor {
   private config: NixConfig;
 
@@ -23,7 +40,8 @@ export class NixExecutor {
     binary: string = this.config.nixBinary
   ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
     return withSpan("nix.cli", async (span) => {
-      span.setAttribute("nix.args", args.join(" "));
+      span.setAttribute("nix.command", this.commandName(args));
+      span.setAttribute("nix.arg_count", args.length);
       span.setAttribute("nix.timeout_ms", timeoutMs);
 
       const startTime = Date.now();
@@ -38,7 +56,7 @@ export class NixExecutor {
         stdio: ["ignore", "pipe", "pipe"],
         detached: process.platform !== "win32",
         env: {
-          ...process.env,
+          ...this.buildChildEnv(),
           NIX_CONFIG: this.buildNixConfig(),
         },
         ...options,
@@ -66,7 +84,7 @@ export class NixExecutor {
       const timeoutPromise = new Promise<never>((_, reject) => {
         timeout = setTimeout(() => {
           this.killProcess(child);
-          reject(new NixTimeoutError(args.join(" "), timeoutMs));
+          reject(new NixTimeoutError(this.commandName(args), timeoutMs));
         }, timeoutMs);
       });
 
@@ -74,7 +92,7 @@ export class NixExecutor {
         const exitCode = await Promise.race([exitPromise, timeoutPromise]);
 
         const duration = (Date.now() - startTime) / 1000;
-        toolDuration.observe({ tool: args[0] }, duration);
+        toolDuration.observe({ tool: this.commandName(args) }, duration);
         span.setAttribute("nix.exit_code", exitCode);
         span.setAttribute("nix.duration_ms", Date.now() - startTime);
 
@@ -83,7 +101,7 @@ export class NixExecutor {
         }
         if (exitCode !== 0) {
           throw new NixError(
-            `Nix command failed: ${args.join(" ")}`,
+            `Nix command failed: ${this.commandName(args)}`,
             "COMMAND_FAILED",
             stdout,
             stderr,
@@ -118,15 +136,46 @@ export class NixExecutor {
   }
 
   private toErrorResult(error: unknown): ToolResult {
-    if (!(error instanceof NixError)) return this.toErrorResult(error);
-    const truncate = (value?: string): string | undefined => value?.slice(0, 64 * 1024);
-    const stderr = error.stderr?.trim();
+    if (!(error instanceof NixError)) return errorResult(redact(String(error)) ?? "Unknown error");
+    const truncate = (value?: string): string | undefined => redact(value)?.slice(0, 64 * 1024);
+    const stderr = redact(error.stderr)?.trim();
     return errorResult(stderr ? `${error.message}\n${stderr}` : error.message, {
       code: error.code,
       exitCode: error.exitCode,
       stdout: truncate(error.stdout),
       stderr: truncate(error.stderr),
     });
+  }
+
+  private commandName(args: string[]): string {
+    const commands = ["eval", "build", "run", "search", "flake", "doctor", "store", "config", "nixos-option"];
+    const index = args.findIndex((arg) => commands.includes(arg));
+    if (index < 0) return "nix";
+    if (args[index] === "flake" || args[index] === "store" || args[index] === "config") {
+      return `${args[index]} ${args[index + 1] ?? ""}`.trim();
+    }
+    return args[index]!;
+  }
+
+  private buildChildEnv(): NodeJS.ProcessEnv {
+    const env: NodeJS.ProcessEnv = {};
+    for (const name of CHILD_ENV_ALLOWLIST) {
+      const value = process.env[name];
+      if (value !== undefined) env[name] = value;
+    }
+    return env;
+  }
+
+  private errorForLog(error: unknown): unknown {
+    if (!(error instanceof NixError)) return redact(String(error));
+    return {
+      name: error.name,
+      code: error.code,
+      message: redact(error.message),
+      stdout: redact(error.stdout),
+      stderr: redact(error.stderr),
+      exitCode: error.exitCode,
+    };
   }
 
   private buildNixConfig(): string {
@@ -170,7 +219,7 @@ export class NixExecutor {
         const { stdout } = await this.runCommand(args);
         return successResult(options.json === false ? stdout : JSON.parse(stdout));
       } catch (error) {
-        logger.error({ error, args }, "nix eval failed");
+        logger.error({ error: this.errorForLog(error), command: this.commandName(args) }, "nix eval failed");
         return this.toErrorResult(error);
       }
     });
@@ -196,7 +245,7 @@ export class NixExecutor {
         const data = JSON.parse(stdout);
         return successResult(data);
       } catch (error) {
-        logger.error({ error, args }, "nix build failed");
+        logger.error({ error: this.errorForLog(error), command: this.commandName(args) }, "nix build failed");
         return this.toErrorResult(error);
       }
     });
@@ -209,7 +258,7 @@ export class NixExecutor {
         const { stdout } = await this.runCommand(nixArgs, options);
         return successResult(stdout);
       } catch (error) {
-        logger.error({ error, args: nixArgs }, "nix run failed");
+        logger.error({ error: this.errorForLog(error), command: this.commandName(nixArgs) }, "nix run failed");
         return this.toErrorResult(error);
       }
     });
@@ -231,7 +280,7 @@ export class NixExecutor {
         const entries = Object.entries(data);
         return successResult(Object.fromEntries(entries.slice(0, options.limit ?? entries.length)));
       } catch (error) {
-        logger.error({ error, args }, "nix search failed");
+        logger.error({ error: this.errorForLog(error), command: this.commandName(args) }, "nix search failed");
         return this.toErrorResult(error);
       }
     });
@@ -248,7 +297,7 @@ export class NixExecutor {
         const { stdout } = await this.runCommand(args, {}, this.config.maxBuildTime, "nixos-option");
         return successResult(stdout.trim());
       } catch (error) {
-        logger.error({ error, args }, "nix option failed");
+        logger.error({ error: this.errorForLog(error), command: this.commandName(args) }, "nix option failed");
         return this.toErrorResult(error);
       }
     });
@@ -265,7 +314,7 @@ export class NixExecutor {
         const { stdout } = await this.runCommand(args, { cwd: options.targetDir });
         return successResult(stdout);
       } catch (error) {
-        logger.error({ error, args }, "flake init failed");
+        logger.error({ error: this.errorForLog(error), command: this.commandName(args) }, "flake init failed");
         return this.toErrorResult(error);
       }
     });
@@ -279,7 +328,7 @@ export class NixExecutor {
         const data = JSON.parse(stdout);
         return successResult(data);
       } catch (error) {
-        logger.error({ error, args }, "flake show failed");
+        logger.error({ error: this.errorForLog(error), command: this.commandName(args) }, "flake show failed");
         return this.toErrorResult(error);
       }
     });
@@ -295,7 +344,7 @@ export class NixExecutor {
         const { stdout, stderr } = await this.runCommand(args, {}, 600000); // 10 min timeout
         return successResult([stdout.trim(), stderr.trim()].filter(Boolean).join("\n"));
       } catch (error) {
-        logger.error({ error, args }, "flake check failed");
+        logger.error({ error: this.errorForLog(error), command: this.commandName(args) }, "flake check failed");
         return this.toErrorResult(error);
       }
     });
@@ -311,7 +360,7 @@ export class NixExecutor {
         const { stdout, stderr } = await this.runCommand(args);
         return successResult([stdout.trim(), stderr.trim()].filter(Boolean).join("\n"));
       } catch (error) {
-        logger.error({ error, args }, "flake update failed");
+        logger.error({ error: this.errorForLog(error), command: this.commandName(args) }, "flake update failed");
         return this.toErrorResult(error);
       }
     });
@@ -325,7 +374,7 @@ export class NixExecutor {
         const output = [stdout.trim(), stderr.trim()].filter(Boolean).join("\n");
         return successResult(output);
       } catch (error) {
-        logger.error({ error, args }, "nix doctor failed");
+        logger.error({ error: this.errorForLog(error), command: this.commandName(args) }, "nix doctor failed");
         return this.toErrorResult(error);
       }
     });
@@ -338,7 +387,7 @@ export class NixExecutor {
         const { stdout, stderr } = await this.runCommand(args);
         return successResult([stdout.trim(), stderr.trim()].filter(Boolean).join("\n"));
       } catch (error) {
-        logger.error({ error, args }, "nix gc failed");
+        logger.error({ error: this.errorForLog(error), command: this.commandName(args) }, "nix gc failed");
         return this.toErrorResult(error);
       }
     });

@@ -9,7 +9,7 @@ vi.mock("child_process", async (importOriginal) => {
 });
 
 const spawnMock = vi.mocked(spawn);
-let commandOutput: { stdout?: string; stderr?: string; close?: boolean };
+let commandOutput: { stdout?: string; stderr?: string; close?: boolean; code?: number };
 
 function mockChild(command: string): EventEmitter {
   const child = new EventEmitter() as EventEmitter & {
@@ -29,7 +29,7 @@ function mockChild(command: string): EventEmitter {
     if (commandOutput.close === false) return;
     if (commandOutput.stdout) child.stdout.emit("data", commandOutput.stdout);
     if (commandOutput.stderr) child.stderr.emit("data", commandOutput.stderr);
-    child.emit("close", 0);
+    child.emit("close", commandOutput.code ?? 0);
   });
   return child;
 }
@@ -125,6 +125,37 @@ describe("NixExecutor command contracts", () => {
     const result = await executor.gc();
     expect(result).toMatchObject({ success: true, data: "0 store paths deleted" });
     expect(commandCalls()[0]![1]).not.toContain("--json");
+  });
+
+  it("sanitizes the child process environment", async () => {
+    process.env.NIX_SUPER_SKILL_TEST_SECRET = "must-not-propagate";
+    commandOutput.stdout = "1";
+    try {
+      await executor.eval({ expression: "1" });
+      const [, , options] = spawnMock.mock.calls.find(([command]) => command === "nix")!;
+      const env = (options as { env: Record<string, string> }).env;
+      expect(env.NIX_SUPER_SKILL_TEST_SECRET).toBeUndefined();
+      expect(env.PATH).toBeDefined();
+      expect(env.NIX_CONFIG).toContain("experimental-features");
+    } finally {
+      delete process.env.NIX_SUPER_SKILL_TEST_SECRET;
+    }
+  });
+
+  it("returns non-Nix errors without recursing", async () => {
+    commandOutput.stdout = "not-json";
+    const result = await executor.eval({ expression: "1" });
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("JSON");
+  });
+
+  it("redacts credentials from error output", async () => {
+    commandOutput = { code: 1, stderr: "token=secret-value Bearer abc123" };
+    const result = await executor.eval({ expression: "secret = true;" });
+    expect(result.success).toBe(false);
+    expect(result.metadata?.["stderr"]).toContain("<redacted>");
+    expect(result.metadata?.["stderr"]).not.toContain("secret-value");
+    expect(result.metadata?.["stderr"]).not.toContain("abc123");
   });
 
   it("times out and terminates a stalled process", async () => {

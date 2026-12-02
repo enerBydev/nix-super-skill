@@ -14,6 +14,7 @@ export function createPipelineRunTool(pipelineEngine: PipelineEngine): Tool {
       properties: {
         pipeline: { type: "string", description: "Pipeline name to execute" },
         params: { type: "object", description: "Pipeline parameters", additionalProperties: true },
+        dryRun: { type: "boolean", default: false, description: "Preview planned steps without executing tools" },
       },
       required: ["pipeline", "params"],
       additionalProperties: false,
