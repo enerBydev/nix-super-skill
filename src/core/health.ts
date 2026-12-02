@@ -27,7 +27,11 @@ export function createCoreHealthChecks(components: {
   return {
     vectorDb: async () => {
       await components.vectorStore.count();
-      return component("warning", "In-memory vector store; data is not persistent");
+      const persistent = components.vectorStore.isPersistent();
+      return component(
+        persistent ? "ok" : "warning",
+        persistent ? "Atomic JSON vector persistence" : "In-memory vector store; data is not persistent"
+      );
     },
     graphDb: async () => component(
       components.graphDb.isAvailable() ? "ok" : "warning",

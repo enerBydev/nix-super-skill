@@ -22,5 +22,6 @@ describe("NixpkgsSync", () => {
     const results = await sync.syncAll();
     expect(results.length).toBeGreaterThan(0);
     expect(results[0].channel).toBe("nixos-unstable");
+    expect(results[0].success).toBe(false);
   });
 });

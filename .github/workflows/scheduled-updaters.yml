@@ -1,52 +1,16 @@
-name: Experimental Source Fetchers
+name: Knowledge Index Updaters
 
-# Manual only until downloaded data is persisted in a searchable index.
 on:
+  schedule:
+    - cron: '0 3 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  update-nixpkgs:
-    name: Update nixpkgs channels
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build
-        run: npm run build
-
-      - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v12
-        with:
-          extra-conf: |
-            experimental-features = flakes nix-command ca-derivations
-
-      - name: Run nixpkgs sync
-        run: |
-          node --experimental-vm-modules -e "
-            import { NixpkgsSync } from './dist/updaters/nixpkgs-sync.js';
-            const sync = new NixpkgsSync(
-              [{ name: 'nixos-unstable', url: 'github:NixOS/nixpkgs', branch: 'nixos-unstable' }],
-              '/tmp/nix-cache',
-              process.env.GITHUB_TOKEN
-            );
-            const results = await sync.syncAll();
-            console.log('Sync results:', JSON.stringify(results, null, 2));
-            process.exit(results.every(r => r.success) ? 0 : 1);
-          "
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
   update-docs:
-    name: Update documentation
+    name: Fetch documentation
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -56,6 +20,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+          cache: npm
 
       - name: Install dependencies
         run: npm ci
@@ -63,21 +28,28 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Run docs sync
+      - name: Fetch documentation
         run: |
-          node --experimental-vm-modules -e "
+          node --input-type=module -e "
             import { DocsSync } from './dist/updaters/docs-sync.js';
             const sync = new DocsSync(
               [{ name: 'nixos-manual', url: 'https://nixos.org/manual/nixos/stable/', type: 'manual', updateInterval: '7d' }],
               '/tmp/docs-cache'
             );
             const results = await sync.syncAll();
-            console.log('Docs sync results:', JSON.stringify(results, null, 2));
-            process.exit(results.every(r => r.success) ? 0 : 1);
+            console.log(JSON.stringify(results, null, 2));
+            if (!results.every((result) => result.success && result.itemsIndexed > 0)) process.exit(1);
           "
 
+      - name: Upload documentation cache
+        uses: actions/upload-artifact@v4
+        with:
+          name: docs-cache
+          path: /tmp/docs-cache/docs
+          retention-days: 2
+
   update-wiki:
-    name: Update wiki
+    name: Fetch wiki pages
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -87,6 +59,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+          cache: npm
 
       - name: Install dependencies
         run: npm ci
@@ -94,19 +67,27 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Run wiki sync
+      - name: Fetch wiki pages
         run: |
-          node --experimental-vm-modules -e "
+          node --input-type=module -e "
             import { WikiSync } from './dist/updaters/wiki-sync.js';
             const sync = new WikiSync('https://nixos.wiki', '/tmp/wiki-cache', []);
             const result = await sync.syncAll();
-            console.log('Wiki sync result:', JSON.stringify(result, null, 2));
-            process.exit(result.success ? 0 : 1);
+            console.log(JSON.stringify(result, null, 2));
+            if (!result.success || result.pagesIndexed === 0) process.exit(1);
           "
 
-  update-github-examples:
-    name: Update GitHub examples
+      - name: Upload wiki cache
+        uses: actions/upload-artifact@v4
+        with:
+          name: wiki-cache
+          path: /tmp/wiki-cache/wiki
+          retention-days: 2
+
+  rebuild-embeddings:
+    name: Build persistent knowledge index
     runs-on: ubuntu-latest
+    needs: [update-docs, update-wiki]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -115,6 +96,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+          cache: npm
 
       - name: Install dependencies
         run: npm ci
@@ -122,14 +104,44 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Run GitHub examples mining
+      - name: Download documentation cache
+        uses: actions/download-artifact@v4
+        with:
+          name: docs-cache
+          path: /tmp/knowledge-cache/docs
+
+      - name: Download wiki cache
+        uses: actions/download-artifact@v4
+        with:
+          name: wiki-cache
+          path: /tmp/knowledge-cache/wiki
+
+      - name: Generate embeddings and persist index
         run: |
-          node --experimental-vm-modules -e "
-            import { GitHubExamplesMiner } from './dist/updaters/github-examples.js';
-            const miner = new GitHubExamplesMiner('/tmp/github-cache', process.env.GITHUB_TOKEN);
-            const result = await miner.syncAll();
-            console.log('GitHub examples result:', JSON.stringify(result, null, 2));
-            process.exit(result.success ? 0 : 1);
+          node --input-type=module -e "
+            import { VectorStore } from './dist/core/vector-store.js';
+            import { GraphDB } from './dist/core/graph-db.js';
+            import { KnowledgeGraph } from './dist/core/knowledge-graph.js';
+            import { EmbeddingRebuild } from './dist/updaters/embedding-rebuild.js';
+            const vectorStore = new VectorStore({ dataDir: '/tmp/knowledge-index', dimension: 768 });
+            const graphDb = new GraphDB({ dataDir: '/tmp/knowledge-index' });
+            const knowledgeGraph = new KnowledgeGraph(vectorStore, graphDb, {
+              model: 'nomic-embed-text', chunkSize: 512, chunkOverlap: 50, batchSize: 32
+            });
+            const rebuild = new EmbeddingRebuild({
+              knowledgeGraph, cacheDir: '/tmp/knowledge-cache', batchSize: 32
+            });
+            const result = await rebuild.rebuildAll();
+            console.log(JSON.stringify(result, null, 2));
+            if (result.chunksIndexed === 0) process.exit(1);
           "
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify persistent index
+        run: test -s /tmp/knowledge-index/vector-store.json
+
+      - name: Upload knowledge index
+        uses: actions/upload-artifact@v4
+        with:
+          name: nix-knowledge-index
+          path: /tmp/knowledge-index/vector-store.json
+          retention-days: 30

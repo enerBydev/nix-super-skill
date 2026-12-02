@@ -74,13 +74,14 @@ export class GitHubExamplesMiner {
           }
         }
 
-        updaterRunsTotal.labels({ updater: "github-examples", status: "success" }).inc();
+        updaterRunsTotal.labels({ updater: "github-examples", status: "failure" }).inc();
 
         return {
           source: "github",
-          success: true,
+          success: false,
           examplesFound: totalFound,
           tookMs: Date.now() - startTime,
+          error: "GitHub example extraction and persistence are not implemented; repositories were discovered but no examples were indexed",
         };
       } catch (error) {
         updaterRunsTotal.labels({ updater: "github-examples", status: "failure" }).inc();

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { VectorStore } from "../../../src/core/vector-store.js";
 import { KnowledgeItem } from "../../../src/core/types.js";
-import { mkdtemp, rm } from "fs/promises";
+import { mkdtemp, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -101,6 +101,47 @@ describe("VectorStore", () => {
     };
     await expect(store.upsert([item])).rejects.toThrow(RangeError);
     expect(await store.count()).toBe(0);
+  });
+
+  it("should persist items across restarts", async () => {
+    const item: KnowledgeItem = {
+      id: "persistent",
+      type: "package",
+      title: "persistent package",
+      content: "stored on disk",
+      source: "test",
+      score: 0,
+      metadata: { embedding: new Array(768).fill(0.25) },
+    };
+    await store.upsert([item]);
+    store.close();
+
+    store = new VectorStore({ dataDir: tempDir, dimension: 768 });
+    expect(await store.count()).toBe(1);
+    const results = await store.search(new Array(768).fill(0.25), { k: 1 });
+    expect(results[0]?.id).toBe("persistent");
+  });
+
+  it("should reject a corrupt persistent index", async () => {
+    await writeFile(join(tempDir, "vector-store.json"), "not json");
+    expect(() => new VectorStore({ dataDir: tempDir, dimension: 768 })).toThrow("Unable to load vector store");
+  });
+
+  it("should serialize concurrent mutations", async () => {
+    const makeItem = (id: string): KnowledgeItem => ({
+      id,
+      type: "package",
+      title: id,
+      content: id,
+      source: "test",
+      score: 0,
+      metadata: { embedding: new Array(768).fill(0.1) },
+    });
+    await Promise.all([store.upsert([makeItem("one")]), store.upsert([makeItem("two")])]);
+    expect(await store.count()).toBe(2);
+
+    store = new VectorStore({ dataDir: tempDir, dimension: 768 });
+    expect(await store.count()).toBe(2);
   });
 
   it("should delete items", async () => {

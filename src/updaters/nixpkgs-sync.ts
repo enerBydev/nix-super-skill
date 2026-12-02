@@ -11,6 +11,15 @@ import { withSpan } from "../core/tracing.js";
 const logger = getLogger();
 const execFileAsync = promisify(execFile);
 
+export function parseGitHubRepo(url: string): { owner: string; repo: string } {
+  const normalized = url.replace(/^github:/, "").replace(/^https?:\/\/github\.com\//, "").replace(/\.git$/, "").replace(/\/$/, "");
+  const [owner, repo, ...rest] = normalized.split("/");
+  if (!owner || !repo || rest.length > 0) {
+    throw new Error(`Unsupported GitHub repository URL: ${url}`);
+  }
+  return { owner, repo };
+}
+
 export interface NixpkgsChannelConfig {
   name: string;
   url: string;
@@ -145,7 +154,7 @@ export class NixpkgsSync {
         headers["Authorization"] = `token ${this.githubToken}`;
       }
 
-      const [owner, repo] = channel.url.split("/");
+      const { owner, repo } = parseGitHubRepo(channel.url);
       const response = await fetch(
         `https://api.github.com/repos/${owner}/${repo}/commits/${channel.branch}`,
         { headers }
@@ -181,8 +190,6 @@ export class NixpkgsSync {
   private async indexChannelPackages(
     _dir: string
   ): Promise<{ packagesAdded: number; packagesRemoved: number }> {
-    // This would use the nix-indexer to index packages from the synced channel
-    // For now, return placeholder stats
-    return { packagesAdded: 0, packagesRemoved: 0 };
+    throw new Error("Nixpkgs package indexing is not implemented; no index was changed");
   }
 }

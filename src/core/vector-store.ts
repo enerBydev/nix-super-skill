@@ -1,35 +1,59 @@
-// Vector store using in-memory Map (MVP) with optional sqlite-vec backend
+// Vector store with atomic JSON persistence and in-memory cosine search
 
+import { readFileSync } from "node:fs";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
 import { KnowledgeItem } from "./types.js";
 import { getLogger } from "./logger.js";
 import { withSpan } from "./tracing.js";
 
 const logger = getLogger();
+const STORAGE_VERSION = 1;
 
 export interface VectorStoreConfig {
   dataDir: string;
   dimension: number; // nomic-embed-text = 768
 }
 
+interface StoredVectorIndex {
+  version: number;
+  dimension: number;
+  items: KnowledgeItem[];
+}
+
 export class VectorStore {
   private items: Map<string, KnowledgeItem> = new Map();
   private dimension: number;
+  private dataDir: string;
+  private filePath: string;
+  private mutationQueue: Promise<void> = Promise.resolve();
 
   constructor(config: VectorStoreConfig) {
     if (!Number.isInteger(config.dimension) || config.dimension <= 0) {
       throw new RangeError("dimension must be a positive integer");
     }
     this.dimension = config.dimension;
-    logger.info("Using in-memory vector store (MVP)");
+    this.dataDir = config.dataDir;
+    this.filePath = join(config.dataDir, "vector-store.json");
+    this.load();
+    logger.info({ path: this.filePath }, "Using JSON-persistent vector store");
+  }
+
+  isPersistent(): boolean {
+    return true;
   }
 
   async upsert(items: KnowledgeItem[]): Promise<void> {
     return withSpan("vector.upsert", async (_span) => {
       for (const item of items) {
+        if (!item.id) throw new RangeError("Every knowledge item needs a non-empty id");
         const embedding = item.metadata["embedding"];
         if (embedding !== undefined) this.validateEmbedding(embedding, "item embedding");
-        this.items.set(item.id, item);
       }
+      return this.mutate((next) => {
+        for (const item of items) next.set(item.id, item);
+      });
     });
   }
 
@@ -44,13 +68,8 @@ export class VectorStore {
       const filterType = options.filter?.type;
 
       let results = Array.from(this.items.values());
+      if (filterType) results = results.filter((r) => r.type === filterType);
 
-      // Filter by type if specified
-      if (filterType) {
-        results = results.filter((r) => r.type === filterType);
-      }
-
-      // Compute cosine similarity for ranking
       const scored = results
         .map((item) => {
           const embedding = item.metadata["embedding"] as number[] | undefined;
@@ -66,12 +85,6 @@ export class VectorStore {
 
       return scored;
     });
-  }
-
-  private validateEmbedding(value: unknown, name: string): asserts value is number[] {
-    if (!Array.isArray(value) || value.length !== this.dimension || value.some((entry) => typeof entry !== "number" || !Number.isFinite(entry))) {
-      throw new RangeError(`${name} must contain exactly ${this.dimension} finite numbers`);
-    }
   }
 
   private cosineSimilarity(a: readonly number[], b: readonly number[]): number {
@@ -92,9 +105,9 @@ export class VectorStore {
   }
 
   async delete(ids: string[]): Promise<void> {
-    for (const id of ids) {
-      this.items.delete(id);
-    }
+    return this.mutate((next) => {
+      for (const id of ids) next.delete(id);
+    });
   }
 
   async count(): Promise<number> {
@@ -103,5 +116,58 @@ export class VectorStore {
 
   close(): void {
     this.items.clear();
+  }
+
+  private validateEmbedding(value: unknown, name: string): asserts value is number[] {
+    if (!Array.isArray(value) || value.length !== this.dimension || value.some((entry) => typeof entry !== "number" || !Number.isFinite(entry))) {
+      throw new RangeError(`${name} must contain exactly ${this.dimension} finite numbers`);
+    }
+  }
+
+  private load(): void {
+    let parsed: StoredVectorIndex;
+    try {
+      parsed = JSON.parse(readFileSync(this.filePath, "utf8")) as StoredVectorIndex;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw new Error(`Unable to load vector store ${this.filePath}: ${(error as Error).message}`);
+    }
+
+    if (parsed.version !== STORAGE_VERSION || parsed.dimension !== this.dimension || !Array.isArray(parsed.items)) {
+      throw new Error(`Incompatible vector store ${this.filePath}: expected version ${STORAGE_VERSION} and dimension ${this.dimension}`);
+    }
+    for (const item of parsed.items) {
+      if (!item.id) throw new Error(`Invalid knowledge item in ${this.filePath}: missing id`);
+      const embedding = item.metadata?.["embedding"];
+      if (embedding !== undefined) this.validateEmbedding(embedding, `embedding for ${item.id}`);
+      this.items.set(item.id, item);
+    }
+  }
+
+  private mutate(change: (items: Map<string, KnowledgeItem>) => void): Promise<void> {
+    const operation = this.mutationQueue.then(async () => {
+      const next = new Map(this.items);
+      change(next);
+      await this.persist(next);
+      this.items = next;
+    });
+    this.mutationQueue = operation.catch(() => undefined);
+    return operation;
+  }
+
+  private async persist(items: Map<string, KnowledgeItem>): Promise<void> {
+    await mkdir(this.dataDir, { recursive: true });
+    const tempPath = `${this.filePath}.${process.pid}.${randomUUID()}.tmp`;
+    const document: StoredVectorIndex = {
+      version: STORAGE_VERSION,
+      dimension: this.dimension,
+      items: Array.from(items.values()),
+    };
+    try {
+      await writeFile(tempPath, JSON.stringify(document), { flag: "wx" });
+      await rename(tempPath, this.filePath);
+    } finally {
+      await rm(tempPath, { force: true });
+    }
   }
 }

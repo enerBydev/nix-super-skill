@@ -8,6 +8,25 @@ import { withSpan } from "../core/tracing.js";
 
 const logger = getLogger();
 
+export function extractText(content: string): string {
+  const entities: Record<string, string> = {
+    "&amp;": "&",
+    "&lt;": "<",
+    "&gt;": ">",
+    "&quot;": "\"",
+    "&#39;": "'",
+    "&apos;": "'",
+    "&nbsp;": " ",
+  };
+  return content
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&(amp|lt|gt|quot|apos|nbsp);|&#39;/g, (entity) => entities[entity] ?? entity)
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export interface DocSource {
   name: string;
   url: string;
@@ -101,7 +120,7 @@ export class DocsSync {
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
       }
-      return await response.text();
+      return extractText(await response.text());
     } catch (error) {
       logger.error({ source: source.name, error }, "Failed to fetch documentation");
       throw error;
