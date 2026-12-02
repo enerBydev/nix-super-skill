@@ -112,7 +112,7 @@ export class NixExecutor {
 
   async eval(options: NixEvalOptions): Promise<ToolResult> {
     return withSpan("nix.eval", async (_span) => {
-      const args = ["eval", "--json", "--impure", "--expr", options.expression];
+      const args = ["eval", "--json", "--impure", "--expr", options.expression, "--extra-experimental-features", "nix-command"];
 
       if (options.file) {
         args.push("--file", options.file);
@@ -134,9 +134,9 @@ export class NixExecutor {
     });
   }
 
-  async build(options: NixBuildOptions): Promise<ToolResult> {
+    async build(options: NixBuildOptions): Promise<ToolResult> {
     return withSpan("nix.build", async (_span) => {
-      const args = ["build", "--json"];
+      const args = ["build", "--json", "--extra-experimental-features", "nix-command"];
 
       if (options.outputs) {
         for (const output of options.outputs) {
@@ -174,7 +174,7 @@ export class NixExecutor {
 
   async search(options: NixSearchOptions): Promise<ToolResult> {
     return withSpan("nix.search", async (_span) => {
-      const args = ["search", "--json", options.query];
+      const args = ["search", "--json", "--extra-experimental-features", "nix-command", options.query];
       if (options.type) args.push("--type", options.type);
       if (options.limit) args.push("--limit", String(options.limit));
 
@@ -191,7 +191,7 @@ export class NixExecutor {
 
   async option(options: NixOptionOptions): Promise<ToolResult> {
     return withSpan("nix.option", async (_span) => {
-      const args = ["nixos-option", "--json", options.pattern];
+      const args = ["nixos-option", "--json", "--extra-experimental-features", "nix-command", options.pattern];
       if (options.exact) args.push("--exact");
       if (options.showType) args.push("--show-type");
       if (options.showDescription) args.push("--show-description");
@@ -211,7 +211,7 @@ export class NixExecutor {
 
   async flakeInit(options: { template: string; targetDir: string; overwrite?: boolean }): Promise<ToolResult> {
     return withSpan("nix.flake.init", async (_span) => {
-      const args = ["flake", "init", "-t", options.template, "--no-write-lock-file"];
+      const args = ["flake", "--extra-experimental-features", "nix-command", "init", "-t", options.template, "--no-write-lock-file"];
       if (options.overwrite) args.push("--force");
 
       try {
@@ -226,7 +226,7 @@ export class NixExecutor {
 
   async flakeShow(flake: string): Promise<ToolResult> {
     return withSpan("nix.flake.show", async (_span) => {
-      const args = ["flake", "show", "--json", flake];
+      const args = ["flake", "--extra-experimental-features", "nix-command", "show", "--json", flake];
       try {
         const { stdout } = await this.runCommand(args);
         const data = JSON.parse(stdout);
@@ -240,7 +240,7 @@ export class NixExecutor {
 
   async flakeCheck(flake: string, allSystems = true): Promise<ToolResult> {
     return withSpan("nix.flake.check", async (_span) => {
-      const args = ["flake", "check", "--json"];
+      const args = ["flake", "--extra-experimental-features", "nix-command", "check", "--json"];
       if (allSystems) args.push("--all-systems");
       args.push(flake);
 
@@ -257,7 +257,7 @@ export class NixExecutor {
 
   async flakeUpdate(flake: string, inputs?: string[]): Promise<ToolResult> {
     return withSpan("nix.flake.update", async (_span) => {
-      const args = ["flake", "update", "--json"];
+      const args = ["flake", "--extra-experimental-features", "nix-command", "update", "--json"];
       if (inputs?.length) {
         for (const input of inputs) args.push("--input", input);
       }
@@ -276,7 +276,7 @@ export class NixExecutor {
 
   async doctor(): Promise<ToolResult> {
     return withSpan("nix.doctor", async (_span) => {
-      const args = ["doctor", "--json"];
+      const args = ["doctor", "--extra-experimental-features", "nix-command", "--json"];
       try {
         const { stdout } = await this.runCommand(args);
         const data = JSON.parse(stdout);
@@ -290,7 +290,7 @@ export class NixExecutor {
 
   async gc(): Promise<ToolResult> {
     return withSpan("nix.gc", async (_span) => {
-      const args = ["store", "gc", "--json"];
+      const args = ["store", "--extra-experimental-features", "nix-command", "gc", "--json"];
       try {
         const { stdout } = await this.runCommand(args);
         const data = JSON.parse(stdout);
