@@ -40,7 +40,8 @@
     "lint": "eslint src --ext .ts",
     "typecheck": "tsc --noEmit",
     "prepare": "npm run build",
-    "prepublishOnly": "npm run build && npm test",
+    "verify": "npm run build && npm run lint && npm run typecheck && npm test && npm run test:package",
+    "prepublishOnly": "npm run verify",
     "mcp": "node dist/cli.js mcp",
     "rest": "node dist/cli.js rest",
     "test:package": "node scripts/smoke-package.mjs"

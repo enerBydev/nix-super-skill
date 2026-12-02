@@ -14,10 +14,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '20'
           cache: npm
@@ -42,7 +42,7 @@ jobs:
           "
 
       - name: Upload documentation cache
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: docs-cache
           path: /tmp/docs-cache/docs
@@ -53,10 +53,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '20'
           cache: npm
@@ -78,7 +78,7 @@ jobs:
           "
 
       - name: Upload wiki cache
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: wiki-cache
           path: /tmp/wiki-cache/wiki
@@ -90,10 +90,10 @@ jobs:
     needs: [update-docs, update-wiki]
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '20'
           cache: npm
@@ -105,13 +105,13 @@ jobs:
         run: npm run build
 
       - name: Download documentation cache
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v6
         with:
           name: docs-cache
           path: /tmp/knowledge-cache/docs
 
       - name: Download wiki cache
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v6
         with:
           name: wiki-cache
           path: /tmp/knowledge-cache/wiki
@@ -140,7 +140,7 @@ jobs:
         run: test -s /tmp/knowledge-index/vector-store.json
 
       - name: Upload knowledge index
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: nix-knowledge-index
           path: /tmp/knowledge-index/vector-store.json
