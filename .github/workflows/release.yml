@@ -24,18 +24,15 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Configure Nix experimental features BEFORE install
-        run: |
-          sudo mkdir -p /etc/nix
-          echo "experimental-features = nix-command flakes" | sudo tee /etc/nix/nix.conf > /dev/null
-
       - name: Install Nix
         run: |
           curl -L https://nixos.org/nix/install | sh -s -- --daemon
           echo "/nix/var/nix/profiles/default/bin" >> $GITHUB_PATH
 
-      - name: Verify Nix installation
+      - name: Start Nix daemon and verify installation
         run: |
+          sudo systemctl start nix-daemon || true
+          sleep 3
           which nix
           nix --version
           nix --extra-experimental-features 'nix-command flakes' eval --expr '1 + 1'
