@@ -17,6 +17,7 @@ npm run build
 npm run lint
 npm run typecheck
 npm test
+npm run test:policies
 npm run test:package
 ```
 
@@ -24,6 +25,7 @@ The package smoke test creates a tarball, installs it into a temporary consumer,
 
 ## Conventions
 
+- Follow the [GitFlow branch policy](./branching.md); routine PRs target `develop`.
 - Use Conventional Commits for PR titles: `feat:`, `fix:`, `docs:`, `refactor:`, `perf:`, `test:`, `build:`, `ci:`, `chore:`, or `revert:`.
 - Add or update behavioral tests for every bug fix.
 - Do not claim a capability in public docs without an executable test or a clear experimental label.
