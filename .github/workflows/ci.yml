@@ -130,7 +130,7 @@ jobs:
         run: npm run build
 
       - name: Run benchmarks
-        run: npm test -- tests/benchmarks/
+        run: npx vitest run --no-coverage tests/benchmarks/
 
   build:
     name: Build
