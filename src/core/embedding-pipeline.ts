@@ -28,12 +28,20 @@ export async function getEmbedder(model: string = "nomic-embed-text"): Promise<a
 }
 
 export function chunkText(text: string, chunkSize: number, overlap: number): string[] {
+  if (!Number.isInteger(chunkSize) || chunkSize <= 0) {
+    throw new RangeError("chunkSize must be a positive integer");
+  }
+  if (!Number.isInteger(overlap) || overlap < 0 || overlap >= chunkSize) {
+    throw new RangeError("overlap must be an integer between 0 and chunkSize - 1");
+  }
+
   const chunks: string[] = [];
   let start = 0;
 
   while (start < text.length) {
     const end = Math.min(start + chunkSize, text.length);
     chunks.push(text.slice(start, end));
+    if (end === text.length) break;
     start += chunkSize - overlap;
   }
 
