@@ -134,7 +134,7 @@ export class NixExecutor {
     });
   }
 
-    async build(options: NixBuildOptions): Promise<ToolResult> {
+  async build(options: NixBuildOptions): Promise<ToolResult> {
     return withSpan("nix.build", async (_span) => {
       const args = ["build", "--json", "--extra-experimental-features", "nix-command"];
 
@@ -161,7 +161,7 @@ export class NixExecutor {
 
   async run(packagePath: string, args: string[] = [], options?: { cwd?: string }): Promise<ToolResult> {
     return withSpan("nix.run", async (_span) => {
-      const nixArgs = ["run", packagePath, "--", ...args];
+      const nixArgs = ["run", packagePath, "--extra-experimental-features", "nix-command", "--", ...args];
       try {
         const { stdout } = await this.runCommand(nixArgs, options);
         return successResult(stdout);
