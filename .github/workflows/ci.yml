@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, 'release/*', 'hotfix/*', 'staging/*']
   pull_request:
-    branches: [main, develop]
+    branches: [main, develop, 'release/*', 'hotfix/*', 'staging/*']
     types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
@@ -28,6 +28,20 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
 
+  branch-policy:
+    name: Branch Policy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Validate PR branch topology
+        if: github.event_name == 'pull_request'
+        run: node scripts/check-branch-policy.mjs
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+
   lint-and-typecheck:
     name: Lint & TypeCheck
     runs-on: ubuntu-latest
@@ -49,6 +63,9 @@ jobs:
 
       - name: Run TypeCheck
         run: npm run typecheck
+
+      - name: Test repository policies
+        run: npm run test:policies
 
   unit-tests:
     name: Unit Tests
@@ -160,7 +177,7 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-latest
-    needs: [conventional-commit, lint-and-typecheck, unit-tests, integration-tests, e2e-tests, benchmark-tests]
+    needs: [conventional-commit, branch-policy, lint-and-typecheck, unit-tests, integration-tests, e2e-tests, benchmark-tests]
     steps:
       - name: Checkout
         uses: actions/checkout@v5
