@@ -29,6 +29,12 @@ jobs:
           curl -L https://nixos.org/nix/install | sh -s -- --daemon
           echo "/nix/var/nix/profiles/default/bin" >> $GITHUB_PATH
 
+      - name: Configure Nix experimental features
+        run: |
+          mkdir -p /home/runner/.config/nix
+          echo "experimental-features = nix-command flakes" > /home/runner/.config/nix/nix.conf
+          sudo systemctl restart nix-daemon || true
+
       - name: Verify Nix installation
         run: |
           which nix
