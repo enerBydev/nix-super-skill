@@ -6,6 +6,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![OpenCode Skill](https://img.shields.io/badge/OpenCode-Skill-blue.svg)](https://opencode.ai)
 
+[Public documentation index](./docs/README.md) · Internal engineering docs: private [`nix-super-skill-docs`](https://github.com/enerBydev/nix-super-skill-docs) submodule at `docs/internal`
+
 ## Features
 
 - **Nix Operations**: `eval`, `build`, `run`, `search`, `option`, `doctor` with timeouts; the Nix build sandbox is not a general execution security boundary
@@ -233,7 +235,7 @@ npm run rest
 
 ## Releases
 
-CI does not publish from `main`. Update `package.json` to a new version and push a `v*` tag to run the single release workflow. npm publication requires the `NPM_TOKEN` repository secret (or a future Trusted Publishing configuration).
+Releases use Release Please and Conventional Commits. A release PR proposes version and changelog changes for review; merging it creates the GitHub Release and tag, which then gates npm publication on the full release checks. See [Release process](./docs/releases.md).
 
 ## License
 

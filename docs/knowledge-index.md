@@ -1,0 +1,36 @@
+# Knowledge Index Artifacts
+
+The **Knowledge Index Updaters** workflow downloads NixOS documentation and wiki pages, creates chunks and 768-dimensional embeddings, and publishes `nix-knowledge-index` containing `vector-store.json`.
+
+## Download locally
+
+Install and authenticate GitHub CLI, then run:
+
+```bash
+RUN_ID=$(gh run list --workflow "Knowledge Index Updaters" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+mkdir -p ~/.cache/nix-super-skill
+gh run download "$RUN_ID" \
+  --repo enerBydev/nix-super-skill \
+  --name nix-knowledge-index \
+  --dir ~/.cache/nix-super-skill
+```
+
+The file must be located at:
+
+```text
+~/.cache/nix-super-skill/vector-store.json
+```
+
+`VectorStore` loads this file at startup when `knowledgeGraph.dataDir` is set to `~/.cache/nix-super-skill`. Writes use a temporary file and atomic rename, so subsequent updates do not expose a partially written index.
+
+## Manual update
+
+To regenerate the index on GitHub:
+
+```bash
+gh workflow run scheduled-updaters.yml --repo enerBydev/nix-super-skill
+RUN_ID=$(gh run list --workflow "Knowledge Index Updaters" --limit 1 --json databaseId --jq '.[0].databaseId')
+gh run watch "$RUN_ID" --repo enerBydev/nix-super-skill --exit-status
+```
+
+The workflow fails if documentation/wiki fetching returns no pages, if embeddings cannot be generated, or if the persistent index is empty. Nixpkgs and GitHub mining are not part of this automated index yet.

@@ -1,0 +1,22 @@
+# Security Model
+
+## Execution boundaries
+
+- Nix's build sandbox is not a general sandbox for `nix run`, impure evaluation, or system configuration changes.
+- Child processes have timeouts and output limits. Client-side cancellation cannot guarantee cancellation of work already submitted to the Nix daemon.
+- Home Manager requires an explicit `flake` or `config`; NixOS rebuild requires an explicit action.
+- Flake overwrite is rejected rather than deleting existing content.
+
+## REST
+
+REST listens on `127.0.0.1` by default. Non-loopback hosts require a bearer token through `NIX_SUPER_SKILL_AUTH_TOKEN`:
+
+```bash
+NIX_SUPER_SKILL_AUTH_TOKEN="replace-with-a-secret" npx nix-super-skill rest --host 0.0.0.0
+```
+
+Clients must send `Authorization: Bearer <token>`. Request bodies are limited to 1 MiB and tool inputs are validated. Public deployments also need network-level controls and the hardening items listed in the roadmap.
+
+## Documentation and credentials
+
+Internal documentation belongs in the private `nix-super-skill-docs` submodule. Never commit tokens, credentials, or private URLs to either repository. Use GitHub Actions secrets for automation credentials.
