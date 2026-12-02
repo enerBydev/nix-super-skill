@@ -12,7 +12,8 @@ Commands:
   rest [--port N] [--host H]  Start the REST API (defaults: port 3000, host 127.0.0.1)
   help                        Show this help
 
-Non-loopback REST hosts require NIX_SUPER_SKILL_AUTH_TOKEN.`);
+Non-loopback REST hosts require NIX_SUPER_SKILL_AUTH_TOKEN.
+NIX_SUPER_SKILL_REST_ACCESS may be read-only, read-write, or admin.`);
 }
 
 function readOption(args: string[], name: string): string | undefined {
@@ -56,11 +57,16 @@ async function main(): Promise<void> {
   }
 
   const host = readOption(args, "--host") ?? "127.0.0.1";
+  const toolAccess = process.env["NIX_SUPER_SKILL_REST_ACCESS"] ?? "read-write";
+  if (!["read-only", "read-write", "admin"].includes(toolAccess)) {
+    throw new Error(`Invalid NIX_SUPER_SKILL_REST_ACCESS: ${toolAccess}`);
+  }
   const server = new RestAPI(skill.tools, {
     port,
     host,
     authToken: process.env["NIX_SUPER_SKILL_AUTH_TOKEN"],
     healthCheck: skill.healthCheck,
+    toolAccess: toolAccess as "read-only" | "read-write" | "admin",
   });
   const address = await server.start();
   console.log(`REST API listening on ${address}`);

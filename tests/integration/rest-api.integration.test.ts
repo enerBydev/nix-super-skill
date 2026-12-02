@@ -9,6 +9,15 @@ const echoTool: Tool = {
   execute: async (params) => successResult(params),
 };
 
+function namedTool(name: string, execute: Tool["execute"] = async () => successResult(null)): Tool {
+  return {
+    name,
+    description: name,
+    parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
+    execute,
+  };
+}
+
 describe("RestAPI", () => {
   const running: RestAPI[] = [];
 
@@ -63,5 +72,59 @@ describe("RestAPI", () => {
     const response = await fetch(`${address}/health`);
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({ status: "unhealthy" });
+  });
+
+  it("enforces per-category tool authorization", async () => {
+    const tools = [namedTool("nix.eval"), namedTool("nix.run")];
+    const address = await start(new RestAPI(tools, { port: 0, toolAccess: "read-only" }));
+
+    const listed = await (await fetch(`${address}/tools`)).json();
+    expect(listed.tools.map((tool: { name: string }) => tool.name)).toEqual(["nix.eval"]);
+
+    const denied = await fetch(`${address}/tools/call`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "nix.run", arguments: {} }),
+    });
+    expect(denied.status).toBe(403);
+
+    const allowed = await fetch(`${address}/tools/call`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "nix.eval", arguments: {} }),
+    });
+    expect(allowed.status).toBe(200);
+  });
+
+  it("limits requests per client", async () => {
+    const address = await start(new RestAPI([], {
+      port: 0,
+      rateLimit: { max: 2, windowMs: 60_000 },
+    }));
+    expect((await fetch(`${address}/tools`)).status).toBe(200);
+    expect((await fetch(`${address}/tools`)).status).toBe(200);
+    expect((await fetch(`${address}/tools`)).status).toBe(429);
+  });
+
+  it("limits concurrent tool calls", async () => {
+    let release!: () => void;
+    const slowTool = namedTool("test.slow", () => new Promise((resolve) => {
+      release = () => resolve(successResult(null));
+    }));
+    const address = await start(new RestAPI([slowTool], { port: 0, maxConcurrent: 1 }));
+    const first = fetch(`${address}/tools/call`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "test.slow", arguments: {} }),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const second = await fetch(`${address}/tools/call`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "test.slow", arguments: {} }),
+    });
+    expect(second.status).toBe(503);
+    release();
+    expect((await first).status).toBe(200);
   });
 });

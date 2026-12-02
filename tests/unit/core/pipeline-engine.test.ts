@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { PipelineEngine } from "../../../src/core/pipeline-engine.js";
 import { Tool, ToolResult, successResult } from "../../../src/core/types.js";
 
@@ -12,7 +12,7 @@ describe("PipelineEngine", () => {
       parameters: {
         type: "object",
         properties: {
-          value: { type: "string" },
+          value: { type: ["string", "array"] },
         },
         required: ["value"],
         additionalProperties: false,
@@ -116,6 +116,43 @@ describe("PipelineEngine", () => {
     const result = await engine.run({ pipeline: "step-output-test", params: { value: "hello" } });
     expect(result.success).toBe(true);
     if (result.success) expect(result.data.steps[1].output).toEqual({ echoed: "hello-next" });
+  });
+
+  it("should return a dry-run plan without executing tools", async () => {
+    (engine as any).pipelines.set("dry-run-test", {
+      name: "dry-run-test",
+      description: "Dry run",
+      version: "1.0.0",
+      params: { value: { type: "string", required: true } },
+      steps: [{ id: "step1", tool: "test.tool", params: { value: "{{value}}" } }],
+      outputs: {},
+    });
+    const tool = (engine as any).tools.get("test.tool");
+    const execute = vi.spyOn(tool, "execute");
+    const result = await engine.run({ pipeline: "dry-run-test", params: { value: "planned" }, dryRun: true });
+    expect(result.success).toBe(true);
+    expect(result.metadata).toMatchObject({ dryRun: true });
+    expect(execute).not.toHaveBeenCalled();
+    if (result.success) {
+      expect(result.data.steps[0].output).toEqual({ params: { value: "planned" } });
+    }
+  });
+
+  it("should validate tool inputs during direct pipeline execution", async () => {
+    (engine as any).pipelines.set("invalid-tool-input", {
+      name: "invalid-tool-input",
+      description: "Invalid input",
+      version: "1.0.0",
+      params: {},
+      steps: [{ id: "step1", tool: "test.tool", params: {} }],
+      outputs: {},
+    });
+    const tool = (engine as any).tools.get("test.tool");
+    const execute = vi.spyOn(tool, "execute");
+    const result = await engine.run({ pipeline: "invalid-tool-input", params: {} });
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toContain("Invalid arguments");
+    expect(execute).not.toHaveBeenCalled();
   });
 
   it("should reject unknown parameters", async () => {
