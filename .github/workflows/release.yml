@@ -34,7 +34,7 @@ jobs:
           cache: npm
 
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v14
+        uses: DeterminateSystems/nix-installer-action@v23
         with:
           extra-conf: |
             experimental-features = flakes nix-command ca-derivations

@@ -22,7 +22,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Dependency Review
-        uses: actions/dependency-review-action@v4
+        uses: actions/dependency-review-action@v5
         with:
           base-ref: ${{ inputs.base_ref || github.base_ref }}
           head-ref: ${{ inputs.head_ref || github.head_ref }}

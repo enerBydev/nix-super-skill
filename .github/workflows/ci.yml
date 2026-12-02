@@ -5,6 +5,7 @@ on:
     branches: [main, develop]
   pull_request:
     branches: [main, develop]
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
 env:
@@ -14,26 +15,18 @@ jobs:
   conventional-commit:
     name: Conventional Commit
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
     steps:
-      - name: Validate PR title
-        uses: amannn/action-semantic-pull-request@v5
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Validate current PR title
+        if: github.event_name == 'pull_request'
+        run: |
+          title="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq .title)"
+          PR_TITLE="$title" node scripts/check-conventional-title.mjs
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          types: |
-            feat
-            fix
-            docs
-            style
-            refactor
-            perf
-            test
-            build
-            ci
-            chore
-            revert
-          requireScope: false
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
 
   lint-and-typecheck:
     name: Lint & TypeCheck
@@ -76,11 +69,12 @@ jobs:
       - name: Run unit tests
         run: npm test -- tests/unit/
 
-      - name: Upload coverage
-        uses: codecov/codecov-action@v5
+      - name: Upload coverage artifact
+        uses: actions/upload-artifact@v6
         with:
-          files: ./coverage/lcov.info
-          fail_ci_if_error: false
+          name: coverage-lcov
+          path: coverage/lcov.info
+          retention-days: 14
 
   integration-tests:
     name: Integration Tests
@@ -99,7 +93,7 @@ jobs:
         run: npm ci
 
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v14
+        uses: DeterminateSystems/nix-installer-action@v23
         with:
           extra-conf: |
             experimental-features = flakes nix-command ca-derivations
@@ -124,7 +118,7 @@ jobs:
         run: npm ci
 
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v14
+        uses: DeterminateSystems/nix-installer-action@v23
         with:
           extra-conf: |
             experimental-features = flakes nix-command ca-derivations
@@ -150,6 +144,12 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@v23
+        with:
+          extra-conf: |
+            experimental-features = flakes nix-command ca-derivations
 
       - name: Build project
         run: npm run build
