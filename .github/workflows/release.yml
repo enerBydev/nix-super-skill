@@ -28,6 +28,12 @@ jobs:
           extra-conf: |
             experimental-features = flakes nix-command ca-derivations
 
+      - name: Verify Nix installation
+        run: |
+          which nix
+          nix --version
+          nix eval --expr '1 + 1'
+
       - name: Build
         run: npm run build
 
