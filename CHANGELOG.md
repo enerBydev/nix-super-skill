@@ -5,6 +5,64 @@ All notable changes to the Nix Super Skill will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0](https://github.com/enerBydev/nix-super-skill/compare/v0.1.0...v0.1.0) (2026-12-02)
+
+
+### Features
+
+* complete Nix Super Skill implementation with all 7 phases ([faa603d](https://github.com/enerBydev/nix-super-skill/commit/faa603d989d4ea283fcd4d913bb7090010cbbeec))
+* load and validate packaged YAML pipelines ([fed625a](https://github.com/enerBydev/nix-super-skill/commit/fed625a07210e7668d226c4d37093b4216bbbfce))
+* persist vector knowledge and index documentation updates ([bcfae11](https://github.com/enerBydev/nix-super-skill/commit/bcfae11488a5fba10ae1205bf16aba620a92bd66))
+
+
+### Bug Fixes
+
+* add --extra-experimental-features nix-command to all Nix CLI commands ([dd9f032](https://github.com/enerBydev/nix-super-skill/commit/dd9f03299133d06ab13a4e2d29cf08b74ca14e92))
+* add experimental features flags to all nix commands in nix-executor ([9e7dcd5](https://github.com/enerBydev/nix-super-skill/commit/9e7dcd55cb9e9fe0f5ce46ae7d65071794021db3))
+* add Nix installation to Release workflow ([d530a5b](https://github.com/enerBydev/nix-super-skill/commit/d530a5b917cb6461b2bb3b5d6e8aaaa1f832c23a))
+* add Nix verification step to Release workflow ([4d35850](https://github.com/enerBydev/nix-super-skill/commit/4d35850e0be04a2ef3563c63bae9e1675de9e435))
+* align Nix executor with real CLI contracts ([0e652ed](https://github.com/enerBydev/nix-super-skill/commit/0e652edcff6886aec258df271deb4e8638521a45))
+* configure Nix experimental features in /etc/nix/nix.conf for Release workflow ([f540f43](https://github.com/enerBydev/nix-super-skill/commit/f540f4370ee0b5274a1e64dcee1343475d3a6482))
+* configure Nix experimental features in nix.conf for Release workflow ([9404d9d](https://github.com/enerBydev/nix-super-skill/commit/9404d9d38946acfa8b4ac76868d4ee25daa1bb08))
+* configure Nix experimental features in nix.conf for Release workflow ([82c2deb](https://github.com/enerBydev/nix-super-skill/commit/82c2deb645c6bd9fc3df655eff2298b60d1a6f88))
+* connect MCP integrations and validate SDK flows ([83967ce](https://github.com/enerBydev/nix-super-skill/commit/83967ce0cf44b0e4d76c38f05be620087f597852))
+* connect pipeline tools and interpolate execution params ([082e161](https://github.com/enerBydev/nix-super-skill/commit/082e1613d34e86b772b7c23cf1b51b95b4aab77e))
+* disable non-persistent scheduled updater simulation ([132adb5](https://github.com/enerBydev/nix-super-skill/commit/132adb5975d7780a7a9a44dab688003033415811))
+* enable nix-command and flakes experimental features in Release workflow ([0f097e3](https://github.com/enerBydev/nix-super-skill/commit/0f097e35445a0b5499e5d343f5432baba160edbb))
+* enforce tool schemas before execution ([e163a14](https://github.com/enerBydev/nix-super-skill/commit/e163a14379a2666387ead0080a236bde56152c63))
+* fix ESM build output - copy ESM build to dist/index.mjs ([ac866a0](https://github.com/enerBydev/nix-super-skill/commit/ac866a016b641cfd811c40d0caed527eb86ae2ab))
+* fix linting issues - unused variables and import type fixes ([91ee571](https://github.com/enerBydev/nix-super-skill/commit/91ee571af9d4dd6fbaa69600e4f0cac0ac049f1a))
+* fix Nix configuration in Release workflow - use sudo tee correctly ([aa3b58e](https://github.com/enerBydev/nix-super-skill/commit/aa3b58e490a8d1290b5d6a55bcdd1511074dc2d9))
+* fix nix experimental-features flag format - use comma-separated nix-command,flakes instead of space-separated nix-command flakes ([d7e972c](https://github.com/enerBydev/nix-super-skill/commit/d7e972c76cbcf6b6081c1a3d49e5d0143f6b2c86))
+* fix scheduled-updaters workflow to use ESM dynamic import instead of require ([50282d1](https://github.com/enerBydev/nix-super-skill/commit/50282d1159cc13cdea02dfe42f6491d71fd003cd))
+* honor services in devenv generation ([c83f2a1](https://github.com/enerBydev/nix-super-skill/commit/c83f2a178ea60e6b6e4ea8127e22ffd3672f4d53))
+* install Nix before CI release tests ([3aa485f](https://github.com/enerBydev/nix-super-skill/commit/3aa485ff7aa31e2dc1071e789f635e5031a62cc6))
+* install Nix manually in Release workflow to ensure PATH persistence ([317110d](https://github.com/enerBydev/nix-super-skill/commit/317110d54b245f161bfee15007de0898d9af0ff8))
+* keep Nix diagnostics compatible with older CLI versions ([6e77b83](https://github.com/enerBydev/nix-super-skill/commit/6e77b83ab9ccda36e63a8337a555e48b20478407))
+* load configuration from YAML and environment ([c5560a9](https://github.com/enerBydev/nix-super-skill/commit/c5560a96d36041332ec81418d18d3905cc888612))
+* make system-changing tool commands explicit ([8883f24](https://github.com/enerBydev/nix-super-skill/commit/8883f243071ba15fd7f1befdc88a218559c6f5e7))
+* preserve Nix diagnostics in tool errors ([217fefa](https://github.com/enerBydev/nix-super-skill/commit/217fefa93a22a1bdc967f4067f3fee5fb73155f8))
+* publish releases only from version tags ([00e9cfe](https://github.com/enerBydev/nix-super-skill/commit/00e9cfeae73708832e5893d491537043171984e9))
+* register NixOS and Home Manager tools ([f637176](https://github.com/enerBydev/nix-super-skill/commit/f637176b14d00075de5df5760b068eaa962e9758))
+* remove --extra-experimental-features flag - nix-command enabled by default in Nix 2.36+ ([0397daf](https://github.com/enerBydev/nix-super-skill/commit/0397daf87786230ed2998c4632a5a4587846d52c))
+* rename benchmark files to .test.ts and run benchmarks without coverage in CI ([e0cef81](https://github.com/enerBydev/nix-super-skill/commit/e0cef8178bfeb594b5bb650f2ed43c6b87d97f03))
+* report real component health and isolate failures ([dcc23a1](https://github.com/enerBydev/nix-super-skill/commit/dcc23a1d7f85b79c489ae89f580f73d5d35d9795))
+* return JSON-RPC envelopes from internal MCP dispatcher ([ef8a8c3](https://github.com/enerBydev/nix-super-skill/commit/ef8a8c3cd202ce0fe95e9bbbddfd8187e8c88a36))
+* secure REST defaults and health responses ([9b365fb](https://github.com/enerBydev/nix-super-skill/commit/9b365fb933e939bdd3fdaa004f5d6428710db27e))
+* set NIX_CONFIG env var at job level for Release workflow ([73b8a4d](https://github.com/enerBydev/nix-super-skill/commit/73b8a4ddf551eac5ed39390c9078dbf92d89cf8c))
+* set NIX_CONFIG env var for experimental features in Release workflow ([3bfe586](https://github.com/enerBydev/nix-super-skill/commit/3bfe58648e6ad10835efae144eaad7e193d06a1d))
+* ship working ESM package and CLI ([858a111](https://github.com/enerBydev/nix-super-skill/commit/858a11164b31b8ba2b200e0e47be3497f38c79d8))
+* start nix-daemon and verify nix installation in Release workflow ([5bdc877](https://github.com/enerBydev/nix-super-skill/commit/5bdc8772b84cb24f4e8d594ad6adaba7db3d9bd6))
+* use --extra-experimental-features nix-command for all Nix commands ([208cebc](https://github.com/enerBydev/nix-super-skill/commit/208cebcd495cff61cc643f483fdea3bc2b7fc63f))
+* use a publicly available embedding model ([f4316c9](https://github.com/enerBydev/nix-super-skill/commit/f4316c94b1b60b302ece5a633fe5510089053c12))
+* use nix-command without flakes in flakes flag ([80c415b](https://github.com/enerBydev/nix-super-skill/commit/80c415b28ba961c1ce99b071ccb51c065e757c6c))
+* use sudo for mkdir in Release workflow Nix configuration ([604de33](https://github.com/enerBydev/nix-super-skill/commit/604de333574b1885cfac4dec5fd3600a6b287405))
+* use supported Nix diagnostics command ([9afc34a](https://github.com/enerBydev/nix-super-skill/commit/9afc34a86d1e0d7a78233d4280312516bc627a18))
+* use the official NixOS wiki API endpoint ([396a9c0](https://github.com/enerBydev/nix-super-skill/commit/396a9c0475ced589409e510f9aaefdda547e7a62))
+* validate and terminate text chunking ([3c0c898](https://github.com/enerBydev/nix-super-skill/commit/3c0c898da35e42a4f24645c90979d50bd366a131))
+* validate vector embeddings and search limits ([9eab7c3](https://github.com/enerBydev/nix-super-skill/commit/9eab7c3ff14562576273418665d20ffc75c2421c))
+* write Nix config BEFORE installing Nix in Release workflow ([f09ce27](https://github.com/enerBydev/nix-super-skill/commit/f09ce273ff95a933ef2330e990c6a093ebbb04a1))
+
 ## [Unreleased]
 
 ### Added
