@@ -307,7 +307,7 @@ export class NixExecutor {
 
   async doctor(): Promise<ToolResult> {
     return withSpan("nix.doctor", async (_span) => {
-      const args = ["--extra-experimental-features", "nix-command", "config", "check"];
+      const args = ["--extra-experimental-features", "nix-command", "doctor"];
       try {
         const { stdout, stderr } = await this.runCommand(args);
         const output = [stdout.trim(), stderr.trim()].filter(Boolean).join("\n");
