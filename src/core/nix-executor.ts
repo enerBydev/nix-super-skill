@@ -276,11 +276,11 @@ export class NixExecutor {
 
   async doctor(): Promise<ToolResult> {
     return withSpan("nix.doctor", async (_span) => {
-      const args = ["doctor", "--extra-experimental-features", "nix-command", "--json"];
+      const args = ["--extra-experimental-features", "nix-command", "config", "check"];
       try {
-        const { stdout } = await this.runCommand(args);
-        const data = JSON.parse(stdout);
-        return successResult(data);
+        const { stdout, stderr } = await this.runCommand(args);
+        const output = [stdout.trim(), stderr.trim()].filter(Boolean).join("\n");
+        return successResult(output);
       } catch (error) {
         logger.error({ error, args }, "nix doctor failed");
         return errorResult(String(error));
