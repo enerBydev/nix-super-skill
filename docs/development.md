@@ -2,6 +2,8 @@
 
 ## Setup
 
+Use Node.js 22.15 or newer; CI also tests Node.js 24 compatibility.
+
 ```bash
 git clone --recurse-submodules https://github.com/enerBydev/nix-super-skill.git
 cd nix-super-skill
@@ -16,12 +18,12 @@ The internal submodule is optional for development and requires access to the pr
 npm run build
 npm run lint
 npm run typecheck
-npm test
+npm run test:coverage
 npm run test:policies
 npm run test:package
 ```
 
-The package smoke test creates a tarball, installs it into a temporary consumer, loads every export, starts and stops REST, executes the installed CLI, and loads all seven YAML pipelines.
+The coverage command runs the complete suite and requires at least 80% lines and statements under `src/core`; Nix must be available. Category-specific test commands run without coverage instrumentation. The package smoke test creates a tarball, installs it into a temporary consumer, loads every export, starts and stops REST, executes the installed CLI, and loads all seven YAML pipelines.
 
 ## Conventions
 
