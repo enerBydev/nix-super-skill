@@ -1,9 +1,22 @@
-import { describe, it, expect } from "vitest";
-import { loadConfig, FullConfigSchema } from "../../../src/core/config.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { loadConfig, FullConfigSchema, KnowledgeGraphConfigSchema } from "../../../src/core/config.js";
 
 describe("Config", () => {
+  let tempDir: string;
+
+  beforeEach(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "nix-super-skill-config-"));
+  });
+
+  afterEach(async () => {
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
   it("should load default config", () => {
-    const config = loadConfig();
+    const config = loadConfig({ env: {} });
     expect(config).toBeDefined();
     expect(config.nix.nixBinary).toBe("nix");
     expect(config.nix.sandbox).toBe(true);
@@ -33,5 +46,76 @@ describe("Config", () => {
     };
     const result = FullConfigSchema.safeParse(invalidConfig);
     expect(result.success).toBe(false);
+  });
+
+  it("loads YAML and applies environment variables with higher precedence", async () => {
+    const configPath = join(tempDir, "config.yaml");
+    await writeFile(configPath, `
+nix:
+  nixBinary: /file/nix
+  sandbox: false
+  maxBuildTime: 1000
+  experimentalFeatures: [flakes]
+knowledgeGraph:
+  dataDir: ~/nix-data
+  chunkSize: 100
+  chunkOverlap: 20
+updater:
+  githubToken: file-token
+logging:
+  level: warn
+`);
+    const config = loadConfig({
+      configPath,
+      env: {
+        NIX_SUPER_SKILL_NIX_BINARY: "/env/nix",
+        NIX_SUPER_SKILL_MAX_BUILD_TIME: "2000",
+        GITHUB_TOKEN: "environment-token",
+      },
+    });
+
+    expect(config.nix.nixBinary).toBe("/env/nix");
+    expect(config.nix.sandbox).toBe(false);
+    expect(config.nix.maxBuildTime).toBe(2000);
+    expect(config.nix.experimentalFeatures).toEqual(["flakes"]);
+    expect(config.knowledgeGraph.dataDir).toBe(resolve(homedir(), "nix-data"));
+    expect(config.updater.githubToken).toBe("environment-token");
+    expect(config.logging.level).toBe("warn");
+  });
+
+  it("expands home directories and parses environment lists", async () => {
+    const configPath = join(tempDir, "config.yaml");
+    await writeFile(configPath, "");
+    const config = loadConfig({
+      configPath,
+      env: {
+        NIX_SUPER_SKILL_NIX_BINARY: "~/bin/nix",
+        NIX_SUPER_SKILL_EXPERIMENTAL_FEATURES: "flakes, nix-command",
+        NIX_SUPER_SKILL_DATA_DIR: "~/custom-data",
+      },
+    });
+    expect(config.nix.nixBinary).toBe(resolve(homedir(), "bin/nix"));
+    expect(config.nix.experimentalFeatures).toEqual(["flakes", "nix-command"]);
+    expect(config.knowledgeGraph.dataDir).toBe(resolve(homedir(), "custom-data"));
+  });
+
+  it("rejects chunk overlap greater than or equal to chunk size", () => {
+    const result = KnowledgeGraphConfigSchema.safeParse({ chunkSize: 100, chunkOverlap: 100 });
+    expect(result.success).toBe(false);
+  });
+
+  it("reports invalid YAML with its path", async () => {
+    const configPath = join(tempDir, "broken.yaml");
+    await writeFile(configPath, "nix: [unterminated");
+    expect(() => loadConfig({ configPath, env: {} })).toThrow(configPath);
+  });
+
+  it("rejects invalid environment values", async () => {
+    const configPath = join(tempDir, "config.yaml");
+    await writeFile(configPath, "");
+    expect(() => loadConfig({
+      configPath,
+      env: { NIX_SUPER_SKILL_SANDBOX: "maybe" },
+    })).toThrow("NIX_SUPER_SKILL_SANDBOX");
   });
 });
