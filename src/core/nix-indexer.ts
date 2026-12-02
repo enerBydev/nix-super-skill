@@ -46,6 +46,10 @@ export class NixIndexer {
     this.executor = new NixExecutor(config);
   }
 
+  isIndexed(): boolean {
+    return this.indexed;
+  }
+
   async index(): Promise<void> {
     if (this.indexed) return;
 

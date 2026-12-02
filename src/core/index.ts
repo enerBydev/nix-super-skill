@@ -6,7 +6,7 @@ import { VectorStore } from "./vector-store.js";
 import { GraphDB } from "./graph-db.js";
 import { KnowledgeGraph } from "./knowledge-graph.js";
 import { PipelineEngine } from "./pipeline-engine.js";
-import { HealthChecker } from "./health.js";
+import { HealthChecker, createCoreHealthChecks } from "./health.js";
 import { initLogger } from "./logger.js";
 import { initTracing } from "./tracing.js";
 import type { NixConfig } from "./types.js";
@@ -62,12 +62,10 @@ export async function createNixSuperSkill(config: NixSuperSkillConfig): Promise<
   });
   const pipelineEngine = new PipelineEngine("", []);
   await pipelineEngine.loadPipelines("");
-  const healthChecker = new HealthChecker(executor, {
-    vectorDb: async () => ({ status: "ok", latencyMs: 0, lastCheck: new Date().toISOString(), details: "" }),
-    graphDb: async () => ({ status: "ok", latencyMs: 0, lastCheck: new Date().toISOString(), details: "" }),
-    indexer: async () => ({ status: "ok", latencyMs: 0, lastCheck: new Date().toISOString(), details: "" }),
-    embeddings: async () => ({ status: "ok", latencyMs: 0, lastCheck: new Date().toISOString(), details: "" }),
-  });
+  const healthChecker = new HealthChecker(
+    executor,
+    createCoreHealthChecks({ vectorStore, graphDb, indexer })
+  );
 
   return {
     executor,

@@ -20,6 +20,10 @@ export class GraphDB {
     logger.warn("Kuzu not yet implemented - using placeholder");
   }
 
+  isAvailable(): boolean {
+    return this.initialized && Boolean(this.conn);
+  }
+
   async query(cypher: string, params: Record<string, unknown> = {}): Promise<unknown[]> {
     return withSpan("graph.query", async (_span) => {
       if (!this.initialized || !this.conn) {

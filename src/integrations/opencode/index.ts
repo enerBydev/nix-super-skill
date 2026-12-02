@@ -2,6 +2,7 @@
 
 import { Tool } from "../../core/types.js";
 import { NixExecutor } from "../../core/nix-executor.js";
+import { NixIndexer } from "../../core/nix-indexer.js";
 import { KnowledgeGraph } from "../../core/knowledge-graph.js";
 import { PipelineEngine } from "../../core/pipeline-engine.js";
 import { VectorStore } from "../../core/vector-store.js";
@@ -9,7 +10,7 @@ import { GraphDB } from "../../core/graph-db.js";
 import { loadConfig } from "../../core/config.js";
 import { initLogger } from "../../core/logger.js";
 import { initTracing } from "../../core/tracing.js";
-import { HealthChecker } from "../../core/health.js";
+import { HealthChecker, createCoreHealthChecks } from "../../core/health.js";
 import { createOpenCodeTools, preToolHook, postToolHook } from "./opencode-tools.js";
 
 export interface OpenCodeSkillContext {
@@ -33,6 +34,10 @@ export async function createOpenCodeSkill(): Promise<OpenCodeSkillContext> {
     ...config.nix,
     nixpkgsPath: config.nix.nixpkgsPath ?? "",
   });
+  const indexer = new NixIndexer({
+    ...config.nix,
+    nixpkgsPath: config.nix.nixpkgsPath ?? "",
+  });
   const vectorStore = new VectorStore({
     dataDir: config.knowledgeGraph.dataDir,
     dimension: 768,
@@ -48,12 +53,10 @@ export async function createOpenCodeSkill(): Promise<OpenCodeSkillContext> {
   await pipelineEngine.loadPipelines("");
 
   // Health checker
-  const healthChecker = new HealthChecker(executor, {
-    vectorDb: () => vectorStore.count().then(() => ({ status: "ok" as const, latencyMs: 0, lastCheck: new Date().toISOString(), details: "" })),
-    graphDb: () => Promise.resolve({ status: "ok" as const, latencyMs: 0, lastCheck: new Date().toISOString(), details: "" }),
-    indexer: () => Promise.resolve({ status: "ok" as const, latencyMs: 0, lastCheck: new Date().toISOString(), details: "" }),
-    embeddings: () => Promise.resolve({ status: "ok" as const, latencyMs: 0, lastCheck: new Date().toISOString(), details: "" }),
-  });
+  const healthChecker = new HealthChecker(
+    executor,
+    createCoreHealthChecks({ vectorStore, graphDb, indexer })
+  );
 
   // Create tools
   const tools = createOpenCodeTools(executor, knowledgeGraph, pipelineEngine);

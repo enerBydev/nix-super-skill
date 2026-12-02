@@ -1,8 +1,48 @@
 // Health check endpoint
 
 import { NixExecutor } from "./nix-executor.js";
+import { NixIndexer } from "./nix-indexer.js";
+import { VectorStore } from "./vector-store.js";
+import { GraphDB } from "./graph-db.js";
+import { isEmbedderLoaded } from "./embedding-pipeline.js";
 import { HealthCheck, ComponentHealth } from "./types.js";
 import { withSpan } from "./tracing.js";
+
+export interface ComponentHealthChecks {
+  vectorDb: () => Promise<ComponentHealth>;
+  graphDb: () => Promise<ComponentHealth>;
+  indexer: () => Promise<ComponentHealth>;
+  embeddings: () => Promise<ComponentHealth>;
+}
+
+function component(status: ComponentHealth["status"], details: string): ComponentHealth {
+  return { status, latencyMs: 0, lastCheck: new Date().toISOString(), details };
+}
+
+export function createCoreHealthChecks(components: {
+  vectorStore: VectorStore;
+  graphDb: GraphDB;
+  indexer: NixIndexer;
+}): ComponentHealthChecks {
+  return {
+    vectorDb: async () => {
+      await components.vectorStore.count();
+      return component("warning", "In-memory vector store; data is not persistent");
+    },
+    graphDb: async () => component(
+      components.graphDb.isAvailable() ? "ok" : "warning",
+      components.graphDb.isAvailable() ? "" : "Graph backend is not initialized"
+    ),
+    indexer: async () => component(
+      components.indexer.isIndexed() ? "ok" : "warning",
+      components.indexer.isIndexed() ? "" : "Nixpkgs index has not been built"
+    ),
+    embeddings: async () => component(
+      isEmbedderLoaded() ? "ok" : "warning",
+      isEmbedderLoaded() ? "" : "Embedding model is loaded on demand"
+    ),
+  };
+}
 
 export class HealthChecker {
   private executor: NixExecutor;
@@ -14,12 +54,7 @@ export class HealthChecker {
 
   constructor(
     executor: NixExecutor,
-    checks: {
-      vectorDb: () => Promise<ComponentHealth>;
-      graphDb: () => Promise<ComponentHealth>;
-      indexer: () => Promise<ComponentHealth>;
-      embeddings: () => Promise<ComponentHealth>;
-    }
+    checks: ComponentHealthChecks
   ) {
     this.executor = executor;
     this.startTime = Date.now();
@@ -34,10 +69,10 @@ export class HealthChecker {
       const [nix, git, vectorDb, graphDb, indexer, embeddings] = await Promise.all([
         this.checkNix(),
         this.checkGit(),
-        this.vectorDbCheck(),
-        this.graphDbCheck(),
-        this.indexerCheck(),
-        this.embeddingsCheck(),
+        this.runComponentCheck(this.vectorDbCheck),
+        this.runComponentCheck(this.graphDbCheck),
+        this.runComponentCheck(this.indexerCheck),
+        this.runComponentCheck(this.embeddingsCheck),
       ]);
 
       const checks = { nix, git, vectorDb, graphDb, indexer, embeddings };
@@ -59,6 +94,18 @@ export class HealthChecker {
     });
   }
 
+  private async runComponentCheck(check: () => Promise<ComponentHealth>): Promise<ComponentHealth> {
+    try {
+      return await check();
+    } catch (error) {
+      return {
+        status: "error",
+        lastCheck: new Date().toISOString(),
+        details: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
   private async checkNix(): Promise<ComponentHealth> {
     const start = Date.now();
     try {
@@ -68,9 +115,9 @@ export class HealthChecker {
       if (result.success) {
         return { status: "ok", latencyMs: latency, lastCheck: new Date().toISOString(), details: "" };
       }
-      return { status: "warning", latencyMs: latency, lastCheck: new Date().toISOString(), details: result.error ?? "Unknown error" };
+      return { status: "error", latencyMs: latency, lastCheck: new Date().toISOString(), details: result.error ?? "Unknown error" };
     } catch (error) {
-      return { status: "warning", latencyMs: Date.now() - start, lastCheck: new Date().toISOString(), details: String(error) };
+      return { status: "error", latencyMs: Date.now() - start, lastCheck: new Date().toISOString(), details: String(error) };
     }
   }
 

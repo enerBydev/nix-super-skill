@@ -15,6 +15,10 @@ export interface EmbeddingConfig {
 
 let embedder: any = null;
 
+export function isEmbedderLoaded(): boolean {
+  return embedder !== null;
+}
+
 export async function getEmbedder(model: string = "nomic-embed-text"): Promise<any> {
   if (!embedder) {
     logger.info({ model }, "Loading embedding model...");
