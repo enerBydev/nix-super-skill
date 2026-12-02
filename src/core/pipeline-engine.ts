@@ -103,8 +103,7 @@ export class PipelineEngine {
           id: "analyze_shell",
           tool: "nix.eval",
           params: {
-            file: "{{shellPath}}",
-            expression: "builtins.fromJSON (builtins.toJSON import ./.)",
+            expression: "builtins.fromJSON (builtins.toJSON (import {{shellPath}}))",
           },
         },
         {
@@ -148,8 +147,7 @@ export class PipelineEngine {
           id: "check_deps",
           tool: "nix.eval",
           params: {
-            file: "{{buildPath}}/flake.nix",
-            expression: "inputs",
+            expression: "(import {{buildPath}}/flake.nix).inputs",
           },
         },
       ],

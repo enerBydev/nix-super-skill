@@ -15,10 +15,10 @@ export function createNixEvalTool(executor: NixExecutor): Tool {
         expression: { type: "string", description: "Nix expression to evaluate" },
         file: { type: "string", description: "Optional file path to evaluate" },
         args: { type: "object", description: "Arguments to pass (--argstr)", additionalProperties: { type: "string" } },
-        strict: { type: "boolean", default: true, description: "Enable strict evaluation" },
+        strict: { type: "boolean", default: true, description: "Evaluate without --impure (default: true)" },
         json: { type: "boolean", default: true, description: "Output as JSON" },
       },
-      required: ["expression"],
+      required: [],
       additionalProperties: false,
     },
     execute: async (params: Record<string, unknown>): Promise<ToolResult> => {

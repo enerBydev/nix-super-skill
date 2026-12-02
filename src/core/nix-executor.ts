@@ -19,24 +19,24 @@ export class NixExecutor {
   private async runCommand(
     args: string[],
     options: SpawnOptions = {},
-    timeoutMs: number = this.config.maxBuildTime
+    timeoutMs: number = this.config.maxBuildTime,
+    binary: string = this.config.nixBinary
   ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
     return withSpan("nix.cli", async (span) => {
       span.setAttribute("nix.args", args.join(" "));
       span.setAttribute("nix.timeout_ms", timeoutMs);
 
       const startTime = Date.now();
-      const nixPath = this.config.nixBinary;
 
-      // Verify nix exists
       try {
-        await this.spawnAsync("which", [nixPath]);
+        await this.spawnAsync("which", [binary]);
       } catch {
-        throw new NixNotFoundError(nixPath);
+        throw new NixNotFoundError(binary);
       }
 
-      const child = spawn(nixPath, args, {
+      const child = spawn(binary, args, {
         stdio: ["ignore", "pipe", "pipe"],
+        detached: process.platform !== "win32",
         env: {
           ...process.env,
           NIX_CONFIG: this.buildNixConfig(),
@@ -44,28 +44,43 @@ export class NixExecutor {
         ...options,
       });
 
+      const maxOutputBytes = 10 * 1024 * 1024;
       let stdout = "";
       let stderr = "";
+      let outputExceeded = false;
+      const appendOutput = (current: string, data: unknown): string => {
+        if (outputExceeded) return current;
+        const next = current + String(data);
+        if (Buffer.byteLength(next) > maxOutputBytes) {
+          outputExceeded = true;
+          this.killProcess(child);
+          return current;
+        }
+        return next;
+      };
+      child.stdout?.on("data", (data) => { stdout = appendOutput(stdout, data); });
+      child.stderr?.on("data", (data) => { stderr = appendOutput(stderr, data); });
 
-      child.stdout?.on("data", (data) => (stdout += data.toString()));
-      child.stderr?.on("data", (data) => (stderr += data.toString()));
-
-      const timeoutPromise = new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new NixTimeoutError(args.join(" "), timeoutMs)), timeoutMs)
-      );
+      let timeout: NodeJS.Timeout | undefined;
+      const exitPromise = this.waitForClose(child);
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => {
+          this.killProcess(child);
+          reject(new NixTimeoutError(args.join(" "), timeoutMs));
+        }, timeoutMs);
+      });
 
       try {
-        const exitCode = await Promise.race([
-          this.waitForExit(child),
-          timeoutPromise,
-        ]);
+        const exitCode = await Promise.race([exitPromise, timeoutPromise]);
 
         const duration = (Date.now() - startTime) / 1000;
         toolDuration.observe({ tool: args[0] }, duration);
-
         span.setAttribute("nix.exit_code", exitCode);
         span.setAttribute("nix.duration_ms", Date.now() - startTime);
 
+        if (outputExceeded) {
+          throw new NixError("Nix command output exceeded 10 MiB", "OUTPUT_LIMIT", stdout, stderr);
+        }
         if (exitCode !== 0) {
           throw new NixError(
             `Nix command failed: ${args.join(" ")}`,
@@ -77,21 +92,29 @@ export class NixExecutor {
         }
 
         return { stdout, stderr, exitCode };
-      } catch (error) {
-        if (error instanceof NixTimeoutError) {
-          child.kill("SIGKILL");
-          throw error;
-        }
-        throw error;
+      } finally {
+        if (timeout) clearTimeout(timeout);
       }
     });
   }
 
-  private waitForExit(child: ReturnType<typeof spawn>): Promise<number> {
+  private waitForClose(child: ReturnType<typeof spawn>): Promise<number> {
     return new Promise((resolve, reject) => {
-      child.on("exit", (code) => resolve(code ?? 1));
+      child.on("close", (code) => resolve(code ?? 1));
       child.on("error", reject);
     });
+  }
+
+  private killProcess(child: ReturnType<typeof spawn>): void {
+    try {
+      if (process.platform !== "win32" && child.pid !== undefined) {
+        process.kill(-child.pid, "SIGKILL");
+      } else {
+        child.kill("SIGKILL");
+      }
+    } catch {
+      // The process may already have exited.
+    }
   }
 
   private buildNixConfig(): string {
@@ -112,10 +135,18 @@ export class NixExecutor {
 
   async eval(options: NixEvalOptions): Promise<ToolResult> {
     return withSpan("nix.eval", async (_span) => {
-      const args = ["eval", "--json", "--impure", "--expr", options.expression, "--extra-experimental-features", "nix-command"];
+      const hasExpression = options.expression !== undefined;
+      if (hasExpression === (options.file !== undefined)) {
+        return errorResult("Exactly one of expression or file must be provided");
+      }
 
-      if (options.file) {
-        args.push("--file", options.file);
+      const args = ["--extra-experimental-features", "nix-command", "eval"];
+      if (options.json !== false) args.push("--json");
+      if (options.strict === false) args.push("--impure");
+      if (hasExpression) {
+        args.push("--expr", options.expression!);
+      } else {
+        args.push("--file", options.file!);
       }
       if (options.args) {
         for (const [key, value] of Object.entries(options.args)) {
@@ -125,8 +156,7 @@ export class NixExecutor {
 
       try {
         const { stdout } = await this.runCommand(args);
-        const data = JSON.parse(stdout);
-        return successResult(data);
+        return successResult(options.json === false ? stdout : JSON.parse(stdout));
       } catch (error) {
         logger.error({ error, args }, "nix eval failed");
         return errorResult(String(error));
@@ -138,15 +168,16 @@ export class NixExecutor {
     return withSpan("nix.build", async (_span) => {
       const args = ["build", "--json", "--extra-experimental-features", "nix-command"];
 
-      if (options.outputs) {
-        for (const output of options.outputs) {
-          args.push("--outputs", output);
-        }
-      }
       if (options.noLink) args.push("--no-link");
       if (options.printOutPaths) args.push("--print-out-paths");
 
-      args.push(options.path);
+      if (options.outputs?.length) {
+        for (const output of options.outputs) {
+          args.push(`${options.path}^${output}`);
+        }
+      } else {
+        args.push(options.path);
+      }
 
       try {
         const { stdout } = await this.runCommand(args);
@@ -161,7 +192,7 @@ export class NixExecutor {
 
   async run(packagePath: string, args: string[] = [], options?: { cwd?: string }): Promise<ToolResult> {
     return withSpan("nix.run", async (_span) => {
-      const nixArgs = ["run", packagePath, "--extra-experimental-features", "nix-command", "--", ...args];
+      const nixArgs = ["--extra-experimental-features", "nix-command", "run", packagePath, "--", ...args];
       try {
         const { stdout } = await this.runCommand(nixArgs, options);
         return successResult(stdout);
@@ -174,14 +205,19 @@ export class NixExecutor {
 
   async search(options: NixSearchOptions): Promise<ToolResult> {
     return withSpan("nix.search", async (_span) => {
-      const args = ["search", "--json", "--extra-experimental-features", "nix-command", options.query];
-      if (options.type) args.push("--type", options.type);
-      if (options.limit) args.push("--limit", String(options.limit));
+      if (options.type && options.type !== "packages") {
+        return errorResult(`Unsupported search type: ${options.type}`);
+      }
+      const args = [
+        "--extra-experimental-features", "nix-command flakes",
+        "search", "--json", "nixpkgs", options.query,
+      ];
 
       try {
         const { stdout } = await this.runCommand(args);
-        const data = JSON.parse(stdout);
-        return successResult(data);
+        const data = JSON.parse(stdout) as Record<string, unknown>;
+        const entries = Object.entries(data);
+        return successResult(Object.fromEntries(entries.slice(0, options.limit ?? entries.length)));
       } catch (error) {
         logger.error({ error, args }, "nix search failed");
         return errorResult(String(error));
@@ -191,17 +227,14 @@ export class NixExecutor {
 
   async option(options: NixOptionOptions): Promise<ToolResult> {
     return withSpan("nix.option", async (_span) => {
-      const args = ["nixos-option", "--json", "--extra-experimental-features", "nix-command", options.pattern];
-      if (options.exact) args.push("--exact");
-      if (options.showType) args.push("--show-type");
-      if (options.showDescription) args.push("--show-description");
-      if (options.showDefault) args.push("--show-default");
-      if (options.showExample) args.push("--show-example");
+      if (options.showType || options.showDescription || options.showDefault || options.showExample) {
+        return errorResult("nixos-option does not support selective display flags; omit them for full option details");
+      }
+      const args = [options.pattern];
 
       try {
-        const { stdout } = await this.runCommand(args);
-        const data = JSON.parse(stdout);
-        return successResult(data);
+        const { stdout } = await this.runCommand(args, {}, this.config.maxBuildTime, "nixos-option");
+        return successResult(stdout.trim());
       } catch (error) {
         logger.error({ error, args }, "nix option failed");
         return errorResult(String(error));
@@ -211,8 +244,10 @@ export class NixExecutor {
 
   async flakeInit(options: { template: string; targetDir: string; overwrite?: boolean }): Promise<ToolResult> {
     return withSpan("nix.flake.init", async (_span) => {
-      const args = ["flake", "--extra-experimental-features", "nix-command", "init", "-t", options.template, "--no-write-lock-file"];
-      if (options.overwrite) args.push("--force");
+      if (options.overwrite) {
+        return errorResult("overwrite is not supported; choose an empty target directory");
+      }
+      const args = ["--extra-experimental-features", "nix-command flakes", "flake", "init", "-t", options.template, "--no-write-lock-file"];
 
       try {
         const { stdout } = await this.runCommand(args, { cwd: options.targetDir });
@@ -226,7 +261,7 @@ export class NixExecutor {
 
   async flakeShow(flake: string): Promise<ToolResult> {
     return withSpan("nix.flake.show", async (_span) => {
-      const args = ["flake", "--extra-experimental-features", "nix-command", "show", "--json", flake];
+      const args = ["--extra-experimental-features", "nix-command flakes", "flake", "show", "--json", flake];
       try {
         const { stdout } = await this.runCommand(args);
         const data = JSON.parse(stdout);
@@ -240,14 +275,13 @@ export class NixExecutor {
 
   async flakeCheck(flake: string, allSystems = true): Promise<ToolResult> {
     return withSpan("nix.flake.check", async (_span) => {
-      const args = ["flake", "--extra-experimental-features", "nix-command", "check", "--json"];
+      const args = ["--extra-experimental-features", "nix-command flakes", "flake", "check"];
       if (allSystems) args.push("--all-systems");
       args.push(flake);
 
       try {
-        const { stdout } = await this.runCommand(args, {}, 600000); // 10 min timeout
-        const data = JSON.parse(stdout);
-        return successResult(data);
+        const { stdout, stderr } = await this.runCommand(args, {}, 600000); // 10 min timeout
+        return successResult([stdout.trim(), stderr.trim()].filter(Boolean).join("\n"));
       } catch (error) {
         logger.error({ error, args }, "flake check failed");
         return errorResult(String(error));
@@ -257,16 +291,13 @@ export class NixExecutor {
 
   async flakeUpdate(flake: string, inputs?: string[]): Promise<ToolResult> {
     return withSpan("nix.flake.update", async (_span) => {
-      const args = ["flake", "--extra-experimental-features", "nix-command", "update", "--json"];
-      if (inputs?.length) {
-        for (const input of inputs) args.push("--input", input);
-      }
-      args.push(flake);
+      const args = ["--extra-experimental-features", "nix-command flakes", "flake", "update"];
+      if (inputs?.length) args.push(...inputs);
+      args.push("--flake", flake);
 
       try {
-        const { stdout } = await this.runCommand(args);
-        const data = JSON.parse(stdout);
-        return successResult(data);
+        const { stdout, stderr } = await this.runCommand(args);
+        return successResult([stdout.trim(), stderr.trim()].filter(Boolean).join("\n"));
       } catch (error) {
         logger.error({ error, args }, "flake update failed");
         return errorResult(String(error));
@@ -290,11 +321,10 @@ export class NixExecutor {
 
   async gc(): Promise<ToolResult> {
     return withSpan("nix.gc", async (_span) => {
-      const args = ["store", "--extra-experimental-features", "nix-command", "gc", "--json"];
+      const args = ["--extra-experimental-features", "nix-command", "store", "gc"];
       try {
-        const { stdout } = await this.runCommand(args);
-        const data = JSON.parse(stdout);
-        return successResult(data);
+        const { stdout, stderr } = await this.runCommand(args);
+        return successResult([stdout.trim(), stderr.trim()].filter(Boolean).join("\n"));
       } catch (error) {
         logger.error({ error, args }, "nix gc failed");
         return errorResult(String(error));

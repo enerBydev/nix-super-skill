@@ -16,7 +16,7 @@ export interface ToolResult<T = unknown> {
 }
 
 export interface NixEvalOptions {
-  expression: string;
+  expression?: string;
   file?: string;
   args?: Record<string, string>;
   strict?: boolean;

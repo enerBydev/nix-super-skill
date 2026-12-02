@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { NixExecutor } from "../../src/core/nix-executor.js";
 import { spawnSync } from "child_process";
+import { mkdtemp, rm, writeFile } from "fs/promises";
+import { tmpdir } from "os";
+import { join } from "path";
 
 const nixAvailable = spawnSync("nix", ["--version"], { timeout: 5000 }).status === 0;
 
@@ -32,11 +35,37 @@ describe("NixExecutor Integration", () => {
     }
   });
 
+  it.skipIf(!nixAvailable)("should evaluate a file without an expression", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "nix-eval-"));
+    try {
+      const file = join(dir, "value.nix");
+      await writeFile(file, "{ x = 42; }");
+      const result = await executor.eval({ file });
+      expect(result.success).toBe(true);
+      expect(result.data).toEqual({ x: 42 });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it.skipIf(!nixAvailable)("should handle eval errors gracefully", async () => {
     const result = await executor.eval({ expression: "abort \"test error\"" });
     expect(result.success).toBe(false);
     if (!result.success) {
       expect(result.error).toBeDefined();
+    }
+  });
+
+  it.skipIf(!nixAvailable)("should update and check a minimal flake", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "nix-flake-"));
+    try {
+      await writeFile(join(dir, "flake.nix"), "{ outputs = { self }: {}; }");
+      const update = await executor.flakeUpdate(dir);
+      expect(update.success).toBe(true);
+      const check = await executor.flakeCheck(dir, false);
+      expect(check.success).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   });
 

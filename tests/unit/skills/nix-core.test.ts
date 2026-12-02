@@ -24,7 +24,9 @@ describe("nix-core tools", () => {
     const tool = createNixEvalTool(mockExecutor as any);
     expect(tool.name).toBe("nix.eval");
     expect(tool.description).toContain("Evaluate");
-    expect(tool.parameters.required).toContain("expression");
+    expect(tool.parameters.required).toEqual([]);
+    expect(tool.parameters.properties).toHaveProperty("expression");
+    expect(tool.parameters.properties).toHaveProperty("file");
   });
 
   it("should create nix.build tool", () => {
