@@ -173,25 +173,61 @@ export class MCPServer {
   }
 
   async handleRequest(request: unknown): Promise<unknown> {
-    const req = request as { method: string; params?: unknown; id?: number | string };
-    
-    switch (req.method) {
-      case "initialize":
-        return this.handleInitialize(req.params as Record<string, unknown>);
-      case "tools/list":
-        return this.handleToolsList();
-      case "tools/call":
-        return this.handleToolCall(req.params as { name: string; arguments: Record<string, unknown> });
-      case "resources/list":
-        return this.handleResourcesList();
-      case "resources/read":
-        return this.handleResourceRead(req.params as { uri: string });
-      case "prompts/list":
-        return this.handlePromptsList();
-      case "prompts/get":
-        return this.handlePromptGet(req.params as { name: string; arguments?: Record<string, string> });
-      default:
-        return { error: { code: -32601, message: `Method not found: ${req.method}` } };
+    if (typeof request !== "object" || request === null) {
+      return {
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32600, message: "Invalid Request" },
+      };
+    }
+    const req = request as { jsonrpc?: string; method?: string; params?: unknown; id?: number | string };
+    const id = req.id ?? null;
+    if (req.jsonrpc !== "2.0" || typeof req.method !== "string") {
+      return {
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32600, message: "Invalid Request" },
+      };
+    }
+
+    try {
+      let result: unknown;
+      switch (req.method) {
+        case "initialize":
+          result = this.handleInitialize(req.params as Record<string, unknown>);
+          break;
+        case "tools/list":
+          result = this.handleToolsList();
+          break;
+        case "tools/call":
+          result = await this.handleToolCall(req.params as { name: string; arguments: Record<string, unknown> });
+          break;
+        case "resources/list":
+          result = this.handleResourcesList();
+          break;
+        case "resources/read":
+          result = await this.handleResourceRead(req.params as { uri: string });
+          break;
+        case "prompts/list":
+          result = this.handlePromptsList();
+          break;
+        case "prompts/get":
+          result = await this.handlePromptGet(req.params as { name: string; arguments?: Record<string, string> });
+          break;
+        default:
+          return {
+            jsonrpc: "2.0",
+            id,
+            error: { code: -32601, message: `Method not found: ${req.method}` },
+          };
+      }
+      return req.id === undefined ? undefined : { jsonrpc: "2.0", id, result };
+    } catch (error) {
+      return {
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32603, message: error instanceof Error ? error.message : String(error) },
+      };
     }
   }
 

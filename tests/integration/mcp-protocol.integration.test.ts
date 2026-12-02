@@ -69,14 +69,16 @@ describe("MCP Protocol Integration", () => {
     const protocol = new AgentProtocol([]);
     const server = new MCPServer(protocol, { name: "nix-super-skill", version: "0.1.0" });
     const response = await server.handleRequest({
+      jsonrpc: "2.0",
       method: "initialize",
       params: {},
       id: 1,
     });
 
-    expect(response).toBeDefined();
-    expect(response.protocolVersion).toBe("2024-11-05");
-    expect(response.serverInfo.name).toBe("nix-super-skill");
+    expect(response.jsonrpc).toBe("2.0");
+    expect(response.id).toBe(1);
+    expect(response.result.protocolVersion).toBe("2024-11-05");
+    expect(response.result.serverInfo.name).toBe("nix-super-skill");
   });
 
   it("should handle MCP tools/list", async () => {
@@ -101,15 +103,17 @@ describe("MCP Protocol Integration", () => {
     const protocol = new AgentProtocol(tools);
     const server = new MCPServer(protocol, { name: "nix-super-skill", version: "0.1.0" });
     const response = await server.handleRequest({
+      jsonrpc: "2.0",
       method: "tools/list",
       params: {},
       id: 2,
     });
 
-    expect(response).toBeDefined();
-    expect(response.tools).toBeDefined();
-    expect(response.tools.length).toBe(1);
-    expect(response.tools[0].name).toBe("nix.eval");
+    expect(response.jsonrpc).toBe("2.0");
+    expect(response.id).toBe(2);
+    expect(response.result.tools).toBeDefined();
+    expect(response.result.tools.length).toBe(1);
+    expect(response.result.tools[0].name).toBe("nix.eval");
   });
 
   it("should handle MCP tools/call", async () => {
@@ -134,6 +138,7 @@ describe("MCP Protocol Integration", () => {
     const protocol = new AgentProtocol(tools);
     const server = new MCPServer(protocol, { name: "nix-super-skill", version: "0.1.0" });
     const response = await server.handleRequest({
+      jsonrpc: "2.0",
       method: "tools/call",
       params: {
         name: "nix.eval",
@@ -142,7 +147,22 @@ describe("MCP Protocol Integration", () => {
       id: 3,
     });
 
-    expect(response).toBeDefined();
-    expect(response.content).toBeDefined();
+    expect(response.jsonrpc).toBe("2.0");
+    expect(response.id).toBe(3);
+    expect(response.result.content).toBeDefined();
+  });
+
+  it("should return JSON-RPC errors for invalid requests and unknown methods", async () => {
+    const server = new MCPServer(new AgentProtocol([]), { name: "nix-super-skill", version: "0.1.0" });
+    expect(await server.handleRequest(null)).toMatchObject({
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32600 },
+    });
+    expect(await server.handleRequest({ jsonrpc: "2.0", method: "missing", id: 9 })).toMatchObject({
+      jsonrpc: "2.0",
+      id: 9,
+      error: { code: -32601 },
+    });
   });
 });
