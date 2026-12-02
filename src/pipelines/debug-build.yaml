@@ -22,15 +22,15 @@ steps:
   - id: "check_deps"
     tool: "nix.eval"
     params:
-      file: "{{buildPath}}/flake.nix"
-      expression: "inputs"
+      expression: "(import {{buildPath}}/flake.nix).inputs"
+      strict: false
     description: "Check flake inputs for version conflicts"
 
   - id: "check_nixpkgs_version"
     tool: "nix.eval"
     params:
-      file: "{{buildPath}}/flake.nix"
-      expression: "inputs.nixpkgs"
+      expression: "(import {{buildPath}}/flake.nix).inputs.nixpkgs"
+      strict: false
     description: "Check nixpkgs version in use"
 
   - id: "suggest_fixes"

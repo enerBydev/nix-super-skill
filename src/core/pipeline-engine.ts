@@ -25,9 +25,13 @@ export class PipelineEngine {
 
   constructor(_pipelinesDir: string, tools: Tool[]) {
     for (const tool of tools) {
-      this.tools.set(tool.name, tool);
+      this.registerTool(tool);
     }
     // Load pipelines will be called separately
+  }
+
+  registerTool(tool: Tool): void {
+    this.tools.set(tool.name, tool);
   }
 
   async loadPipelines(_pipelinesDir: string): Promise<void> {
@@ -64,7 +68,7 @@ export class PipelineEngine {
             projectDir: "./{{projectName}}",
             language: "{{language}}",
             framework: "{{framework}}",
-            services: "{{#if useNixosModule}}[postgresql, redis]{{else}}[]{{/if}}",
+            services: "{{#if useNixosModule}}[\"postgresql\", \"redis\"]{{else}}[]{{/if}}",
           },
         },
         {
@@ -104,6 +108,7 @@ export class PipelineEngine {
           tool: "nix.eval",
           params: {
             expression: "builtins.fromJSON (builtins.toJSON (import {{shellPath}}))",
+            strict: false,
           },
         },
         {
@@ -148,6 +153,7 @@ export class PipelineEngine {
           tool: "nix.eval",
           params: {
             expression: "(import {{buildPath}}/flake.nix).inputs",
+            strict: false,
           },
         },
       ],
@@ -166,22 +172,13 @@ export class PipelineEngine {
       const stepResults: Map<string, PipelineStepResult> = new Map();
       const outputs: Record<string, unknown> = {};
 
-      // Validate params
-      for (const [paramName, paramSpec] of Object.entries(pipeline.params)) {
-        if (paramSpec.required && !(paramName in options.params)) {
-          return errorResult(`Missing required parameter: ${paramName}`);
-        }
-      }
-
-      // Interpolate params in step definitions
-      const interpolatedSteps = pipeline.steps.map((step) => ({
-        ...step,
-        params: this.interpolateParams(step.params, options.params, stepResults),
-      }));
+      const resolved = this.resolveParams(pipeline, options.params);
+      if ("error" in resolved) return errorResult(resolved.error);
+      const pipelineParams = resolved.params;
 
       // Execute steps in dependency order
       const executed = new Set<string>();
-      const remaining = [...interpolatedSteps];
+      const remaining = [...pipeline.steps];
 
       while (remaining.length > 0) {
         let progress = false;
@@ -192,7 +189,7 @@ export class PipelineEngine {
           const depsMet = (step.dependsOn ?? []).every((d) => executed.has(d));
 
           if (depsMet) {
-            const result = await this.executeStep(step, options.params, stepResults);
+            const result = await this.executeStep(step, pipelineParams, stepResults);
             stepResults.set(step.id, result);
 
             if (!result.success) {
@@ -235,36 +232,108 @@ export class PipelineEngine {
     });
   }
 
+  private resolveParams(
+    pipeline: Pipeline,
+    provided: Record<string, unknown>
+  ): { params: Record<string, unknown> } | { error: string } {
+    const params = { ...provided };
+    for (const name of Object.keys(provided)) {
+      if (!Object.hasOwn(pipeline.params, name)) return { error: `Unknown parameter: ${name}` };
+    }
+
+    for (const [name, spec] of Object.entries(pipeline.params)) {
+      if (params[name] === undefined && Object.hasOwn(spec, "default")) {
+        params[name] = spec.default;
+      }
+      if (spec.required && params[name] === undefined) {
+        return { error: `Missing required parameter: ${name}` };
+      }
+      if (params[name] === undefined) continue;
+
+      const value = params[name];
+      const valid = spec.type === "string" ? typeof value === "string"
+        : spec.type === "boolean" ? typeof value === "boolean"
+        : spec.type === "number" ? typeof value === "number" && Number.isFinite(value)
+        : spec.type === "integer" ? typeof value === "number" && Number.isInteger(value)
+        : spec.type === "array" ? Array.isArray(value)
+        : spec.type === "object" ? typeof value === "object" && value !== null && !Array.isArray(value)
+        : false;
+      if (!valid) return { error: `Parameter ${name} must be ${spec.type}` };
+    }
+    return { params };
+  }
+
   private interpolateParams(
     params: Record<string, unknown>,
     pipelineParams: Record<string, unknown>,
     stepResults: Map<string, PipelineStepResult>
   ): Record<string, unknown> {
     const result: Record<string, unknown> = {};
-
     for (const [key, value] of Object.entries(params)) {
-      if (typeof value === "string") {
-        // Interpolate {{param}} from pipeline params
-        let interpolated = value.replace(/\{\{(\w+)\}\}/g, (_, paramName) => {
-          return String(pipelineParams[paramName] ?? "");
-        });
+      const interpolated = this.interpolateValue(value, pipelineParams, stepResults);
+      if (interpolated !== undefined) result[key] = interpolated;
+    }
+    return result;
+  }
 
-        // Interpolate {{stepId.field}} from step results
-        interpolated = interpolated.replace(/\{\{(\w+)\.(\w+)\}\}/g, (_, stepId, field) => {
-          const stepResult = stepResults.get(stepId);
-          if (stepResult && stepResult.output) {
-            return String((stepResult.output as Record<string, unknown>)[field] ?? "");
-          }
-          return "";
-        });
+  private interpolateValue(
+    value: unknown,
+    pipelineParams: Record<string, unknown>,
+    stepResults: Map<string, PipelineStepResult>
+  ): unknown {
+    if (Array.isArray(value)) {
+      return value.map((item) => this.interpolateValue(item, pipelineParams, stepResults));
+    }
+    if (typeof value === "object" && value !== null) {
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+        key,
+        this.interpolateValue(item, pipelineParams, stepResults),
+      ]));
+    }
+    if (typeof value !== "string") return value;
 
-        result[key] = interpolated;
-      } else {
-        result[key] = value;
+    const conditional = value.match(/^\{\{#if (\w+)\}\}([\s\S]*)\{\{else\}\}([\s\S]*)\{\{\/if\}\}$/);
+    if (conditional) {
+      const [, name, whenTrue, whenFalse] = conditional;
+      if (!Object.hasOwn(pipelineParams, name!)) throw new Error(`Unknown pipeline parameter: ${name}`);
+      const selected = pipelineParams[name!] ? whenTrue! : whenFalse!;
+      const interpolated = this.interpolateValue(selected, pipelineParams, stepResults);
+      if (typeof interpolated === "string") {
+        try {
+          return JSON.parse(interpolated);
+        } catch {
+          return interpolated;
+        }
       }
+      return interpolated;
     }
 
-    return result;
+    const exactParam = value.match(/^\{\{(\w+)\}\}$/);
+    if (exactParam) return pipelineParams[exactParam[1]!];
+
+    const exactStep = value.match(/^\{\{(\w+)\.(\w+)\}\}$/);
+    if (exactStep) {
+      const result = stepResults.get(exactStep[1]!);
+      if (!result?.output || typeof result.output !== "object") {
+        throw new Error(`Step output not available: ${exactStep[1]}.${exactStep[2]}`);
+      }
+      return (result.output as Record<string, unknown>)[exactStep[2]!];
+    }
+
+    let interpolated = value.replace(/\{\{(?:#)?json (\w+)\}\}/g, (_match, name: string) => {
+      if (!Object.hasOwn(pipelineParams, name)) throw new Error(`Unknown pipeline parameter: ${name}`);
+      return JSON.stringify(pipelineParams[name]);
+    });
+    interpolated = interpolated.replace(/\{\{(\w+)\.(\w+)\}\}/g, (_match, stepId: string, field: string) => {
+      const result = stepResults.get(stepId);
+      if (!result?.output || typeof result.output !== "object") {
+        throw new Error(`Step output not available: ${stepId}.${field}`);
+      }
+      return String((result.output as Record<string, unknown>)[field] ?? "");
+    });
+    return interpolated.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => {
+      return String(pipelineParams[name] ?? "");
+    });
   }
 
   private async executeStep(

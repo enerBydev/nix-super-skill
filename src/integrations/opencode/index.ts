@@ -58,8 +58,9 @@ export async function createOpenCodeSkill(): Promise<OpenCodeSkillContext> {
     createCoreHealthChecks({ vectorStore, graphDb, indexer })
   );
 
-  // Create tools
+  // Create tools and make them available to pipeline steps.
   const tools = createOpenCodeTools(executor, knowledgeGraph, pipelineEngine);
+  for (const tool of tools) pipelineEngine.registerTool(tool);
 
   activeSkill = {
     tools,

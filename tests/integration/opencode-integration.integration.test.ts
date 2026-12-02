@@ -1,4 +1,7 @@
 import { describe, it, expect } from "vitest";
+import { mkdtemp, rm, writeFile } from "fs/promises";
+import { tmpdir } from "os";
+import { join } from "path";
 import { createOpenCodeSkill } from "../../src/integrations/opencode/index.js";
 
 describe("OpenCode Integration", () => {
@@ -46,6 +49,24 @@ describe("OpenCode Integration", () => {
       if (result.success) {
         expect(result.data).toBe(42);
       }
+    }
+  });
+
+  it("should execute pipeline steps with registered tools", async () => {
+    const skill = await createOpenCodeSkill();
+    const dir = await mkdtemp(join(tmpdir(), "nix-pipeline-"));
+    try {
+      await writeFile(join(dir, "flake.nix"), "{ inputs = {}; outputs = { self }: {}; }");
+      const pipelineTool = skill.tools.find((tool) => tool.name === "nix.pipeline.run");
+      expect(pipelineTool).toBeDefined();
+      const result = await pipelineTool!.execute({
+        pipeline: "debug-build",
+        params: { buildPath: dir, errorLog: "example error" },
+      });
+      expect(result.success).toBe(true);
+    } finally {
+      await skill.shutdown();
+      await rm(dir, { recursive: true, force: true });
     }
   });
 

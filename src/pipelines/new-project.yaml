@@ -34,7 +34,7 @@ steps:
       projectDir: "./{{projectName}}"
       language: "{{language}}"
       framework: "{{framework}}"
-      services: "{{#if useNixosModule}}[postgresql, redis]{{else}}[]{{/if}}"
+      services: "{{#if useNixosModule}}[\"postgresql\", \"redis\"]{{else}}[]{{/if}}"
     description: "Generate devenv.yaml configuration"
 
   - id: "validate"

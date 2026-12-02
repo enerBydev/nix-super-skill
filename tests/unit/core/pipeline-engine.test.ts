@@ -80,6 +80,53 @@ describe("PipelineEngine", () => {
     }
   });
 
+  it("should apply defaults and preserve conditional array values", async () => {
+    (engine as any).pipelines.set("defaults-test", {
+      name: "defaults-test",
+      description: "Test defaults",
+      version: "1.0.0",
+      params: {
+        value: { type: "string", default: "fallback" },
+        flag: { type: "boolean", default: true },
+      },
+      steps: [{
+        id: "step1",
+        tool: "test.tool",
+        params: { value: "{{#if flag}}[\"a\", \"b\"]{{else}}[]{{/if}}" },
+      }],
+      outputs: {},
+    });
+    const result = await engine.run({ pipeline: "defaults-test", params: {} });
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.data.steps[0].output).toEqual({ echoed: ["a", "b"] });
+  });
+
+  it("should interpolate earlier step outputs at execution time", async () => {
+    (engine as any).pipelines.set("step-output-test", {
+      name: "step-output-test",
+      description: "Test step outputs",
+      version: "1.0.0",
+      params: { value: { type: "string", required: true } },
+      steps: [
+        { id: "first", tool: "test.tool", params: { value: "{{value}}" } },
+        { id: "second", tool: "test.tool", params: { value: "{{first.echoed}}-next" }, dependsOn: ["first"] },
+      ],
+      outputs: {},
+    });
+    const result = await engine.run({ pipeline: "step-output-test", params: { value: "hello" } });
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.data.steps[1].output).toEqual({ echoed: "hello-next" });
+  });
+
+  it("should reject unknown parameters", async () => {
+    const result = await engine.run({
+      pipeline: "new-project",
+      params: { language: "rust", projectName: "demo", unknown: true },
+    });
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toContain("Unknown parameter");
+  });
+
   it("should handle missing required parameter", async () => {
     const result = await engine.run({
       pipeline: "new-project",

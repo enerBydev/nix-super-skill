@@ -16,8 +16,8 @@ steps:
   - id: "analyze_shell"
     tool: "nix.eval"
     params:
-      file: "{{shellPath}}"
-      expression: "builtins.fromJSON (builtins.toJSON import ./.)"
+      expression: "builtins.fromJSON (builtins.toJSON (import {{shellPath}}))"
+      strict: false
     description: "Analyze shell.nix to extract dependencies"
 
   - id: "init_flake"
