@@ -83,6 +83,26 @@ describe("VectorStore", () => {
     expect(packageResults.every((r) => r.type === "package")).toBe(true);
   });
 
+  it("should reject invalid query embeddings and limits", async () => {
+    await expect(store.search([1, 2])).rejects.toThrow(RangeError);
+    await expect(store.search(new Array(768).fill(Number.NaN))).rejects.toThrow(RangeError);
+    await expect(store.search(new Array(768).fill(0.1), { k: 0 })).rejects.toThrow(RangeError);
+  });
+
+  it("should reject invalid item embeddings", async () => {
+    const item: KnowledgeItem = {
+      id: "invalid",
+      type: "package",
+      title: "invalid",
+      content: "invalid embedding",
+      source: "test",
+      score: 0,
+      metadata: { embedding: new Array(768).fill(Number.NaN) },
+    };
+    await expect(store.upsert([item])).rejects.toThrow(RangeError);
+    expect(await store.count()).toBe(0);
+  });
+
   it("should delete items", async () => {
     const items: KnowledgeItem[] = [
       {

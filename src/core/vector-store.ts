@@ -13,14 +13,21 @@ export interface VectorStoreConfig {
 
 export class VectorStore {
   private items: Map<string, KnowledgeItem> = new Map();
+  private dimension: number;
 
-  constructor(_config: VectorStoreConfig) {
+  constructor(config: VectorStoreConfig) {
+    if (!Number.isInteger(config.dimension) || config.dimension <= 0) {
+      throw new RangeError("dimension must be a positive integer");
+    }
+    this.dimension = config.dimension;
     logger.info("Using in-memory vector store (MVP)");
   }
 
   async upsert(items: KnowledgeItem[]): Promise<void> {
     return withSpan("vector.upsert", async (_span) => {
       for (const item of items) {
+        const embedding = item.metadata["embedding"];
+        if (embedding !== undefined) this.validateEmbedding(embedding, "item embedding");
         this.items.set(item.id, item);
       }
     });
@@ -31,7 +38,9 @@ export class VectorStore {
     options: { k?: number; filter?: { type?: string } } = {}
   ): Promise<KnowledgeItem[]> {
     return withSpan("vector.search", async (_span) => {
+      this.validateEmbedding(queryEmbedding, "queryEmbedding");
       const k = options.k ?? 10;
+      if (!Number.isInteger(k) || k <= 0) throw new RangeError("k must be a positive integer");
       const filterType = options.filter?.type;
 
       let results = Array.from(this.items.values());
@@ -57,6 +66,12 @@ export class VectorStore {
 
       return scored;
     });
+  }
+
+  private validateEmbedding(value: unknown, name: string): asserts value is number[] {
+    if (!Array.isArray(value) || value.length !== this.dimension || value.some((entry) => typeof entry !== "number" || !Number.isFinite(entry))) {
+      throw new RangeError(`${name} must contain exactly ${this.dimension} finite numbers`);
+    }
   }
 
   private cosineSimilarity(a: readonly number[], b: readonly number[]): number {
