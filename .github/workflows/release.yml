@@ -31,8 +31,7 @@ jobs:
 
       - name: Configure Nix experimental features
         run: |
-          sudo mkdir -p /etc/nix
-          echo "experimental-features = nix-command flakes" | sudo tee /etc/nix/nix.conf
+          echo "experimental-features = nix-command flakes" | sudo tee /etc/nix/nix.conf > /dev/null
           sudo systemctl restart nix-daemon || true
 
       - name: Verify Nix installation
