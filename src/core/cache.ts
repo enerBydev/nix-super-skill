@@ -115,21 +115,24 @@ export class FileCache<T> {
       }
     }
 
-    // Enforce size limit
+    // Enforce size limit by deleting oldest entries first
     let totalSize = 0;
     const entries = Array.from(this.index.entries()).sort((a, b) => a[1].createdAt - b[1].createdAt);
-
+    const sizes = new Map<string, number>();
     for (const [key] of entries) {
-      const filePath = join(this.cacheDir, `${this.hashKey(key)}.json`);
       try {
-        const stats = await stat(filePath);
+        const stats = await stat(join(this.cacheDir, `${this.hashKey(key)}.json`));
+        sizes.set(key, stats.size);
         totalSize += stats.size;
-        if (totalSize > this.maxSizeBytes) {
-          await this.delete(key);
-        }
       } catch {
         // File missing, already deleted
       }
+    }
+
+    for (const [key] of entries) {
+      if (totalSize <= this.maxSizeBytes) break;
+      await this.delete(key);
+      totalSize -= sizes.get(key) ?? 0;
     }
   }
 

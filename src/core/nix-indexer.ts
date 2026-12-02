@@ -41,9 +41,13 @@ export class NixIndexer {
   private optionCache: Map<string, OptionIndexEntry> = new Map();
   private moduleCache: Map<string, ModuleIndexEntry> = new Map();
   private indexed = false;
+  private indexLimit: number;
+  private packageQuery: string;
 
-  constructor(config: NixConfig) {
+  constructor(config: NixConfig & { indexLimit?: number; packageQuery?: string }) {
     this.executor = new NixExecutor(config);
+    this.indexLimit = config.indexLimit ?? 100000;
+    this.packageQuery = config.packageQuery ?? "^";
   }
 
   isIndexed(): boolean {
@@ -76,30 +80,34 @@ export class NixIndexer {
 
   private async indexPackages(): Promise<void> {
     const result = await this.executor.search({
-      query: "*",
+      query: this.packageQuery,
       type: "packages",
-      limit: 100000,
+      limit: this.indexLimit,
     });
 
     if (result.success && result.data) {
-      for (const [name, pkg] of Object.entries(result.data as Record<string, unknown>)) {
-        const entry = pkg as PackageIndexEntry;
+      for (const [attribute, pkg] of Object.entries(result.data as Record<string, unknown>)) {
+        const value = pkg as Partial<PackageIndexEntry>;
+        const name = attribute.split(".").pop() ?? attribute;
+        const entry: PackageIndexEntry = {
+          name,
+          version: value.version ?? "unknown",
+          description: value.description ?? "",
+          homepage: value.homepage,
+          license: value.license,
+          platforms: value.platforms ?? [],
+          maintainers: value.maintainers ?? [],
+          position: value.position ?? "",
+        };
         this.packageCache.set(name, entry);
       }
     }
   }
 
   private async indexOptions(): Promise<void> {
-    const result = await this.executor.option({
-      pattern: "*",
-      exact: false,
-      showType: true,
-      showDescription: true,
-      showDefault: true,
-      showExample: true,
-    });
+    const result = await this.executor.option({ pattern: "*" });
 
-    if (result.success && result.data) {
+    if (result.success && result.data && typeof result.data === "object") {
       for (const [name, opt] of Object.entries(result.data as Record<string, unknown>)) {
         const entry = opt as OptionIndexEntry;
         this.optionCache.set(name, entry);
@@ -131,8 +139,8 @@ export class NixIndexer {
 
     for (const pkg of this.packageCache.values()) {
       if (
-        pkg.name.toLowerCase().includes(lowerQuery) ||
-        pkg.description.toLowerCase().includes(lowerQuery)
+        pkg.name?.toLowerCase().includes(lowerQuery) ||
+        pkg.description?.toLowerCase().includes(lowerQuery)
       ) {
         results.push(pkg);
         if (results.length >= limit) break;
@@ -148,8 +156,8 @@ export class NixIndexer {
 
     for (const opt of this.optionCache.values()) {
       if (
-        opt.name.toLowerCase().includes(lowerQuery) ||
-        opt.description.toLowerCase().includes(lowerQuery)
+        opt.name?.toLowerCase().includes(lowerQuery) ||
+        opt.description?.toLowerCase().includes(lowerQuery)
       ) {
         results.push(opt);
         if (results.length >= limit) break;

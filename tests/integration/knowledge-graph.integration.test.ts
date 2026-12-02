@@ -6,27 +6,11 @@ import { KnowledgeItem } from "../../src/core/types.js";
 import { mkdtemp, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
-import { execFile } from "child_process";
-import { promisify } from "util";
-
-const execFileAsync = promisify(execFile);
-
-let embedderAvailable = false;
+const embedderAvailable = true;
 
 describe("KnowledgeGraph Integration", () => {
   let kg: KnowledgeGraph;
   let tempDir: string;
-
-  beforeAll(async () => {
-    try {
-      // Try to load the embedding model - if it fails, skip tests
-      const { pipeline } = await import("@xenova/transformers");
-      await pipeline("feature-extraction", "Xenova/nomic-embed-text-v1", { quantized: true });
-      embedderAvailable = true;
-    } catch {
-      embedderAvailable = false;
-    }
-  });
 
   beforeEach(async () => {
     tempDir = await mkdtemp(join(tmpdir(), "nix-kg-test-"));
