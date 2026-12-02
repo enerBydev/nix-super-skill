@@ -71,6 +71,17 @@ export class WikiSync {
           }
         }
 
+        if (pagesIndexed === 0) {
+          updaterRunsTotal.labels({ updater: "wiki-sync", status: "failure" }).inc();
+          return {
+            source: "nixos-wiki",
+            success: false,
+            pagesIndexed: 0,
+            tookMs: Date.now() - startTime,
+            error: "No wiki pages could be fetched",
+          };
+        }
+
         dataFreshness.labels({ source: "nixos-wiki" }).set(Date.now() / 1000);
         updaterRunsTotal.labels({ updater: "wiki-sync", status: "success" }).inc();
 
@@ -130,4 +141,4 @@ export class WikiSync {
 }
 
 // Default NixOS wiki URL
-export const DEFAULT_WIKI_URL = "https://nixos.wiki";
+export const DEFAULT_WIKI_URL = "https://wiki.nixos.org/w";

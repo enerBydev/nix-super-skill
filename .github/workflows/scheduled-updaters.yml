@@ -71,7 +71,7 @@ jobs:
         run: |
           node --input-type=module -e "
             import { WikiSync } from './dist/updaters/wiki-sync.js';
-            const sync = new WikiSync('https://nixos.wiki', '/tmp/wiki-cache', []);
+            const sync = new WikiSync('https://wiki.nixos.org/w', '/tmp/wiki-cache', []);
             const result = await sync.syncAll();
             console.log(JSON.stringify(result, null, 2));
             if (!result.success || result.pagesIndexed === 0) process.exit(1);
