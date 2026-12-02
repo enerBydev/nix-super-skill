@@ -55,4 +55,29 @@ describe("AgentProtocol argument validation", () => {
     const result = await protocol.callTool("missing.tool", {});
     expect(result).toMatchObject({ success: false, error: "Tool not found: missing.tool" });
   });
+
+  it("returns registered resource content instead of a placeholder", async () => {
+    const protocol = new AgentProtocol();
+    protocol.registerResource({ uri: "nix://option/example", name: "Example", text: "services.example.enable = true;" });
+    await expect(protocol.readResource("nix://option/example")).resolves.toEqual({
+      contents: [{ uri: "nix://option/example", text: "services.example.enable = true;" }],
+    });
+  });
+
+  it("renders prompt arguments with MCP text content", async () => {
+    const protocol = new AgentProtocol();
+    protocol.registerPrompt({
+      name: "debug",
+      description: "Debug a derivation",
+      template: "Debug {{name}} in {{file}}",
+      arguments: [
+        { name: "name", description: "Derivation", required: true },
+        { name: "file", description: "File", required: true },
+      ],
+    });
+    await expect(protocol.getPrompt("debug", { name: "hello", file: "default.nix" })).resolves.toEqual({
+      messages: [{ role: "user", content: { type: "text", text: "Debug hello in default.nix" } }],
+    });
+    await expect(protocol.getPrompt("debug", {})).rejects.toThrow("Missing prompt argument");
+  });
 });

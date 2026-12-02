@@ -9,10 +9,10 @@ export interface ClaudeCodeIntegration {
   mcpServer: ClaudeCodeMCPServer | null;
 }
 
-export function createClaudeCodeIntegration(_tools: Tool[]): ClaudeCodeIntegration {
+export function createClaudeCodeIntegration(tools: Tool[]): ClaudeCodeIntegration {
   return {
     slashCommands: CLAUDE_SLASH_COMMANDS,
-    mcpServer: null,
+    mcpServer: new ClaudeCodeMCPServer(tools),
   };
 }
 

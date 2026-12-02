@@ -53,7 +53,7 @@ export class CodexMCPServer {
       const result: ToolResult = await this.protocol.callTool(name, args ?? {});
       if (result.success) {
         return {
-          content: [{ type: "text", text: JSON.stringify(result.data) }],
+          content: [{ type: "text", text: JSON.stringify(result.data ?? null) }],
         };
       }
       return {

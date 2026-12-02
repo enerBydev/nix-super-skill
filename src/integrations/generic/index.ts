@@ -9,10 +9,10 @@ export interface GenericIntegration {
   restApi: RestAPI | null;
 }
 
-export function createGenericIntegration(_tools: Tool[]): GenericIntegration {
+export function createGenericIntegration(tools: Tool[]): GenericIntegration {
   return {
-    mcpServer: null,
-    restApi: null,
+    mcpServer: new GenericMCPServer(tools, { transport: "stdio" }),
+    restApi: new RestAPI(tools, { port: 3000 }),
   };
 }
 

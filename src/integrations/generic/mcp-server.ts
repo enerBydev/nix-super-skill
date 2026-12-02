@@ -2,6 +2,7 @@
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
@@ -59,7 +60,7 @@ export class GenericMCPServer {
       const result: ToolResult = await this.protocol.callTool(name, args ?? {});
       if (result.success) {
         return {
-          content: [{ type: "text", text: JSON.stringify(result.data) }],
+          content: [{ type: "text", text: JSON.stringify(result.data ?? null) }],
         };
       }
       return {
@@ -89,8 +90,11 @@ export class GenericMCPServer {
     });
   }
 
-  async connectStdio(): Promise<void> {
-    const transport = new StdioServerTransport();
+  async connect(transport: Transport): Promise<void> {
     await this.server.connect(transport);
+  }
+
+  async connectStdio(): Promise<void> {
+    await this.connect(new StdioServerTransport());
   }
 }

@@ -21,6 +21,6 @@ describe("Claude Code Session E2E", () => {
 
   it("should provide MCP server", () => {
     const integration = createClaudeCodeIntegration([]);
-    expect(integration.mcpServer).toBeDefined();
+    expect(integration.mcpServer).not.toBeNull();
   });
 });

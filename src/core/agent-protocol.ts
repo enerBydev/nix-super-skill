@@ -22,11 +22,13 @@ export interface MCPResource {
   name: string;
   description?: string;
   mimeType?: string;
+  text?: string;
 }
 
 export interface MCPPrompt {
   name: string;
   description: string;
+  template?: string;
   arguments?: Array<{
     name: string;
     description: string;
@@ -107,9 +109,11 @@ export class AgentProtocol {
       throw new Error(`Resource not found: ${uri}`);
     }
 
-    // In a real implementation, this would read the actual resource
+    if (resource.text === undefined) {
+      throw new Error(`Resource has no text content: ${uri}`);
+    }
     return {
-      contents: [{ uri, text: `Resource: ${resource.name}` }],
+      contents: [{ uri, text: resource.text }],
     };
   }
 
@@ -118,15 +122,25 @@ export class AgentProtocol {
     return Array.from(this.prompts.values());
   }
 
-  async getPrompt(name: string, _args?: Record<string, string>): Promise<{ messages: Array<{ role: string; content: string }> }> {
+  async getPrompt(name: string, args: Record<string, string> = {}): Promise<{
+    messages: Array<{ role: string; content: { type: string; text: string } }>;
+  }> {
     const prompt = this.prompts.get(name);
     if (!prompt) {
       throw new Error(`Prompt not found: ${name}`);
     }
+    if (prompt.template === undefined) {
+      throw new Error(`Prompt has no template: ${name}`);
+    }
+    for (const argument of prompt.arguments ?? []) {
+      if (argument.required && args[argument.name] === undefined) {
+        throw new Error(`Missing prompt argument: ${argument.name}`);
+      }
+    }
 
-    // Return prompt template with args substituted
+    const text = prompt.template.replace(/\{\{(\w+)\}\}/g, (_match, key: string) => args[key] ?? "");
     return {
-      messages: [{ role: "user", content: `Prompt: ${prompt.name}` }],
+      messages: [{ role: "user", content: { type: "text", text } }],
     };
   }
 
@@ -203,7 +217,7 @@ export class MCPServer {
   private async handleToolCall(params: { name: string; arguments: Record<string, unknown> }): Promise<unknown> {
     const result = await this.protocol.callTool(params.name, params.arguments);
     if (result.success) {
-      return { content: [{ type: "text", text: JSON.stringify(result.data) }] };
+      return { content: [{ type: "text", text: JSON.stringify(result.data ?? null) }] };
     }
     return { isError: true, content: [{ type: "text", text: result.error ?? "Unknown error" }] };
   }
