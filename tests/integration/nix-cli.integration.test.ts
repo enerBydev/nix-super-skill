@@ -1,30 +1,18 @@
-import { describe, it, expect, beforeEach, beforeAll } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { NixExecutor } from "../../src/core/nix-executor.js";
-import { execFile } from "child_process";
-import { promisify } from "util";
+import { spawnSync } from "child_process";
 
-const execFileAsync = promisify(execFile);
-
-let nixAvailable = false;
+const nixAvailable = spawnSync("nix", ["--version"], { timeout: 5000 }).status === 0;
 
 describe("Nix CLI Integration", () => {
   let executor: NixExecutor;
-
-  beforeAll(async () => {
-    try {
-      await execFileAsync("nix", ["--version"], { timeout: 5000 });
-      nixAvailable = true;
-    } catch {
-      nixAvailable = false;
-    }
-  });
 
   beforeEach(() => {
     executor = new NixExecutor({
       nixBinary: "nix",
       experimentalFeatures: ["flakes", "nix-command"],
       sandbox: true,
-      maxBuildTime: 60000,
+      maxBuildTime: 120000,
     });
   });
 
@@ -55,5 +43,5 @@ describe("Nix CLI Integration", () => {
   it.skipIf(!nixAvailable)("should run nix search", async () => {
     const result = await executor.search({ query: "postgresql", limit: 5 });
     expect(result.success).toBe(true);
-  });
+  }, 120000);
 });
