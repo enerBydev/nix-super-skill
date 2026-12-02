@@ -30,6 +30,17 @@ export function createHmSwitchTool(): Tool {
           extraOptions?: string[];
         };
 
+        if (!options.flake && !options.config) {
+          return errorResult("Provide flake or config explicitly; refusing to activate an implicit configuration");
+        }
+        if (options.flake && options.config) {
+          return errorResult("flake and config are mutually exclusive");
+        }
+        const allowedExtraOptions = new Set(["--dry-run", "--show-trace", "--verbose"]);
+        if (options.extraOptions?.some((option) => !allowedExtraOptions.has(option))) {
+          return errorResult("extraOptions may only contain --dry-run, --show-trace, or --verbose");
+        }
+
         const args: string[] = ["switch"];
 
         if (options.flake) {
@@ -37,7 +48,7 @@ export function createHmSwitchTool(): Tool {
         }
 
         if (options.config) {
-          args.push("-I", `home-manager-files=${options.config}`);
+          args.push("--file", options.config);
         }
 
         if (options.extraOptions?.length) {
@@ -47,6 +58,7 @@ export function createHmSwitchTool(): Tool {
         try {
           const { stdout, stderr } = await execFileAsync("home-manager", args, {
             maxBuffer: 10 * 1024 * 1024,
+            timeout: 600000,
           });
 
           return successResult({
@@ -58,7 +70,7 @@ export function createHmSwitchTool(): Tool {
         } catch (error) {
           return errorResult(
             error instanceof Error ? error.message : String(error),
-            { action: "switch", exitCode: (error as any)?.exitCode }
+            { action: "switch", exitCode: (error as { code?: number | string })?.code }
           );
         }
       });

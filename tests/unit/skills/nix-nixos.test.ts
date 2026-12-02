@@ -13,7 +13,7 @@ describe("nix-nixos tools", () => {
   it("should create nixos.rebuild tool", () => {
     const tool = createNixosRebuildTool();
     expect(tool.name).toBe("nix.nixos.rebuild");
-    expect(tool.parameters.required).toEqual([]);
+    expect(tool.parameters.required).toContain("action");
   });
 
   it("should create nixos.option tool", () => {

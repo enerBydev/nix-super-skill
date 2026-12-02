@@ -15,12 +15,12 @@ export function createNixosRebuildTool(): Tool {
     parameters: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["switch", "boot", "test", "build-vm", "dry-activate"], default: "switch" },
+        action: { type: "string", enum: ["switch", "boot", "test", "build-vm", "dry-activate"] },
         flake: { type: "string", description: "Flake reference (e.g., .#hostname)" },
         config: { type: "string", description: "Path to configuration.nix" },
         maxTime: { type: "number", default: 600000, description: "Maximum build time in ms" },
       },
-      required: [],
+      required: ["action"],
       additionalProperties: false,
     },
     execute: async (params: Record<string, unknown>): Promise<ToolResult> => {
@@ -32,10 +32,17 @@ export function createNixosRebuildTool(): Tool {
           maxTime?: number;
         };
 
-        const action = options.action ?? "switch";
+        const action = options.action;
+        const allowedActions = new Set(["switch", "boot", "test", "build-vm", "dry-activate"]);
+        if (!action || !allowedActions.has(action)) {
+          return errorResult("action must be one of: switch, boot, test, build-vm, dry-activate");
+        }
         const flake = options.flake;
         const config = options.config;
         const maxTime = options.maxTime ?? 600000;
+        if (!Number.isInteger(maxTime) || maxTime < 1000 || maxTime > 3600000) {
+          return errorResult("maxTime must be an integer between 1000 and 3600000 ms");
+        }
 
         const args: string[] = [action];
 
@@ -62,7 +69,7 @@ export function createNixosRebuildTool(): Tool {
         } catch (error) {
           return errorResult(
             error instanceof Error ? error.message : String(error),
-            { action, exitCode: (error as any)?.exitCode }
+            { action, exitCode: (error as { code?: number | string })?.code }
           );
         }
       });
