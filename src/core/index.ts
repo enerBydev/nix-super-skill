@@ -60,8 +60,8 @@ export async function createNixSuperSkill(config: NixSuperSkillConfig): Promise<
     chunkOverlap: 50,
     batchSize: 32,
   });
-  const pipelineEngine = new PipelineEngine("", []);
-  await pipelineEngine.loadPipelines("");
+  const pipelineEngine = new PipelineEngine(undefined, []);
+  await pipelineEngine.loadPipelines();
   const healthChecker = new HealthChecker(
     executor,
     createCoreHealthChecks({ vectorStore, graphDb, indexer })

@@ -49,8 +49,8 @@ export async function createOpenCodeSkill(): Promise<OpenCodeSkillContext> {
     chunkOverlap: config.knowledgeGraph.chunkOverlap,
     batchSize: 32,
   });
-  const pipelineEngine = new PipelineEngine("", []);
-  await pipelineEngine.loadPipelines("");
+  const pipelineEngine = new PipelineEngine(undefined, []);
+  await pipelineEngine.loadPipelines();
 
   // Health checker
   const healthChecker = new HealthChecker(

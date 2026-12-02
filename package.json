@@ -33,7 +33,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc && node scripts/copy-assets.mjs",
     "dev": "tsx watch src/index.ts",
     "test": "vitest run --coverage",
     "test:watch": "vitest",

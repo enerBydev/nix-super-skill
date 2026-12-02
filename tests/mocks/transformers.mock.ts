@@ -3,8 +3,11 @@
 import { vi } from "vitest";
 
 export const pipeline = vi.fn().mockResolvedValue(
-  async (texts: string[], options?: { pooling?: string; normalize?: boolean }) => {
-    return texts.map(() => ({
+  async (input: string | string[], _options?: { pooling?: string; normalize?: boolean }) => {
+    if (typeof input === "string") {
+      return { data: new Float32Array(768).fill(0.1) };
+    }
+    return input.map(() => ({
       data: new Float32Array(768).fill(0.1),
     }));
   }

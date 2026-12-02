@@ -1,7 +1,47 @@
 // YAML Pipeline Engine
 
+import { readdir, readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { parse as parseYaml } from "yaml";
+import { z } from "zod";
 import { Tool, ToolResult, PipelineRunOptions, PipelineResult, PipelineStepResult, successResult, errorResult } from "./types.js";
 import { withSpan } from "./tracing.js";
+
+const DEFAULT_PIPELINES_DIR = fileURLToPath(new URL("../pipelines/", import.meta.url));
+
+function matchesPipelineType(value: unknown, type: string): boolean {
+  return type === "string" ? typeof value === "string"
+    : type === "boolean" ? typeof value === "boolean"
+    : type === "number" ? typeof value === "number" && Number.isFinite(value)
+    : type === "integer" ? typeof value === "number" && Number.isInteger(value)
+    : type === "array" ? Array.isArray(value)
+    : type === "object" ? typeof value === "object" && value !== null && !Array.isArray(value)
+    : false;
+}
+
+const PipelineFileSchema = z.object({
+  name: z.string().min(1),
+  description: z.string().min(1),
+  version: z.string().min(1),
+  params: z.array(z.object({
+    name: z.string().min(1),
+    type: z.enum(["string", "boolean", "number", "integer", "array", "object"]),
+    required: z.boolean().optional(),
+    default: z.unknown().optional(),
+    description: z.string().optional(),
+    enum: z.array(z.unknown()).optional(),
+    items: z.object({ type: z.string() }).passthrough().optional(),
+  })).default([]),
+  steps: z.array(z.object({
+    id: z.string().min(1),
+    tool: z.string().min(1),
+    params: z.record(z.string(), z.unknown()).default({}),
+    dependsOn: z.array(z.string()).optional(),
+    description: z.string().optional(),
+  })).min(1),
+  outputs: z.record(z.string(), z.string()).default({}),
+});
 
 export interface PipelineStep {
   id: string;
@@ -14,7 +54,14 @@ export interface Pipeline {
   name: string;
   description: string;
   version: string;
-  params: Record<string, { type: string; required?: boolean; default?: unknown }>;
+  params: Record<string, {
+    type: string;
+    required?: boolean;
+    default?: unknown;
+    description?: string;
+    enum?: unknown[];
+    items?: { type: string };
+  }>;
   steps: PipelineStep[];
   outputs: Record<string, string>; // outputName -> stepId.outputField
 }
@@ -22,22 +69,101 @@ export interface Pipeline {
 export class PipelineEngine {
   private pipelines: Map<string, Pipeline> = new Map();
   private tools: Map<string, Tool> = new Map();
+  private pipelinesDir: string;
 
-  constructor(_pipelinesDir: string, tools: Tool[]) {
+  constructor(pipelinesDir: string = DEFAULT_PIPELINES_DIR, tools: Tool[]) {
+    this.pipelinesDir = pipelinesDir;
     for (const tool of tools) {
       this.registerTool(tool);
     }
-    // Load pipelines will be called separately
   }
 
   registerTool(tool: Tool): void {
     this.tools.set(tool.name, tool);
   }
 
-  async loadPipelines(_pipelinesDir: string): Promise<void> {
-    // In a real implementation, this would read YAML files from the directory
-    // For now, we'll register built-in pipelines programmatically
-    this.registerBuiltinPipelines();
+  async loadPipelines(pipelinesDir: string = this.pipelinesDir): Promise<void> {
+    this.pipelines.clear();
+    if (!pipelinesDir) {
+      this.registerBuiltinPipelines();
+      return;
+    }
+
+    let files: string[];
+    try {
+      files = (await readdir(pipelinesDir)).filter((file) => file.endsWith(".yaml")).sort();
+    } catch (error) {
+      throw new Error(`Unable to read pipelines directory ${pipelinesDir}: ${(error as Error).message}`);
+    }
+    if (files.length === 0) {
+      this.registerBuiltinPipelines();
+      return;
+    }
+
+    for (const file of files) {
+      const path = join(pipelinesDir, file);
+      let document: unknown;
+      try {
+        document = parseYaml(await readFile(path, "utf8"));
+      } catch (error) {
+        throw new Error(`Invalid pipeline YAML ${path}: ${(error as Error).message}`);
+      }
+      const parsed = PipelineFileSchema.safeParse(document);
+      if (!parsed.success) {
+        throw new Error(`Invalid pipeline ${path}: ${parsed.error.message}`);
+      }
+      const definition = parsed.data;
+      const pipeline: Pipeline = {
+        name: definition.name,
+        description: definition.description,
+        version: definition.version,
+        params: Object.fromEntries(definition.params.map((param) => {
+          const { name, ...spec } = param;
+          return [name, spec];
+        })),
+        steps: definition.steps,
+        outputs: definition.outputs,
+      };
+      this.validatePipeline(pipeline, path);
+      if (this.pipelines.has(pipeline.name)) {
+        throw new Error(`Duplicate pipeline name: ${pipeline.name}`);
+      }
+      this.pipelines.set(pipeline.name, pipeline);
+    }
+  }
+
+  private validatePipeline(pipeline: Pipeline, source: string): void {
+    const steps = new Map<string, PipelineStep>();
+    for (const step of pipeline.steps) {
+      if (steps.has(step.id)) throw new Error(`${source}: duplicate step id ${step.id}`);
+      steps.set(step.id, step);
+    }
+    for (const step of pipeline.steps) {
+      for (const dependency of step.dependsOn ?? []) {
+        if (!steps.has(dependency)) {
+          throw new Error(`${source}: step ${step.id} depends on missing step ${dependency}`);
+        }
+      }
+    }
+
+    const visiting = new Set<string>();
+    const visited = new Set<string>();
+    const visit = (id: string): void => {
+      if (visiting.has(id)) throw new Error(`${source}: circular dependency involving ${id}`);
+      if (visited.has(id)) return;
+      visiting.add(id);
+      for (const dependency of steps.get(id)?.dependsOn ?? []) visit(dependency);
+      visiting.delete(id);
+      visited.add(id);
+    };
+    for (const id of steps.keys()) visit(id);
+
+    for (const [name, reference] of Object.entries(pipeline.outputs)) {
+      const stepId = reference.split(".")[0];
+      if (!stepId || !steps.has(stepId)) {
+        throw new Error(`${source}: output ${name} references missing step ${stepId ?? "unknown"}`);
+      }
+    }
   }
 
   private registerBuiltinPipelines(): void {
@@ -251,14 +377,13 @@ export class PipelineEngine {
       if (params[name] === undefined) continue;
 
       const value = params[name];
-      const valid = spec.type === "string" ? typeof value === "string"
-        : spec.type === "boolean" ? typeof value === "boolean"
-        : spec.type === "number" ? typeof value === "number" && Number.isFinite(value)
-        : spec.type === "integer" ? typeof value === "number" && Number.isInteger(value)
-        : spec.type === "array" ? Array.isArray(value)
-        : spec.type === "object" ? typeof value === "object" && value !== null && !Array.isArray(value)
-        : false;
-      if (!valid) return { error: `Parameter ${name} must be ${spec.type}` };
+      if (!matchesPipelineType(value, spec.type)) return { error: `Parameter ${name} must be ${spec.type}` };
+      if (spec.enum && !spec.enum.some((allowed) => Object.is(allowed, value))) {
+        return { error: `Parameter ${name} must be one of: ${spec.enum.join(", ")}` };
+      }
+      if (spec.type === "array" && Array.isArray(value) && spec.items && !value.every((item) => matchesPipelineType(item, spec.items!.type))) {
+        return { error: `Every item in ${name} must be ${spec.items.type}` };
+      }
     }
     return { params };
   }

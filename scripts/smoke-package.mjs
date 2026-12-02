@@ -16,7 +16,7 @@ try {
   if (!pack) throw new Error("Unable to read npm pack metadata");
   const packedPaths = pack.files.map((file) => file.path);
 
-  for (const required of ["dist/index.js", "dist/cli.js", "dist/index.d.ts"]) {
+  for (const required of ["dist/index.js", "dist/cli.js", "dist/index.d.ts", "dist/pipelines/new-project.yaml"]) {
     if (!packedPaths.includes(required)) throw new Error(`Missing packed file: ${required}`);
   }
   for (const forbidden of ["coverage/", "dist/esm/", "tests/", "src/"]) {
@@ -44,6 +44,9 @@ try {
     if (typeof opencode.createOpenCodeTools !== "function") throw new Error("OpenCode export failed");
     if (typeof mcp.GenericMCPServer !== "function") throw new Error("MCP export failed");
     if (typeof rest.RestAPI !== "function") throw new Error("REST export failed");
+    const pipelines = new root.PipelineEngine(undefined, []);
+    await pipelines.loadPipelines();
+    if (pipelines.listPipelines().length !== 7) throw new Error("Packaged YAML pipelines failed to load");
     const server = new rest.RestAPI([], { port: 0, host: "127.0.0.1" });
     await server.start();
     await server.stop();

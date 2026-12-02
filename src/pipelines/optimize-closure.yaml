@@ -16,15 +16,15 @@ steps:
   - id: "analyze_closure"
     tool: "nix.eval"
     params:
-      expression: "builtins.toJSON (import ./pkgs/closure-size.nix)"
-      file: "{{flakePath}}"
+      expression: "builtins.toJSON (import {{flakePath}}/pkgs/closure-size.nix)"
+      strict: false
     description: "Analyze current closure size and composition"
 
   - id: "find_large_packages"
     tool: "nix.eval"
     params:
-      expression: "builtins.filter (p: p.size > 50000000) (builtins.attrValues pkgs)"
-      file: "{{flakePath}}"
+      expression: "let pkgs = import {{flakePath}}/pkgs; in builtins.filter (p: p.size > 50000000) (builtins.attrValues pkgs)"
+      strict: false
     description: "Find packages larger than 50MB"
 
   - id: "suggest_alternatives"
@@ -40,14 +40,14 @@ steps:
     params:
       expression: |
         let
-          large = (import ./pkgs/large-packages.nix);
-          alternatives = (import ./pkgs/alternatives.nix);
+          large = (import {{flakePath}}/pkgs/large-packages.nix);
+          alternatives = (import {{flakePath}}/pkgs/alternatives.nix);
         in {
           totalSize = builtins.foldl' (acc: p: acc + p.size) 0 large;
           packageCount = builtins.length large;
           recommendations = alternatives;
         }
-      file: "{{flakePath}}"
+      strict: false
     description: "Generate optimization report"
 
 outputs:

@@ -12,7 +12,7 @@
 - **Flakes Management**: `init`, `show`, `check`, `update`, `template` from any git template
 - **Devenv Integration**: `up`, `shell`, `generate`, `validate`, `export` to Docker/CI
 - **Knowledge Search (MVP)**: In-memory vector search; persistent vectors and the graph backend are not implemented
-- **Pipelines (partial)**: Three programmatic built-ins; the YAML files are not loaded by the engine yet
+- **Pipelines**: Seven validated YAML workflows with typed parameters, dependency checks, and interpolation
 - **Multi-Agent**: OpenCode tools and MCP integration modules; see the implementation status below
 - **Updater prototypes**: Source fetchers exist, but scheduled jobs do not yet publish a persistent searchable index
 - **Observability**: OpenTelemetry traces, Prometheus metrics, structured JSON logs, health endpoint
@@ -25,12 +25,12 @@
 | Flake and devenv tools | Implemented, with external CLI requirements |
 | Vector knowledge search | MVP, in-memory only; reindexing is required after restart |
 | Kuzu graph traversal and hybrid ranking | Placeholder, not available |
-| Programmatic pipelines | `new-project`, `migrate-shell`, `debug-build` |
-| YAML pipeline loading | Not implemented |
+| YAML pipelines | Seven files loaded, validated, packaged, and exercised with mock tools |
+| Programmatic fallback pipelines | `new-project`, `migrate-shell`, `debug-build` for legacy callers |
 | Persistent updater/index pipeline | Not implemented |
 | npm package and CLI | ESM package, exports, CLI, and clean-tarball smoke test in CI |
 | REST API | Loopback by default; bearer token required for non-loopback hosts |
-| Production readiness | Not claimed; persistent knowledge and full YAML pipeline support are pending |
+| Production readiness | Not claimed; persistent knowledge and automatic index updates are pending |
 
 ## Quick Start
 
@@ -166,13 +166,17 @@ The API limits request bodies to 1 MiB and validates tool calls. Do not expose i
 | `run` | Execute composed pipeline |
 | `list` | List available pipelines |
 
-## Built-in Pipelines
+## YAML Pipelines
 
 - `new-project` — Language → flake + devenv + validation/build (partial template coverage)
 - `migrate-shell` — shell.nix → flake + devenv
 - `debug-build` — Failed build → diagnostic report
+- `optimize-closure` — Closure analysis workflow; expects the referenced `pkgs/*.nix` analysis files
+- `ci-pipeline` — Generate CI configuration data
+- `update-flake` — Update inputs and run flake check
+- `generate-module` — Generate a NixOS/Home Manager module scaffold
 
-Additional YAML files under `src/pipelines/` are design assets and are not loaded by the engine.
+All seven files are validated at load time, copied into the npm package, and exercised in integration tests. Some workflows still require their external files and CLIs to produce meaningful results.
 
 ## Configuration
 

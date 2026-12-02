@@ -56,7 +56,7 @@ describe("OpenCode Integration", () => {
     const skill = await createOpenCodeSkill();
     const dir = await mkdtemp(join(tmpdir(), "nix-pipeline-"));
     try {
-      await writeFile(join(dir, "flake.nix"), "{ inputs = {}; outputs = { self }: {}; }");
+      await writeFile(join(dir, "flake.nix"), "{ inputs = { nixpkgs = null; }; outputs = { self }: {}; }");
       const pipelineTool = skill.tools.find((tool) => tool.name === "nix.pipeline.run");
       expect(pipelineTool).toBeDefined();
       const result = await pipelineTool!.execute({
