@@ -23,10 +23,10 @@ jobs:
         run: npm ci
 
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v12
-        with:
-          extra-conf: |
-            experimental-features = flakes nix-command ca-derivations
+        run: |
+          curl -L https://nixos.org/nix/install | sh -s -- --daemon
+          echo "/nix/var/nix/profiles/default/bin" >> $GITHUB_PATH
+          echo "NIX_PATH=nixpkgs=channel:nixos-unstable" >> $GITHUB_ENV
 
       - name: Verify Nix installation
         run: |
