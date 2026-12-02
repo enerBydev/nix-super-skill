@@ -21,7 +21,7 @@ describe("KnowledgeGraph Integration", () => {
     try {
       // Try to load the embedding model - if it fails, skip tests
       const { pipeline } = await import("@xenova/transformers");
-      await pipeline("feature-extraction", "Xenova/nomic-embed-text", { quantized: true });
+      await pipeline("feature-extraction", "Xenova/nomic-embed-text-v1", { quantized: true });
       embedderAvailable = true;
     } catch {
       embedderAvailable = false;
@@ -39,7 +39,7 @@ describe("KnowledgeGraph Integration", () => {
     const graphDb = new GraphDB({ dataDir: tempDir });
     
     kg = new KnowledgeGraph(vectorStore, graphDb, {
-      model: "nomic-embed-text",
+      model: "nomic-embed-text-v1",
       chunkSize: 512,
       chunkOverlap: 50,
       batchSize: 32,

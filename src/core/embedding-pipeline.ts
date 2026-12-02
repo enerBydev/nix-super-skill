@@ -1,4 +1,4 @@
-// Embedding generation pipeline using nomic-embed-text (local)
+// Embedding generation pipeline using nomic-embed-text-v1 (local)
 
 import { KnowledgeItem } from "./types.js";
 import { getLogger } from "./logger.js";
@@ -7,7 +7,7 @@ import { withSpan } from "./tracing.js";
 const logger = getLogger();
 
 export interface EmbeddingConfig {
-  model: string; // "nomic-embed-text"
+  model: string; // "nomic-embed-text-v1"
   chunkSize: number;
   chunkOverlap: number;
   batchSize: number;
@@ -19,7 +19,7 @@ export function isEmbedderLoaded(): boolean {
   return embedder !== null;
 }
 
-export async function getEmbedder(model: string = "nomic-embed-text"): Promise<any> {
+export async function getEmbedder(model: string = "nomic-embed-text-v1"): Promise<any> {
   if (!embedder) {
     logger.info({ model }, "Loading embedding model...");
     const { pipeline } = await import("@xenova/transformers");

@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Core Foundation**: NixExecutor with sandbox and timeout support, NixIndexer for package/option indexing, VectorStore with cosine similarity search, GraphDB with Cypher query support, EmbeddingPipeline with nomic-embed-text, KnowledgeGraph with hybrid RAG, PipelineEngine with YAML pipeline execution, HealthChecker with component checks, structured logging with pino, OpenTelemetry tracing, Prometheus metrics, file-based cache with TTL
+- **Core Foundation**: NixExecutor with sandbox and timeout support, NixIndexer for package/option indexing, VectorStore with cosine similarity search, GraphDB with Cypher query support, EmbeddingPipeline with nomic-embed-text-v1, KnowledgeGraph with hybrid RAG, PipelineEngine with YAML pipeline execution, HealthChecker with component checks, structured logging with pino, OpenTelemetry tracing, Prometheus metrics, file-based cache with TTL
 - **Sub-skill: nix-core**: 6 tools (eval, build, run, search, option, doctor), 4 knowledge docs, 2 prompts
 - **Sub-skill: nix-flakes**: 6 tools (init, show, check, update, lock, template), 3 knowledge docs, 3 templates (rust-app, python-pkg, nodejs-app)
 - **Sub-skill: nix-devenv**: 5 tools (up, shell, generate, validate, export), 4 knowledge docs

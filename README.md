@@ -111,7 +111,7 @@ The API limits request bodies to 1 MiB and validates tool calls. Do not expose i
 │         │                 │                 │                    │
 │  ┌──────▼─────────────────▼─────────────────▼───────┐           │
 │  │        nix-knowledge-graph (vector MVP)          │           │
-│  │  - Embeddings: nomic-embed-text (on demand)      │           │
+│  │  - Embeddings: nomic-embed-text-v1 (on demand)      │           │
 │  │  - Vector: atomic JSON persistence              │           │
 │  │  - Graph: placeholder (not available)            │           │
 │  │  - Sources: docs/wiki index; other prototypes   │           │
@@ -190,7 +190,7 @@ nix:
   maxBuildTime: 300000
 
 knowledgeGraph:
-  embeddingsModel: "nomic-embed-text"
+  embeddingsModel: "nomic-embed-text-v1"
   vectorDb: "sqlite-vec" # Reserved; current backend is atomic JSON
   graphDb: "kuzu" # Reserved; graph backend is a placeholder
   dataDir: "~/.cache/nix-super-skill"

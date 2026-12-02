@@ -20,14 +20,14 @@ describe("Config", () => {
     expect(config).toBeDefined();
     expect(config.nix.nixBinary).toBe("nix");
     expect(config.nix.sandbox).toBe(true);
-    expect(config.knowledgeGraph.embeddingsModel).toBe("nomic-embed-text");
+    expect(config.knowledgeGraph.embeddingsModel).toBe("nomic-embed-text-v1");
     expect(config.updater.autoUpdate).toBe(true);
   });
 
   it("should validate config schema", () => {
     const validConfig = {
       nix: { nixBinary: "nix", experimentalFeatures: ["flakes"], sandbox: true, maxBuildTime: 300000 },
-      knowledgeGraph: { embeddingsModel: "nomic-embed-text", vectorDb: "sqlite-vec", graphDb: "kuzu", dataDir: "~/.cache", chunkSize: 512, chunkOverlap: 50, topK: 10, graphDepth: 2 },
+      knowledgeGraph: { embeddingsModel: "nomic-embed-text-v1", vectorDb: "sqlite-vec", graphDb: "kuzu", dataDir: "~/.cache", chunkSize: 512, chunkOverlap: 50, topK: 10, graphDepth: 2 },
       updater: { autoUpdate: true, updateInterval: "24h", nixpkgsChannels: ["nixos-unstable"] },
       cache: { ttl: "7d", maxSize: "2GB" },
       logging: { level: "info", prettyPrint: false },
@@ -39,7 +39,7 @@ describe("Config", () => {
   it("should reject invalid config", () => {
     const invalidConfig = {
       nix: { nixBinary: "nix", experimentalFeatures: ["flakes"], sandbox: true, maxBuildTime: -1 },
-      knowledgeGraph: { embeddingsModel: "nomic-embed-text", vectorDb: "sqlite-vec", graphDb: "kuzu", dataDir: "~/.cache", chunkSize: 512, chunkOverlap: 50, topK: 10, graphDepth: 2 },
+      knowledgeGraph: { embeddingsModel: "nomic-embed-text-v1", vectorDb: "sqlite-vec", graphDb: "kuzu", dataDir: "~/.cache", chunkSize: 512, chunkOverlap: 50, topK: 10, graphDepth: 2 },
       updater: { autoUpdate: true, updateInterval: "24h", nixpkgsChannels: ["nixos-unstable"] },
       cache: { ttl: "7d", maxSize: "2GB" },
       logging: { level: "info", prettyPrint: false },

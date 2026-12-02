@@ -15,7 +15,7 @@ export const NixConfigSchema = z.object({
 });
 
 export const KnowledgeGraphConfigSchema = z.object({
-  embeddingsModel: z.string().default("nomic-embed-text"),
+  embeddingsModel: z.string().default("nomic-embed-text-v1"),
   vectorDb: z.enum(["sqlite-vec", "chroma", "qdrant"]).default("sqlite-vec"),
   graphDb: z.enum(["kuzu", "sqlite"]).default("kuzu"),
   dataDir: z.string().default("~/.cache/nix-super-skill"),

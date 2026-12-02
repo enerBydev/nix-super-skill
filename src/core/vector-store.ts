@@ -13,7 +13,7 @@ const STORAGE_VERSION = 1;
 
 export interface VectorStoreConfig {
   dataDir: string;
-  dimension: number; // nomic-embed-text = 768
+  dimension: number; // nomic-embed-text-v1 = 768
 }
 
 interface StoredVectorIndex {

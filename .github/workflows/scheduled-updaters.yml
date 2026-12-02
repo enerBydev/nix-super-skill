@@ -126,7 +126,7 @@ jobs:
             const vectorStore = new VectorStore({ dataDir: '/tmp/knowledge-index', dimension: 768 });
             const graphDb = new GraphDB({ dataDir: '/tmp/knowledge-index' });
             const knowledgeGraph = new KnowledgeGraph(vectorStore, graphDb, {
-              model: 'nomic-embed-text', chunkSize: 512, chunkOverlap: 50, batchSize: 32
+              model: 'nomic-embed-text-v1', chunkSize: 512, chunkOverlap: 50, batchSize: 32
             });
             const rebuild = new EmbeddingRebuild({
               knowledgeGraph, cacheDir: '/tmp/knowledge-cache', batchSize: 32
