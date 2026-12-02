@@ -66,11 +66,11 @@ config:
   nixpkgs_path: "~/.cache/nix-super-skill/nixpkgs"
   
   embeddings_model: "nomic-embed-text"
-  vector_db: "sqlite-vec"
-  graph_db: "kuzu"
+  vector_db: "in-memory"
+  graph_db: "placeholder"
   
-  auto_update: true
-  update_interval: "24h"
+  auto_update: false
+  update_interval: "manual"
   nixpkgs_channels:
     - "nixos-unstable"
     - "nixos-24.11"

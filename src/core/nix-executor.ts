@@ -1,4 +1,4 @@
-// Safe Nix CLI wrapper with timeout, sandbox, structured output
+// Nix CLI wrapper with timeout, output limits, and structured results
 
 import { spawn, SpawnOptions } from "child_process";
 import { NixConfig, NixEvalOptions, NixBuildOptions, NixSearchOptions, NixOptionOptions, ToolResult, successResult, errorResult } from "./types.js";

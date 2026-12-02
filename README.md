@@ -8,14 +8,29 @@
 
 ## Features
 
-- **Nix Operations**: Safe `eval`, `build`, `run`, `search`, `option`, `doctor` with sandboxing and timeouts
+- **Nix Operations**: `eval`, `build`, `run`, `search`, `option`, `doctor` with timeouts; the Nix build sandbox is not a general execution security boundary
 - **Flakes Management**: `init`, `show`, `check`, `update`, `template` from any git template
 - **Devenv Integration**: `up`, `shell`, `generate`, `validate`, `export` to Docker/CI
-- **Knowledge Graph**: Hybrid RAG (vector + graph) over NixOS manual, nixpkgs, wiki, GitHub examples
-- **Pipelines**: Composable YAML workflows for new projects, migrations, debugging, optimization
-- **Multi-Agent**: Native OpenCode tools, Claude Code MCP + slash commands, Codex MCP, Generic MCP/REST
-- **Auto-Updaters**: Daily nixpkgs sync, weekly docs/wiki/GitHub mining, incremental embeddings
+- **Knowledge Search (MVP)**: In-memory vector search; persistent vectors and the graph backend are not implemented
+- **Pipelines (partial)**: Three programmatic built-ins; the YAML files are not loaded by the engine yet
+- **Multi-Agent**: OpenCode tools and MCP integration modules; see the implementation status below
+- **Updater prototypes**: Source fetchers exist, but scheduled jobs do not yet publish a persistent searchable index
 - **Observability**: OpenTelemetry traces, Prometheus metrics, structured JSON logs, health endpoint
+
+## Implementation Status
+
+| Capability | Status |
+|------------|--------|
+| Nix eval/build/run/search and diagnostics | Implemented; integration tests run when Nix is available |
+| Flake and devenv tools | Implemented, with external CLI requirements |
+| Vector knowledge search | MVP, in-memory only; reindexing is required after restart |
+| Kuzu graph traversal and hybrid ranking | Placeholder, not available |
+| Programmatic pipelines | `new-project`, `migrate-shell`, `debug-build` |
+| YAML pipeline loading | Not implemented |
+| Persistent updater/index pipeline | Not implemented |
+| npm package and CLI | ESM package, exports, CLI, and clean-tarball smoke test in CI |
+| REST API | Loopback by default; bearer token required for non-loopback hosts |
+| Production readiness | Not claimed; persistent knowledge and full YAML pipeline support are pending |
 
 ## Quick Start
 
@@ -73,6 +88,15 @@ npx nix-super-skill mcp
 npx nix-super-skill rest --port 3000
 ```
 
+REST listens on `127.0.0.1` by default. To expose it on another interface, set a bearer token explicitly:
+
+```bash
+NIX_SUPER_SKILL_AUTH_TOKEN="replace-with-a-secret" npx nix-super-skill rest --host 0.0.0.0 --port 3000
+# Clients must send: Authorization: Bearer replace-with-a-secret
+```
+
+The API limits request bodies to 1 MiB and validates tool calls. Do not expose it publicly without also adding network-level controls.
+
 ## Architecture
 
 ```
@@ -85,16 +109,16 @@ npx nix-super-skill rest --port 3000
 │  └──────┬───────┘  └──────┬───────┘  └──────┬───────┘           │
 │         │                 │                 │                    │
 │  ┌──────▼─────────────────▼─────────────────▼───────┐           │
-│  │           nix-knowledge-graph (RAG + Graph)      │           │
-│  │  - Embeddings: nomic-embed-text (local)          │           │
-│  │  - Vector: sqlite-vec (embedded)                 │           │
-│  │  - Graph: Kuzu (embedded, Cypher)                │           │
-│  │  - Sources: NixOS manual, nixpkgs, wiki, GitHub  │           │
+│  │        nix-knowledge-graph (vector MVP)          │           │
+│  │  - Embeddings: nomic-embed-text (on demand)      │           │
+│  │  - Vector: in-memory (not persistent)            │           │
+│  │  - Graph: placeholder (not available)            │           │
+│  │  - Sources: prototype fetchers only              │           │
 │  └──────┬───────────────────────────────────────────┘           │
 │         │                                                        │
 │  ┌──────▼──────────────┐  ┌──────────────────────┐              │
-│  │ nix-executor        │  │ nix-updater          │              │
-│  │ (safe Nix CLI)      │  │ (auto-sync)          │              │
+│  │ nix-executor        │  │ source fetchers      │              │
+│  │ (timeout/limits)    │  │ (manual prototypes)  │              │
 │  └─────────────────────┘  └──────────────────────┘              │
 └─────────────────────────────────────────────────────────────────┘
 ```
@@ -104,11 +128,11 @@ npx nix-super-skill rest --port 3000
 ### Core (`tools.nix.*`)
 | Tool | Description |
 |------|-------------|
-| `eval` | Evaluate Nix expression safely |
+| `eval` | Evaluate a Nix expression with timeout and output limits |
 | `build` | Build derivation, return store path |
 | `run` | Run package ephemerally |
-| `search` | Search nixpkgs packages/options |
-| `option` | Deep NixOS option lookup |
+| `search` | Search nixpkgs packages |
+| `option` | Exact NixOS option lookup via the standalone `nixos-option` executable |
 | `doctor` | Environment diagnostics |
 
 ### Flakes (`tools.nix.flake.*`)
@@ -132,9 +156,9 @@ npx nix-super-skill rest --port 3000
 ### Knowledge (`tools.nix.knowledge.*`)
 | Tool | Description |
 |------|-------------|
-| `query` | Semantic search over Nix knowledge |
-| `graph` | Graph traversal (option dependencies) |
-| `example` | Find real GitHub examples |
+| `query` | In-memory semantic search over indexed knowledge |
+| `graph` | Placeholder; graph backend is not implemented |
+| `example` | Requires indexed examples; no persistent updater is connected yet |
 
 ### Pipelines (`tools.nix.pipeline.*`)
 | Tool | Description |
@@ -144,11 +168,11 @@ npx nix-super-skill rest --port 3000
 
 ## Built-in Pipelines
 
-- `new-project` — Language → flake + devenv + CI
+- `new-project` — Language → flake + devenv + validation/build (partial template coverage)
 - `migrate-shell` — shell.nix → flake + devenv
 - `debug-build` — Failed build → diagnostic report
-- `optimize-closure` — Analyze + reduce store size
-- `ci-pipeline` — Generate GitHub Actions + cachix
+
+Additional YAML files under `src/pipelines/` are design assets and are not loaded by the engine.
 
 ## Configuration
 
@@ -162,8 +186,8 @@ nix:
 
 knowledgeGraph:
   embeddingsModel: "nomic-embed-text"
-  vectorDb: "sqlite-vec"
-  graphDb: "kuzu"
+  vectorDb: "sqlite-vec" # Reserved; current store is in-memory
+  graphDb: "kuzu" # Reserved; graph backend is a placeholder
   dataDir: "~/.cache/nix-super-skill"
 
 updater:
@@ -171,6 +195,8 @@ updater:
   updateInterval: "24h"
   nixpkgsChannels: ["nixos-unstable", "nixos-24.11"]
 ```
+
+Configuration precedence is defaults → YAML → environment. Use `NIX_SUPER_SKILL_CONFIG` for a custom file. Common overrides include `NIX_SUPER_SKILL_NIX_BINARY`, `NIX_SUPER_SKILL_DATA_DIR`, `NIX_SUPER_SKILL_SANDBOX`, `NIX_SUPER_SKILL_MAX_BUILD_TIME`, `NIX_SUPER_SKILL_LOG_LEVEL`, and `NIX_SUPER_SKILL_GITHUB_TOKEN` (or `GITHUB_TOKEN`).
 
 ## Development
 
@@ -183,6 +209,7 @@ npm install
 # Build and test
 npm run build
 npm test
+npm run test:package
 
 # Run MCP server
 npm run mcp
@@ -196,7 +223,12 @@ npm run rest
 - **Node.js** ≥ 20
 - **Nix** with flakes enabled (`nix --version` ≥ 2.18)
 - **Devenv** (optional, for devenv tools)
-- **Ollama** (optional, for local embeddings: `ollama pull nomic-embed-text`)
+- **nixos-option** (optional, for exact NixOS option lookup)
+- Embedding models are loaded on demand through `@xenova/transformers`; the first use may download model files
+
+## Releases
+
+CI does not publish from `main`. Update `package.json` to a new version and push a `v*` tag to run the single release workflow. npm publication requires the `NPM_TOKEN` repository secret (or a future Trusted Publishing configuration).
 
 ## License
 

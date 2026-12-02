@@ -8,7 +8,7 @@ import { withSpan } from "../../../core/tracing.js";
 export function createNixEvalTool(executor: NixExecutor): Tool {
   return {
     name: "nix.eval",
-    description: "Evaluate a Nix expression safely with timeout and sandbox",
+    description: "Evaluate a Nix expression with timeout and output limits",
     parameters: {
       type: "object",
       properties: {
