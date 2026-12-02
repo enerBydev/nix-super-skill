@@ -27,6 +27,14 @@ import { createKnowledgeGraphTool } from "../../skills/nix-knowledge/tools/knowl
 import { createKnowledgeExamplesTool } from "../../skills/nix-knowledge/tools/knowledge-examples.js";
 import { createPipelineRunTool } from "../../skills/nix-pipeline/tools/pipeline-run.js";
 import { createPipelineListTool } from "../../skills/nix-pipeline/tools/pipeline-list.js";
+import { createNixosRebuildTool } from "../../skills/nix-nixos/tools/nixos-rebuild.js";
+import { createNixosOptionTool } from "../../skills/nix-nixos/tools/nixos-option.js";
+import { createNixosModuleGenTool } from "../../skills/nix-nixos/tools/nixos-module-gen.js";
+import { createNixosHardwareTool } from "../../skills/nix-nixos/tools/nixos-hardware.js";
+import { createNixosTestTool } from "../../skills/nix-nixos/tools/nixos-test.js";
+import { createHmSwitchTool } from "../../skills/nix-home-manager/tools/hm-switch.js";
+import { createHmGenerateTool } from "../../skills/nix-home-manager/tools/hm-generate.js";
+import { createHmNewsTool } from "../../skills/nix-home-manager/tools/hm-news.js";
 
 export function createOpenCodeTools(
   executor: NixExecutor,
@@ -55,6 +63,16 @@ export function createOpenCodeTools(
     createDevenvGenerateTool(),
     createDevenvValidateTool(executor),
     createDevenvExportTool(executor),
+
+    // NixOS and Home Manager tools (explicit inputs required for mutations)
+    createNixosRebuildTool(),
+    createNixosOptionTool(),
+    createNixosModuleGenTool(),
+    createNixosHardwareTool(),
+    createNixosTestTool(),
+    createHmSwitchTool(),
+    createHmGenerateTool(),
+    createHmNewsTool(),
 
     // Knowledge Graph tools
     createKnowledgeQueryTool(knowledgeGraph),

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { mkdtemp, rm, writeFile } from "fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { createOpenCodeSkill } from "../../src/integrations/opencode/index.js";
@@ -17,6 +17,8 @@ describe("OpenCode Integration", () => {
     expect(toolNames).toContain("nix.devenv.up");
     expect(toolNames).toContain("nix.knowledge.query");
     expect(toolNames).toContain("nix.pipeline.run");
+    expect(toolNames).toContain("nix.nixos.module.gen");
+    expect(toolNames).toContain("nix.hm.switch");
   });
 
   it("should provide health check", async () => {
@@ -64,6 +66,23 @@ describe("OpenCode Integration", () => {
         params: { buildPath: dir, errorLog: "example error" },
       });
       expect(result.success).toBe(true);
+    } finally {
+      await skill.shutdown();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("should generate a module through the YAML pipeline", async () => {
+    const skill = await createOpenCodeSkill();
+    const dir = await mkdtemp(join(tmpdir(), "nix-module-pipeline-"));
+    try {
+      const pipelineTool = skill.tools.find((tool) => tool.name === "nix.pipeline.run");
+      const result = await pipelineTool!.execute({
+        pipeline: "generate-module",
+        params: { moduleType: "nixos", moduleName: "demo", outputDir: dir },
+      });
+      expect(result.success).toBe(true);
+      expect(await readFile(join(dir, "demo.nix"), "utf8")).toContain("demo");
     } finally {
       await skill.shutdown();
       await rm(dir, { recursive: true, force: true });

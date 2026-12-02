@@ -45,6 +45,18 @@ tools:
   - "nix.devenv.generate"
   - "nix.devenv.validate"
   - "nix.devenv.export"
+
+  # NixOS (mutations require explicit action/configuration)
+  - "nix.nixos.rebuild"
+  - "nix.nixos.option"
+  - "nix.nixos.module.gen"
+  - "nix.nixos.hardware"
+  - "nix.nixos.test"
+
+  # Home Manager (switch requires explicit flake/config)
+  - "nix.hm.switch"
+  - "nix.hm.generate"
+  - "nix.hm.news"
   
   # Knowledge Graph
   - "nix.knowledge.query"
