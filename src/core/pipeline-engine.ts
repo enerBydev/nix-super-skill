@@ -10,6 +10,13 @@ import { AgentProtocol } from "./agent-protocol.js";
 import { withSpan } from "./tracing.js";
 
 const DEFAULT_PIPELINES_DIR = fileURLToPath(new URL("../pipelines/", import.meta.url));
+const PROJECT_TEMPLATES: Record<string, string> = {
+  rust: "rust-app",
+  python: "python-pkg",
+  nodejs: "nodejs-app",
+  go: "go-service",
+  haskell: "haskell-lib",
+};
 
 function matchesPipelineType(value: unknown, type: string): boolean {
   return type === "string" ? typeof value === "string"
@@ -176,9 +183,10 @@ export class PipelineEngine {
       description: "Create new project with flake + devenv from scratch",
       version: "1.0.0",
       params: {
-        language: { type: "string", required: true },
+        language: { type: "string", required: true, enum: Object.keys(PROJECT_TEMPLATES) },
         framework: { type: "string", required: false },
         projectName: { type: "string", required: true },
+        template: { type: "string", required: false },
         useNixosModule: { type: "boolean", default: false },
       },
       steps: [
@@ -186,15 +194,15 @@ export class PipelineEngine {
           id: "init_flake",
           tool: "nix.flake.init",
           params: {
-            template: "github:nix-super-skill/templates#{{language}}-app",
-            targetDir: "./{{projectName}}",
+            template: "{{#if template}}{{template}}{{else}}github:nix-super-skill/templates#{{#template language}}{{/if}}",
+            targetDir: "{{projectName}}",
           },
         },
         {
           id: "generate_devenv",
           tool: "nix.devenv.generate",
           params: {
-            projectDir: "./{{projectName}}",
+            projectDir: "{{projectName}}",
             language: "{{language}}",
             framework: "{{framework}}",
             services: "{{#if useNixosModule}}[\"postgresql\", \"redis\"]{{else}}[]{{/if}}",
@@ -204,14 +212,14 @@ export class PipelineEngine {
           id: "validate",
           tool: "nix.devenv.validate",
           params: {
-            projectDir: "./{{projectName}}",
+            projectDir: "{{projectName}}",
           },
         },
         {
           id: "first_build",
           tool: "nix.build",
           params: {
-            path: "./{{projectName}}",
+            path: "{{projectName}}",
           },
         },
       ],
@@ -230,6 +238,7 @@ export class PipelineEngine {
       params: {
         shellPath: { type: "string", required: true },
         targetDir: { type: "string", required: true },
+        template: { type: "string", required: false },
       },
       steps: [
         {
@@ -244,7 +253,7 @@ export class PipelineEngine {
           id: "init_flake",
           tool: "nix.flake.init",
           params: {
-            template: "github:nix-super-skill/templates#migrated-project",
+            template: "{{#if template}}{{template}}{{else}}github:nix-super-skill/templates#migrated-project{{/if}}",
             targetDir: "{{targetDir}}",
           },
         },
@@ -441,7 +450,6 @@ export class PipelineEngine {
     const conditional = value.match(/^\{\{#if (\w+)\}\}([\s\S]*)\{\{else\}\}([\s\S]*)\{\{\/if\}\}$/);
     if (conditional) {
       const [, name, whenTrue, whenFalse] = conditional;
-      if (!Object.hasOwn(pipelineParams, name!)) throw new Error(`Unknown pipeline parameter: ${name}`);
       const selected = pipelineParams[name!] ? whenTrue! : whenFalse!;
       const interpolated = this.interpolateValue(selected, pipelineParams, stepResults);
       if (typeof interpolated === "string") {
@@ -466,7 +474,12 @@ export class PipelineEngine {
       return (result.output as Record<string, unknown>)[exactStep[2]!];
     }
 
-    let interpolated = value.replace(/\{\{(?:#)?json (\w+)\}\}/g, (_match, name: string) => {
+    let interpolated = value.replace(/\{\{#template (\w+)\}\}/g, (_match, language: string) => {
+      const template = PROJECT_TEMPLATES[String(pipelineParams[language])];
+      if (!template) throw new Error(`Unsupported project language: ${language}`);
+      return template;
+    });
+    interpolated = interpolated.replace(/\{\{(?:#)?json (\w+)\}\}/g, (_match, name: string) => {
       if (!Object.hasOwn(pipelineParams, name)) throw new Error(`Unknown pipeline parameter: ${name}`);
       return JSON.stringify(pipelineParams[name]);
     });

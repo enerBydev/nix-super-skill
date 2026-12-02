@@ -78,6 +78,13 @@ describe("NixExecutor command contracts", () => {
     expect(args).not.toContain("--outputs");
   });
 
+  it("uses path installables for absolute build paths", async () => {
+    commandOutput.stdout = "[]";
+    await executor.build({ path: "/tmp/project" });
+    const [, args] = commandCalls()[0]!;
+    expect(args).toContain("path:/tmp/project");
+  });
+
   it("searches nixpkgs and applies the limit client-side", async () => {
     commandOutput.stdout = JSON.stringify({ first: {}, second: {} });
     const result = await executor.search({ query: "hello", limit: 1 });

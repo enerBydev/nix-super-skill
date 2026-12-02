@@ -11,6 +11,10 @@ params:
     type: "string"
     required: true
     description: "Target directory for new flake"
+  - name: "template"
+    type: "string"
+    required: false
+    description: "Optional migration template override, including local paths"
 
 steps:
   - id: "analyze_shell"
@@ -23,7 +27,7 @@ steps:
   - id: "init_flake"
     tool: "nix.flake.init"
     params:
-      template: "github:nix-super-skill/templates#migrated-project"
+      template: "{{#if template}}{{template}}{{else}}github:nix-super-skill/templates#migrated-project{{/if}}"
       targetDir: "{{targetDir}}"
     description: "Initialize new flake with migration template"
 

@@ -36,9 +36,27 @@ describe("devenv.generate", () => {
     expect(config.env.REDIS_URL).toBeUndefined();
   });
 
-  it("rejects unsupported languages and framework placeholders", async () => {
+  it("adds framework-specific packages and metadata", async () => {
+    const result = await createDevenvGenerateTool().execute({
+      projectDir,
+      language: "python",
+      framework: "fastapi",
+      services: [],
+    });
+    expect(result.success).toBe(true);
+    const config = parse(await readFile(join(projectDir, "devenv.yaml"), "utf8"));
+    expect(config.packages).toEqual(expect.arrayContaining([
+      "python312Packages.fastapi",
+      "python312Packages.uvicorn",
+      "python312Packages.poetry",
+    ]));
+    expect(config.env.FRAMEWORK).toBe("fastapi");
+  });
+
+  it("supports generic projects and rejects incompatible frameworks", async () => {
     const tool = createDevenvGenerateTool();
+    expect((await tool.execute({ projectDir, language: "generic", services: [] })).success).toBe(true);
     expect((await tool.execute({ projectDir, language: "haskell" })).success).toBe(false);
-    expect((await tool.execute({ projectDir, language: "nodejs", framework: "nextjs" })).success).toBe(false);
+    expect((await tool.execute({ projectDir, language: "rust", framework: "nextjs" })).success).toBe(false);
   });
 });
