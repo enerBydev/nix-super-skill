@@ -155,6 +155,9 @@ jobs:
       - name: Verify build output
         run: |
           test -f dist/index.js
-          test -f dist/index.mjs
           test -f dist/index.d.ts
+          test -f dist/cli.js
           echo "Build artifacts verified"
+
+      - name: Test packed artifact
+        run: npm run test:package

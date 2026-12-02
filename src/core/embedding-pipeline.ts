@@ -1,6 +1,5 @@
 // Embedding generation pipeline using nomic-embed-text (local)
 
-import { pipeline } from "@xenova/transformers";
 import { KnowledgeItem } from "./types.js";
 import { getLogger } from "./logger.js";
 import { withSpan } from "./tracing.js";
@@ -19,6 +18,7 @@ let embedder: any = null;
 export async function getEmbedder(model: string = "nomic-embed-text"): Promise<any> {
   if (!embedder) {
     logger.info({ model }, "Loading embedding model...");
+    const { pipeline } = await import("@xenova/transformers");
     embedder = await pipeline("feature-extraction", `Xenova/${model}`, {
       quantized: true, // Use quantized for speed
     });

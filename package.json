@@ -4,20 +4,36 @@
   "description": "Active Nix knowledge pipeline for AI agents",
   "type": "module",
   "main": "./dist/index.js",
-  "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "import": "./dist/index.mjs",
-      "require": "./dist/index.js",
-      "types": "./dist/index.d.ts"
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
     },
-    "./opencode": "./dist/opencode-tools.js",
-    "./mcp": "./dist/mcp-server.js",
-    "./rest": "./dist/rest-api.js"
+    "./opencode": {
+      "types": "./dist/integrations/opencode/opencode-tools.d.ts",
+      "import": "./dist/integrations/opencode/opencode-tools.js"
+    },
+    "./mcp": {
+      "types": "./dist/integrations/generic/mcp-server.d.ts",
+      "import": "./dist/integrations/generic/mcp-server.js"
+    },
+    "./rest": {
+      "types": "./dist/integrations/generic/rest-api.d.ts",
+      "import": "./dist/integrations/generic/rest-api.js"
+    }
   },
+  "bin": {
+    "nix-super-skill": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    ".opencode/skill/nix-super-skill/skill.yaml",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
-    "build": "tsc && tsc -p tsconfig.esm.json && cp dist/esm/index.js dist/index.mjs && cp dist/esm/index.d.ts dist/index.mjs.d.ts",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc",
     "dev": "tsx watch src/index.ts",
     "test": "vitest run --coverage",
     "test:watch": "vitest",
@@ -25,8 +41,9 @@
     "typecheck": "tsc --noEmit",
     "prepare": "npm run build",
     "prepublishOnly": "npm run build && npm test",
-    "mcp": "node dist/mcp-server.js",
-    "rest": "node dist/rest-api.js"
+    "mcp": "node dist/cli.js mcp",
+    "rest": "node dist/cli.js rest",
+    "test:package": "node scripts/smoke-package.mjs"
   },
   "keywords": [
     "nix",

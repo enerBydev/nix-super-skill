@@ -20,6 +20,8 @@ export interface OpenCodeSkillContext {
   postTool: (toolName: string, args: Record<string, unknown>, result: any) => Promise<void>;
 }
 
+let activeSkill: OpenCodeSkillContext | null = null;
+
 export async function createOpenCodeSkill(): Promise<OpenCodeSkillContext> {
   // Initialize observability
   const config = loadConfig();
@@ -56,14 +58,20 @@ export async function createOpenCodeSkill(): Promise<OpenCodeSkillContext> {
   // Create tools
   const tools = createOpenCodeTools(executor, knowledgeGraph, pipelineEngine);
 
-  return {
+  activeSkill = {
     tools,
     healthCheck: () => healthChecker.check(),
     shutdown: async () => {
       vectorStore.close();
       graphDb.close();
+      activeSkill = null;
     },
     preTool: preToolHook,
     postTool: postToolHook,
   };
+  return activeSkill;
+}
+
+export async function shutdown(): Promise<void> {
+  await activeSkill?.shutdown();
 }

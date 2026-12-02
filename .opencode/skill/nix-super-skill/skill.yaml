@@ -56,10 +56,10 @@ tools:
   - "nix.pipeline.list"
 
 hooks:
-  on_load: "integrations/opencode/index.ts#createOpenCodeSkill"
-  on_unload: "integrations/opencode/index.ts#shutdown"
-  pre_tool: "integrations/opencode/opencode-tools.ts#preToolHook"
-  post_tool: "integrations/opencode/opencode-tools.ts#postToolHook"
+  on_load: "dist/integrations/opencode/index.js#createOpenCodeSkill"
+  on_unload: "dist/integrations/opencode/index.js#shutdown"
+  pre_tool: "dist/integrations/opencode/opencode-tools.js#preToolHook"
+  post_tool: "dist/integrations/opencode/opencode-tools.js#postToolHook"
 
 config:
   work_dir: "~/.cache/nix-super-skill"

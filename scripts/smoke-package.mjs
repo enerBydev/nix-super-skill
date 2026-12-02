@@ -1,0 +1,69 @@
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const root = resolve(import.meta.dirname, "..");
+const tempDir = await mkdtemp(join(tmpdir(), "nix-super-skill-package-"));
+
+try {
+  const packOutput = execFileSync("npm", ["pack", "--json", "--pack-destination", tempDir], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  const packResult = JSON.parse(packOutput);
+  const pack = Array.isArray(packResult) ? packResult[0] : Object.values(packResult)[0];
+  if (!pack) throw new Error("Unable to read npm pack metadata");
+  const packedPaths = pack.files.map((file) => file.path);
+
+  for (const required of ["dist/index.js", "dist/cli.js", "dist/index.d.ts"]) {
+    if (!packedPaths.includes(required)) throw new Error(`Missing packed file: ${required}`);
+  }
+  for (const forbidden of ["coverage/", "dist/esm/", "tests/", "src/"]) {
+    if (packedPaths.some((path) => path.startsWith(forbidden))) {
+      throw new Error(`Unexpected development content in package: ${forbidden}`);
+    }
+  }
+
+  const tarball = join(tempDir, pack.filename);
+  const consumer = join(tempDir, "consumer");
+  await mkdir(consumer);
+  await writeFile(join(consumer, "package.json"), JSON.stringify({ private: true, type: "module" }), { flag: "wx" });
+  execFileSync("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", tarball], {
+    cwd: consumer,
+    stdio: "inherit",
+  });
+
+  execFileSync("node", ["--input-type=module", "-e", `
+    const root = await import("nix-super-skill");
+    const opencode = await import("nix-super-skill/opencode");
+    const mcp = await import("nix-super-skill/mcp");
+    const rest = await import("nix-super-skill/rest");
+    if (typeof root.NixExecutor !== "function") throw new Error("Root export failed");
+    if (typeof root.shutdown !== "function") throw new Error("OpenCode shutdown export failed");
+    if (typeof opencode.createOpenCodeTools !== "function") throw new Error("OpenCode export failed");
+    if (typeof mcp.GenericMCPServer !== "function") throw new Error("MCP export failed");
+    if (typeof rest.RestAPI !== "function") throw new Error("REST export failed");
+    const server = new rest.RestAPI([], { port: 0, host: "127.0.0.1" });
+    await server.start();
+    await server.stop();
+  `], { cwd: consumer, stdio: "inherit" });
+
+  const help = execFileSync(join(consumer, "node_modules", ".bin", "nix-super-skill"), ["--help"], {
+    cwd: consumer,
+    encoding: "utf8",
+  });
+  if (!help.includes("mcp") || !help.includes("rest")) throw new Error("CLI help is incomplete");
+
+  const installedRoot = join(consumer, "node_modules", "nix-super-skill");
+  const skillManifest = await readFile(join(installedRoot, ".opencode", "skill", "nix-super-skill", "skill.yaml"), "utf8");
+  for (const match of skillManifest.matchAll(/"(dist\/[^"#]+)#/g)) {
+    await readFile(join(installedRoot, match[1]));
+  }
+
+  const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+  if (manifest.bin["nix-super-skill"] !== "./dist/cli.js") throw new Error("CLI bin mapping is invalid");
+  console.log(`Package smoke test passed (${pack.filename}, ${packedPaths.length} files)`);
+} finally {
+  await rm(tempDir, { recursive: true, force: true });
+}
