@@ -10,7 +10,9 @@ function printUsage(): void {
 Commands:
   mcp                         Start the MCP server over stdio
   rest [--port N] [--host H]  Start the REST API (defaults: port 3000, host 127.0.0.1)
-  help                        Show this help`);
+  help                        Show this help
+
+Non-loopback REST hosts require NIX_SUPER_SKILL_AUTH_TOKEN.`);
 }
 
 function readOption(args: string[], name: string): string | undefined {
@@ -54,9 +56,14 @@ async function main(): Promise<void> {
   }
 
   const host = readOption(args, "--host") ?? "127.0.0.1";
-  const server = new RestAPI(skill.tools, { port, host });
-  await server.start();
-  console.log(`REST API listening on http://${host}:${port}`);
+  const server = new RestAPI(skill.tools, {
+    port,
+    host,
+    authToken: process.env["NIX_SUPER_SKILL_AUTH_TOKEN"],
+    healthCheck: skill.healthCheck,
+  });
+  const address = await server.start();
+  console.log(`REST API listening on ${address}`);
 }
 
 main().catch((error: unknown) => {
