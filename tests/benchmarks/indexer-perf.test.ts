@@ -33,6 +33,7 @@ describe("Indexer Performance Benchmarks", () => {
       packageQuery: "postgresql",
     });
     await indexer.index();
+    expect(indexer.getStats().packages).toBeGreaterThan(0);
 
     const start = Date.now();
     indexer.searchPackages("postgresql", 10);

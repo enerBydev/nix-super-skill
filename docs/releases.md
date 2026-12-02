@@ -14,6 +14,10 @@ Releases are proposed by **Release Please** from **Conventional Commits**. No pa
 
 Release Please creates the GitHub Release; the npm workflow deliberately does not create a second one.
 
+## Current npm bootstrap status
+
+GitHub Release `v0.1.0` exists, but npm publication is intentionally paused. The package does not exist in the npm registry yet, and the first publish requires an interactive OTP. After that one-time bootstrap, configure Trusted Publishing and verify the automated tag workflow before announcing npm availability.
+
 ## Conventional Commits
 
 Use PR titles such as:
@@ -24,7 +28,7 @@ Use PR titles such as:
 - `ci: require package smoke tests`
 - `chore: remove unused dependencies`
 
-Release PRs use `chore(release): <version>`. The initial configuration proposes `0.1.0`; subsequent versions are derived from commit types.
+Release PRs use `chore(release): <version>`. Versions are derived from commit types; the one-time `release-as` pin was removed after `v0.1.0`.
 
 ## Required checks and review
 
@@ -32,7 +36,7 @@ Release PRs use `chore(release): <version>`. The initial configuration proposes 
 
 ## Secrets
 
-- Trusted Publishing/OIDC — npm publication with `--provenance`; no long-lived npm token or OTP is used. Link `enerBydev/nix-super-skill` and `.github/workflows/release.yml` in npm's trusted publisher settings.
+- Trusted Publishing/OIDC — after the initial npm bootstrap, publication uses `--provenance` without a long-lived npm token or OTP. Link `enerBydev/nix-super-skill` and `.github/workflows/release.yml` in npm's trusted publisher settings.
 - `NPM_TOKEN` — legacy fallback only; not used by the OIDC workflow.
 - `RELEASE_PLEASE_TOKEN` — recommended PAT with `repo` and `workflow` scopes so release PRs trigger their own CI checks. `GITHUB_TOKEN` is the fallback, but GitHub may suppress CI on bot-created PRs.
 - `OPENCODE_TOKEN` — only needed for a later manual OpenCode Registry publication.

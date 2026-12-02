@@ -5,6 +5,7 @@ on:
     branches: [main, develop]
   pull_request:
     branches: [main, develop]
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
 env:
@@ -14,15 +15,18 @@ jobs:
   conventional-commit:
     name: Conventional Commit
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
     steps:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Validate PR title
-        run: node scripts/check-conventional-title.mjs
+      - name: Validate current PR title
+        if: github.event_name == 'pull_request'
+        run: |
+          title="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq .title)"
+          PR_TITLE="$title" node scripts/check-conventional-title.mjs
         env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
 
   lint-and-typecheck:
     name: Lint & TypeCheck
@@ -140,6 +144,12 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@v23
+        with:
+          extra-conf: |
+            experimental-features = flakes nix-command ca-derivations
 
       - name: Build project
         run: npm run build
