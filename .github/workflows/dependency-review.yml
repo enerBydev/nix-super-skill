@@ -13,16 +13,22 @@ on:
         description: Head ref for dependency comparison
         type: string
 
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
   dependency-review:
     name: Review Dependencies
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
 
       - name: Dependency Review
-        uses: actions/dependency-review-action@v5
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           base-ref: ${{ inputs.base_ref || github.base_ref }}
           head-ref: ${{ inputs.head_ref || github.head_ref }}

@@ -2,7 +2,7 @@
   "release-type": "node",
   "include-v-in-tag": true,
   "include-component-in-tag": false,
-  "pull-request-title": "chore(release): ${version}",
+  "pull-request-title-pattern": "chore(release): ${version}",
   "packages": {
     ".": {
       "package-name": "nix-super-skill",
