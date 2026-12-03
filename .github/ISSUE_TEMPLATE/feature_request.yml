@@ -1,0 +1,44 @@
+name: Feature request
+description: Propose a scoped improvement with observable acceptance criteria.
+title: "feat: "
+labels: ["enhancement", "status: needs-triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem and motivation
+      description: What user or maintenance problem does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the smallest useful change and its acceptance criteria.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Include simpler approaches and tradeoffs.
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Expected scope
+      options:
+        - label: Public API or CLI change
+        - label: MCP, REST, or OpenCode integration
+        - label: Nix execution or project generation
+        - label: Knowledge index or embeddings
+        - label: CI/CD, branching, or releases
+        - label: Documentation
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched for related issues and PRs.
+          required: true
+        - label: This proposal does not depend on publishing npm or OpenCode while those workflows are paused.
+          required: true

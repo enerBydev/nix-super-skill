@@ -29,4 +29,4 @@ Use Node.js 22.15 or newer. CI also checks Node.js 24 compatibility. Nix is requ
 - Resolve review conversations and keep the PR current with its base.
 - Use squash for routine work and merge commits only for the GitFlow promotion/back-merge cases documented above.
 
-Do not commit credentials, private internal documentation, generated coverage, `node_modules`, or build output. Do not run `npm audit fix --force`; dependency upgrades require reviewed changes.
+Do not commit credentials, private internal documentation, generated coverage, `node_modules`, or build output. Do not run `npm audit fix --force`; dependency upgrades require reviewed changes. Dependabot version updates target `develop`; security updates may target `main` and follow the hotfix/back-merge lifecycle.

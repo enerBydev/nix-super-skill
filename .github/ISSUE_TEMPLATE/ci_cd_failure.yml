@@ -1,0 +1,57 @@
+name: CI/CD failure
+description: Report a reproducible workflow, branching, release, or automation failure.
+title: "ci: "
+labels: ["ci/cd", "status: needs-triage"]
+body:
+  - type: dropdown
+    id: workflow
+    attributes:
+      label: Workflow
+      options:
+        - CI
+        - Dependency Review
+        - Release Please
+        - Publish npm Release
+        - Nightly Benchmarks
+        - Knowledge Index Updaters
+        - Publish to OpenCode Registry
+        - Sync Main to Develop
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: run
+    attributes:
+      label: Failed run URL
+      description: Required when a run exists; leave blank when the workflow never started.
+      placeholder: https://github.com/enerBydev/nix-super-skill/actions/runs/...
+  - type: input
+    id: branch
+    attributes:
+      label: Branch and PR
+      description: Include base and source branches, plus PR number when applicable.
+      placeholder: feature/example -> develop; PR #123
+    validations:
+      required: true
+  - type: input
+    id: step
+    attributes:
+      label: First failing job and step
+      description: Required when a run exists; leave blank when no job started.
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Sanitized diagnostics
+      description: Include the first relevant error, expected behavior, and recent changes. Do not include secrets.
+      render: shell
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I confirmed this is not an intentional paused-publication failure.
+          required: true
+        - label: I did not bypass branch protection or rerun with secrets exposed.
+          required: true
