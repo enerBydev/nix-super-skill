@@ -1,0 +1,45 @@
+# Release Process
+
+Releases are proposed by **Release Please** from **Conventional Commits**. No package is published from a normal push to `main`.
+
+## Flow
+
+1. Routine PRs integrate into `develop` with Conventional Commit titles and required checks.
+2. A stabilized `release/X.Y.Z` branch is promoted to `main` with a merge commit; hotfixes use `hotfix/*` instead. See [the branch policy](./branching.md).
+3. When CI on `main` succeeds, Release Please creates or updates a release PR containing the version bump and `CHANGELOG.md` proposal.
+4. A reviewer checks that release PR separately and merges it when a version is intended.
+5. Release Please creates the version tag and GitHub Release on `main`.
+6. The tag triggers **Publish npm Release**, which verifies the tag/version match, installs Nix, runs `npm run verify`, and only then runs `npm publish`.
+7. The workflow checks that npm serves the published version.
+8. After a stable GitHub Release, **Sync Main to Develop** creates a reviewed back-merge PR. It validates that the tag belongs to `main` and skips an already synchronized release. A merge conflict fails visibly and must be resolved manually in a new `sync/main-to-develop-*` branch.
+
+Release Please creates the GitHub Release; the npm workflow deliberately does not create a second one.
+
+## Current npm bootstrap status
+
+GitHub Release `v0.1.0` exists, but npm publication is intentionally paused. The package does not exist in the npm registry yet, and the first publish requires an interactive OTP. After that one-time bootstrap, configure Trusted Publishing and verify the automated tag workflow before announcing npm availability.
+
+## Conventional Commits
+
+Use PR titles such as:
+
+- `feat: add persistent knowledge index`
+- `fix: preserve Nix diagnostics`
+- `docs: describe release automation`
+- `ci: require package smoke tests`
+- `chore: remove unused dependencies`
+
+Release PRs use `chore(release): <version>`. Versions are derived from commit types; the one-time `release-as` pin was removed after `v0.1.0`. While the package is pre-1.0, breaking changes bump the minor version rather than producing an unreviewed 1.0 milestone. Changelog sections are explicitly configured for features, fixes, performance, documentation, refactoring, tests, build, CI, and maintenance.
+
+## Required checks and review
+
+`main` and `develop` are protected with required CI checks, Dependency Review, Branch Policy, and resolved conversations. Routine PRs use squash merges; GitFlow release, hotfix, and back-merge PRs may use merge commits. This solo-maintainer repository requires manual PR review but zero additional approvals, since the author cannot approve their own PR. Direct pushes and force-pushes are disabled.
+
+## Secrets
+
+- Trusted Publishing/OIDC — after the initial npm bootstrap, publication uses `--provenance` without a long-lived npm token or OTP. Link `enerBydev/nix-super-skill` and `.github/workflows/release.yml` in npm's trusted publisher settings.
+- `NPM_TOKEN` — legacy fallback only; not used by the OIDC workflow.
+- `RELEASE_PLEASE_TOKEN` — recommended PAT with `repo` and `workflow` scopes so release PRs trigger their own CI checks. `GITHUB_TOKEN` is the fallback, but GitHub may suppress CI on bot-created PRs.
+- `OPENCODE_TOKEN` — only needed for a later manual OpenCode Registry publication.
+
+The npm release workflow always runs the full verification suite on the tag, even if a release PR has no checks. Manual recovery checks out the exact requested tag and requires checkout, tag, and package version to agree. A manual `verify_only=true` run stops before installing publishing tools or calling npm, allowing a release rehearsal without publication. OpenCode Registry publication remains manual until its token and the npm/GitHub release flow are verified.

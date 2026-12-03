@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![OpenCode Skill](https://img.shields.io/badge/OpenCode-Skill-blue.svg)](https://opencode.ai)
 
-[Public documentation index](./docs/README.md) · Internal engineering docs: private [`nix-super-skill-docs`](https://github.com/enerBydev/nix-super-skill-docs) submodule at `docs/internal`
+[Public documentation index](./docs/public/README.md) · Internal engineering docs: private [`nix-super-skill-docs`](https://github.com/enerBydev/nix-super-skill-docs) submodule at `docs/internal`
 
 ## Features
 
@@ -211,12 +211,10 @@ Configuration precedence is defaults → YAML → environment. Use `NIX_SUPER_SK
 # Clone and install
 git clone https://github.com/enerBydev/nix-super-skill
 cd nix-super-skill
-npm install
+npm ci
 
-# Build and test
-npm run build
-npm test
-npm run test:package
+# Build, test, enforce coverage, and verify the package
+npm run verify
 
 # Run MCP server
 npm run mcp
@@ -227,7 +225,7 @@ npm run rest
 
 ## Requirements
 
-- **Node.js** ≥ 20
+- **Node.js** ≥ 22.15 (CI also tests Node.js 24)
 - **Nix** with flakes enabled (`nix --version` ≥ 2.18)
 - **Devenv** (optional, for devenv tools)
 - **nixos-option** (optional, for exact NixOS option lookup)
@@ -235,7 +233,7 @@ npm run rest
 
 ## Releases
 
-Releases use Release Please and Conventional Commits. A release PR proposes version and changelog changes for review; merging it creates the GitHub Release and tag, which then gates npm publication on the full release checks. See [Release process](./docs/releases.md).
+Releases use Release Please and Conventional Commits. A release PR proposes version and changelog changes for review; merging it creates the GitHub Release and tag, which then gates npm publication on the full release checks. See [Release process](./docs/public/releases.md).
 
 ## License
 

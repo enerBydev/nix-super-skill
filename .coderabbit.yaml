@@ -1,0 +1,29 @@
+version: 2
+inheritance: true
+language: es
+reviews:
+  profile: chill
+  auto_review:
+    enabled: true
+    base_branches:
+      - "^develop$"
+      - "^release/.*$"
+      - "^hotfix/.*$"
+      - "^staging/.*$"
+  auto_approvals:
+    enabled: false
+  path_filters:
+    - "!dist/**"
+    - "!coverage/**"
+    - "!artifacts/**"
+    - "!docs/internal/**"
+  path_instructions:
+    - path: ".github/workflows/**"
+      instructions: |
+        Revisa triggers, permisos, pinning por SHA, credenciales persistentes, cachés, concurrencia y rutas de publicación. No propongas ejecutar releases reales para probar cambios.
+    - path: "scripts/check-*.mjs"
+      instructions: |
+        Exige casos de prueba positivos y negativos. La política de ramas debe mantener main cerrado a trabajo rutinario y no romper Release Please, Dependabot o los back-merges.
+    - path: "src/**"
+      instructions: |
+        Prioriza comportamiento observable, seguridad, manejo de procesos Nix y pruebas reales. No sugieras simular capacidades o eliminar límites de seguridad para hacer pasar tests.

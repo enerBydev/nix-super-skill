@@ -4,21 +4,42 @@ name: Publish to OpenCode Registry
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   publish:
     name: Publish to OpenCode
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: '20'
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Check publication prerequisites
+        run: |
+          if [ -z "${OPENCODE_TOKEN:-}" ]; then
+            echo "OPENCODE_TOKEN is required; OpenCode publication remains disabled"
+            exit 1
+          fi
+        env:
+          OPENCODE_TOKEN: ${{ secrets.OPENCODE_TOKEN }}
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          extra-conf: |
+            experimental-features = flakes nix-command ca-derivations
 
       - name: Verify project
         run: npm run verify
@@ -27,9 +48,7 @@ jobs:
         run: npm pack
 
       - name: Install OpenCode CLI
-        run: |
-          curl -fsSL https://opencode.ai/install.sh | bash
-          echo "$HOME/.opencode/bin" >> $GITHUB_PATH
+        run: npm install -g opencode-ai@1.19.6 # zizmor: ignore[adhoc-packages] exact OpenCode CLI version; not a project dependency.
 
       - name: Publish to OpenCode registry
         run: opencode skill publish nix-super-skill-*.tgz
