@@ -48,7 +48,7 @@ Do not rebase shared protected branches. Update a work branch from its base befo
 4. Open `release/X.Y.Z → main` and merge with a merge commit after all checks and QA pass.
 5. CI on `main` triggers Release Please. Review its version/changelog PR separately.
 6. Merging the Release Please PR creates the `v*` tag and GitHub Release. Package publication remains paused until explicitly resumed.
-7. After a stable GitHub Release, synchronize `main` back to `develop` through a back-merge PR.
+7. After a stable GitHub Release, **Sync Main to Develop** validates the tag and opens a back-merge PR. Merge it with a merge commit after required checks. If automatic merging conflicts, resolve it manually in a new `sync/main-to-develop-*` branch; never force-push either permanent branch.
 
 Do not merge a Release Please PR merely to finish a code-promotion PR. Versioning and publication are separate review decisions.
 

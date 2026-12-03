@@ -1,0 +1,86 @@
+name: Sync Main to Develop
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Stable vX.Y.Z tag already present on main
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-main-to-develop
+  cancel-in-progress: false
+
+jobs:
+  create-backmerge-pr:
+    name: Propose main to develop back-merge
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
+      GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout main history
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          persist-credentials: true
+
+      - name: Validate release and create sync branch
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid stable release tag: $RELEASE_TAG"
+            exit 1
+          fi
+          git fetch origin develop --tags
+          git rev-parse --verify "${RELEASE_TAG}^{commit}"
+          if ! git merge-base --is-ancestor "$RELEASE_TAG" origin/main; then
+            echo "$RELEASE_TAG is not contained in main"
+            exit 1
+          fi
+          if git merge-base --is-ancestor "$RELEASE_TAG" origin/develop; then
+            echo "develop already contains $RELEASE_TAG; no back-merge is needed"
+            exit 0
+          fi
+          sync_branch="sync/main-to-develop-${RELEASE_TAG//./-}"
+          if git ls-remote --exit-code --heads origin "$sync_branch" >/dev/null 2>&1; then
+            echo "Sync branch already exists: $sync_branch"
+            exit 0
+          fi
+          echo "SYNC_BRANCH=$sync_branch" >> "$GITHUB_ENV"
+          git switch -c "$sync_branch" origin/develop
+
+      - name: Merge main into develop branch
+        run: |
+          if [ -z "${SYNC_BRANCH:-}" ]; then
+            echo "No sync branch was created"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git merge --no-ff origin/main -m "chore: merge main into develop after $RELEASE_TAG"
+
+      - name: Push back-merge branch
+        run: |
+          if [ -n "${SYNC_BRANCH:-}" ]; then
+            git push -u origin "$SYNC_BRANCH"
+          fi
+
+      - name: Open back-merge PR
+        run: |
+          if [ -n "${SYNC_BRANCH:-}" ]; then
+            gh pr create \
+              --base develop \
+              --head "$SYNC_BRANCH" \
+              --title "chore: sync main into develop after $RELEASE_TAG" \
+              --body "Back-merge of \`main\` into \`develop\` after GitHub Release \`$RELEASE_TAG\`. Merge with a merge commit after required checks. Resolve conflicts in a local sync branch if this workflow cannot merge automatically."
+          fi

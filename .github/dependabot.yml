@@ -1,0 +1,47 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: "/"
+    target-branch: develop
+    open-pull-requests-limit: 5
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+      timezone: UTC
+    versioning-strategy: increase-if-necessary
+    labels:
+      - dependencies
+      - npm
+      - status: needs-triage
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      production-patch-minor:
+        dependency-type: production
+        update-types: [patch, minor]
+      development-patch-minor:
+        dependency-type: development
+        update-types: [patch, minor]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    target-branch: develop
+    open-pull-requests-limit: 5
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:30"
+      timezone: UTC
+    labels:
+      - dependencies
+      - github-actions
+      - ci/cd
+      - status: needs-triage
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      actions:
+        patterns: ["*"]

@@ -1,0 +1,60 @@
+name: Bug report
+description: Report reproducible incorrect behavior in the package or CLI.
+title: "bug: "
+labels: ["bug", "status: needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include tokens, private documentation, or sensitive system details. Use a private security advisory for vulnerabilities.
+  - type: input
+    id: version
+    attributes:
+      label: Affected version or commit
+      description: npm version, GitHub Release, branch, or full commit SHA.
+      placeholder: 0.1.0 or d2365b9...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Node.js, npm, Nix, and relevant integration versions.
+      placeholder: Pop!_OS; Node 22.15; npm 11; Nix 2.32
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction steps
+      description: Provide commands and the smallest configuration or fixture that reproduces the issue.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the observed result and exit status.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant sanitized logs
+      render: shell
+      description: Remove credentials and private paths before submitting.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing open and closed issues.
+          required: true
+        - label: This is not a public report of a security vulnerability.
+          required: true
