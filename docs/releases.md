@@ -42,4 +42,4 @@ Release PRs use `chore(release): <version>`. Versions are derived from commit ty
 - `RELEASE_PLEASE_TOKEN` — recommended PAT with `repo` and `workflow` scopes so release PRs trigger their own CI checks. `GITHUB_TOKEN` is the fallback, but GitHub may suppress CI on bot-created PRs.
 - `OPENCODE_TOKEN` — only needed for a later manual OpenCode Registry publication.
 
-The npm release workflow always runs the full verification suite on the tag, even if a release PR has no checks. Manual recovery checks out the exact requested tag and requires checkout, tag, and package version to agree. OpenCode Registry publication remains manual until its token and the npm/GitHub release flow are verified.
+The npm release workflow always runs the full verification suite on the tag, even if a release PR has no checks. Manual recovery checks out the exact requested tag and requires checkout, tag, and package version to agree. A manual `verify_only=true` run stops before installing publishing tools or calling npm, allowing a release rehearsal without publication. OpenCode Registry publication remains manual until its token and the npm/GitHub release flow are verified.

@@ -13,7 +13,7 @@ updates:
     labels:
       - dependencies
       - npm
-      - status: needs-triage
+      - "status: needs-triage"
     commit-message:
       prefix: chore
       include: scope
@@ -38,7 +38,7 @@ updates:
       - dependencies
       - github-actions
       - ci/cd
-      - status: needs-triage
+      - "status: needs-triage"
     commit-message:
       prefix: ci
       include: scope

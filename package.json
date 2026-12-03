@@ -46,7 +46,7 @@
     "typecheck": "tsc --noEmit",
     "prepare": "npm run build",
     "verify": "npm run build && npm run lint && npm run typecheck && npm run test:coverage && npm run test:policies && npm run test:package",
-    "test:policies": "node --test scripts/*.test.mjs",
+    "test:policies": "node --test scripts/*.test.mjs && node scripts/check-repository-config.mjs",
     "prepublishOnly": "npm run verify",
     "mcp": "node dist/cli.js mcp",
     "rest": "node dist/cli.js rest",

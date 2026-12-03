@@ -23,9 +23,8 @@ body:
     id: run
     attributes:
       label: Failed run URL
+      description: Required when a run exists; leave blank when the workflow never started.
       placeholder: https://github.com/enerBydev/nix-super-skill/actions/runs/...
-    validations:
-      required: true
   - type: input
     id: branch
     attributes:
@@ -38,8 +37,7 @@ body:
     id: step
     attributes:
       label: First failing job and step
-    validations:
-      required: true
+      description: Required when a run exists; leave blank when no job started.
   - type: textarea
     id: diagnostics
     attributes:

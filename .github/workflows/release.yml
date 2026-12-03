@@ -6,9 +6,14 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing release tag to publish or recover
+        description: Existing release tag to publish, recover, or only verify
         required: true
         type: string
+      verify_only:
+        description: Verify the exact tag without installing publishing tools or publishing
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -63,12 +68,15 @@ jobs:
         run: npm run verify
 
       - name: Install npm CLI for Trusted Publishing
+        if: inputs.verify_only != true
         run: npm install -g npm@11.21.3 # zizmor: ignore[adhoc-packages] exact npm CLI version required for Trusted Publishing.
 
       - name: Publish to npm with provenance
+        if: inputs.verify_only != true
         run: npm publish --access public --provenance
 
       - name: Verify expected npm version
+        if: inputs.verify_only != true
         run: |
           expected_version="$(node -p "require('./package.json').version")"
           for _ in $(seq 1 12); do
@@ -81,3 +89,9 @@ jobs:
           done
           echo "npm publication of nix-super-skill@${expected_version} could not be verified"
           exit 1
+
+      - name: Confirm verification-only run
+        if: inputs.verify_only
+        run: echo "Verified $EXPECTED_TAG without publishing"
+        env:
+          EXPECTED_TAG: ${{ inputs.release_tag || github.ref_name }}
