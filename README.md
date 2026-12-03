@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![OpenCode Skill](https://img.shields.io/badge/OpenCode-Skill-blue.svg)](https://opencode.ai)
 
-[Public documentation index](./docs/README.md) · Internal engineering docs: private [`nix-super-skill-docs`](https://github.com/enerBydev/nix-super-skill-docs) submodule at `docs/internal`
+[Public documentation index](./docs/public/README.md) · Internal engineering docs: private [`nix-super-skill-docs`](https://github.com/enerBydev/nix-super-skill-docs) submodule at `docs/internal`
 
 ## Features
 
@@ -233,7 +233,7 @@ npm run rest
 
 ## Releases
 
-Releases use Release Please and Conventional Commits. A release PR proposes version and changelog changes for review; merging it creates the GitHub Release and tag, which then gates npm publication on the full release checks. See [Release process](./docs/releases.md).
+Releases use Release Please and Conventional Commits. A release PR proposes version and changelog changes for review; merging it creates the GitHub Release and tag, which then gates npm publication on the full release checks. See [Release process](./docs/public/releases.md).
 
 ## License
 

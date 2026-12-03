@@ -6,7 +6,7 @@
 
 - Base branch: `develop` / `release/X.Y.Z` / `staging/X.Y.Z` / `main`
 - Source branch: `feature/*` / other:
-- [ ] The source and destination are allowed by `docs/branching.md`.
+- [ ] The source and destination are allowed by `docs/public/branching.md`.
 - [ ] The PR title follows Conventional Commits.
 
 ## Verification

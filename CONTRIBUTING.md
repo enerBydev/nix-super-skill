@@ -1,6 +1,6 @@
 # Contributing
 
-Read [the GitFlow branch policy](docs/branching.md) before choosing a PR base. Routine work targets `develop`; only release, hotfix, Release Please, and Dependabot security branches target `main`.
+Read [the GitFlow branch policy](docs/public/branching.md) before choosing a PR base. Routine work targets `develop`; only release, hotfix, Release Please, and Dependabot security branches target `main`.
 
 ## Setup
 
