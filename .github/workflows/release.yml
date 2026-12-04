@@ -67,16 +67,28 @@ jobs:
       - name: Verify project
         run: npm run verify
 
+      - name: Evaluate npm publication intent
+        id: publication
+        env:
+          NPM_PUBLISH_ENABLED: ${{ vars.NPM_PUBLISH_ENABLED }}
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+        run: |
+          if [ "$NPM_PUBLISH_ENABLED" = "true" ] && [ "$VERIFY_ONLY" != "true" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install npm CLI for Trusted Publishing
-        if: inputs.verify_only != true
+        if: steps.publication.outputs.enabled == 'true'
         run: npm install -g npm@11.21.3 # zizmor: ignore[adhoc-packages] exact npm CLI version required for Trusted Publishing.
 
       - name: Publish to npm with provenance
-        if: inputs.verify_only != true
+        if: steps.publication.outputs.enabled == 'true'
         run: npm publish --access public --provenance
 
       - name: Verify expected npm version
-        if: inputs.verify_only != true
+        if: steps.publication.outputs.enabled == 'true'
         run: |
           expected_version="$(node -p "require('./package.json').version")"
           for _ in $(seq 1 12); do
@@ -89,6 +101,10 @@ jobs:
           done
           echo "npm publication of nix-super-skill@${expected_version} could not be verified"
           exit 1
+
+      - name: Confirm publication is disabled
+        if: steps.publication.outputs.enabled == 'false' && inputs.verify_only != true
+        run: echo "NPM publication is disabled by NPM_PUBLISH_ENABLED"
 
       - name: Confirm verification-only run
         if: inputs.verify_only

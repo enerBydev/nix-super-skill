@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import YAML from "yaml";
+import { validateChangelog, validateReleaseWorkflow } from "./release-policy.mjs";
 
 const errors = [];
 const dependabot = YAML.parse(readFileSync(".github/dependabot.yml", "utf8"));
@@ -42,6 +43,10 @@ const release = JSON.parse(readFileSync("release-please-config.json", "utf8"));
 if (!release["pull-request-title-pattern"] || release["pull-request-title"]) {
   errors.push("Release Please must use pull-request-title-pattern");
 }
+
+const releaseWorkflow = YAML.parse(readFileSync(".github/workflows/release.yml", "utf8"));
+errors.push(...validateReleaseWorkflow(releaseWorkflow));
+errors.push(...validateChangelog(readFileSync("CHANGELOG.md", "utf8")));
 
 if (errors.length > 0) {
   for (const error of errors) console.error(`- ${error}`);
