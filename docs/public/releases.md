@@ -37,7 +37,7 @@ Release PRs use `chore(release): <version>`. Versions are derived from commit ty
 
 ## npm publication switch
 
-`NPM_PUBLISH_ENABLED` is a repository variable and is disabled by default. npm CLI installation, publication, and registry verification run only when it is exactly `true` and `verify_only` is not enabled. An absent variable also means publication is disabled. Keep it `false` until the initial package bootstrap and Trusted Publishing are configured; this allows a GitHub Release without npm side effects.
+`NPM_PUBLISH_ENABLED` is a repository variable and is disabled by default. A shell preflight accepts only the exact lowercase value `true`; npm CLI installation, publication, and registry verification also require that `verify_only` is not enabled. An absent variable also means publication is disabled. Keep it `false` until the initial package bootstrap and Trusted Publishing are configured; this allows a GitHub Release without npm side effects.
 
 ## Secrets
 
