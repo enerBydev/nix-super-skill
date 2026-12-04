@@ -35,6 +35,10 @@ Release PRs use `chore(release): <version>`. Versions are derived from commit ty
 
 `main` and `develop` are protected with required CI checks, Dependency Review, Branch Policy, and resolved conversations. Routine PRs use squash merges; GitFlow release, hotfix, and back-merge PRs may use merge commits. This solo-maintainer repository requires manual PR review but zero additional approvals, since the author cannot approve their own PR. Direct pushes and force-pushes are disabled.
 
+## npm publication switch
+
+`NPM_PUBLISH_ENABLED` is a repository variable and is disabled by default. npm CLI installation, publication, and registry verification run only when it is exactly `true` and `verify_only` is not enabled. An absent variable also means publication is disabled. Keep it `false` until the initial package bootstrap and Trusted Publishing are configured; this allows a GitHub Release without npm side effects.
+
 ## Secrets
 
 - Trusted Publishing/OIDC — after the initial npm bootstrap, publication uses `--provenance` without a long-lived npm token or OTP. Link `enerBydev/nix-super-skill` and `.github/workflows/release.yml` in npm's trusted publisher settings.

@@ -43,6 +43,24 @@ if (!release["pull-request-title-pattern"] || release["pull-request-title"]) {
   errors.push("Release Please must use pull-request-title-pattern");
 }
 
+const releaseWorkflow = YAML.parse(readFileSync(".github/workflows/release.yml", "utf8"));
+for (const name of ["Install npm CLI for Trusted Publishing", "Publish to npm with provenance", "Verify expected npm version"]) {
+  const step = releaseWorkflow.jobs.publish.steps.find((candidate) => candidate.name === name);
+  const condition = step?.if ?? "";
+  if (!condition.includes("inputs.verify_only != true") || !condition.includes("vars.NPM_PUBLISH_ENABLED == 'true'")) {
+    errors.push(`${name} must require verify_only != true and NPM_PUBLISH_ENABLED == 'true'`);
+  }
+}
+if (!releaseWorkflow.jobs.publish.steps.some((step) => step.name === "Confirm publication is disabled")) {
+  errors.push("release.yml must report when NPM_PUBLISH_ENABLED disables publication");
+}
+
+const changelog = readFileSync("CHANGELOG.md", "utf8");
+const initialReleaseHeadings = changelog.match(/^## \[0\.1\.0\].*$/gm) ?? [];
+if (initialReleaseHeadings.length !== 1) {
+  errors.push("CHANGELOG.md must contain exactly one 0.1.0 release heading");
+}
+
 if (errors.length > 0) {
   for (const error of errors) console.error(`- ${error}`);
   process.exit(1);

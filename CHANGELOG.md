@@ -63,9 +63,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * validate vector embeddings and search limits ([9eab7c3](https://github.com/enerBydev/nix-super-skill/commit/9eab7c3ff14562576273418665d20ffc75c2421c))
 * write Nix config BEFORE installing Nix in Release workflow ([f09ce27](https://github.com/enerBydev/nix-super-skill/commit/f09ce273ff95a933ef2330e990c6a093ebbb04a1))
 
-## [Unreleased]
+### Initial Implementation Notes
 
-### Added
+#### Added
 
 - **Core Foundation**: NixExecutor with sandbox and timeout support, NixIndexer for package/option indexing, VectorStore with cosine similarity search, GraphDB with Cypher query support, EmbeddingPipeline with nomic-embed-text-v1, KnowledgeGraph with hybrid RAG, PipelineEngine with YAML pipeline execution, HealthChecker with component checks, structured logging with pino, OpenTelemetry tracing, Prometheus metrics, file-based cache with TTL
 - **Sub-skill: nix-core**: 6 tools (eval, build, run, search, option, doctor), 4 knowledge docs, 2 prompts
@@ -82,21 +82,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Tests**: 15 test files, 66 tests passing, unit + integration + E2E + benchmarks
 - **CI/CD**: GitHub Actions workflow for test, build, lint, typecheck
 
-### Changed
+#### Changed
 
 - VectorStore: Switched from sqlite-vec to in-memory implementation for MVP compatibility with Node.js 24
 - NixExecutor: Removed `--strict` flag from eval command for broader Nix version compatibility
 - Scheduler: `runJobNow` now increments runCount and tracks lastRun/lastError
 
-### Fixed
+#### Fixed
 
 - TypeScript strict mode compliance across all source files
 - Scheduler runCount tracking in runJobNow method
 - Health check status when Nix is unavailable (returns degraded instead of error)
 
-## [0.1.0] - 2026-12-01
+### Earlier Draft Notes
 
-### Added
+#### Added
 
 - Initial release of Nix Super Skill
 - Project scaffolding with TypeScript, Node.js 20+, vitest, eslint
