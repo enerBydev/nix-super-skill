@@ -17,7 +17,7 @@ Release Please creates the GitHub Release; the npm workflow deliberately does no
 
 ## Current npm bootstrap status
 
-GitHub Release `v0.1.0` and the npm bootstrap are complete. Trusted Publishing is configured for automated releases; `NPM_PUBLISH_ENABLED` still controls whether the publication steps run.
+GitHub Releases `v0.1.0` and `v0.2.0` and their npm versions are published. The initial `v0.1.0` bootstrap used interactive authentication; `v0.2.0` was subsequently published through Trusted Publishing/OIDC with provenance. `NPM_PUBLISH_ENABLED` still controls whether future publication steps run.
 
 ## Conventional Commits
 
