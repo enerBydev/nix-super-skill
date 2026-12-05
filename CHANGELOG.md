@@ -5,6 +5,41 @@ All notable changes to the Nix Super Skill will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0](https://github.com/enerBydev/nix-super-skill/compare/v0.1.0...v0.2.0) (2026-12-04)
+
+
+### Features
+
+* complete project generation workflows ([#6](https://github.com/enerBydev/nix-super-skill/issues/6)) ([bb795d9](https://github.com/enerBydev/nix-super-skill/commit/bb795d92ab49ff765c1103511a431a8472a68efa))
+* harden execution, REST, and pipeline dry-runs ([#4](https://github.com/enerBydev/nix-super-skill/issues/4)) ([e2692f0](https://github.com/enerBydev/nix-super-skill/commit/e2692f0bea8fc8528a972894466285b98ba719a5))
+* improve embeddings, retrieval quality, and scheduling ([#7](https://github.com/enerBydev/nix-super-skill/issues/7)) ([b536d4d](https://github.com/enerBydev/nix-super-skill/commit/b536d4d6241ec2d61c336bf94a90c1f593382734))
+
+
+### Documentation
+
+* record final CI/CD validation ([#18](https://github.com/enerBydev/nix-super-skill/issues/18)) ([43ddd31](https://github.com/enerBydev/nix-super-skill/commit/43ddd31770d2021e7d532d3e47cd4ec8eeec3455))
+* separate public and internal documentation ([#15](https://github.com/enerBydev/nix-super-skill/issues/15)) ([cafe6b3](https://github.com/enerBydev/nix-super-skill/commit/cafe6b31b6e985b12eaf3b9a90abbdfe07e193b6))
+* synchronize final CI/CD evidence ([b22c83d](https://github.com/enerBydev/nix-super-skill/commit/b22c83d2d975891ce1ac69ff1a336bc10361d6e8))
+* synchronize internal GitFlow runbooks ([#14](https://github.com/enerBydev/nix-super-skill/issues/14)) ([6769ff1](https://github.com/enerBydev/nix-super-skill/commit/6769ff1c06f308f31fc05cabc761b36b7fe85ede))
+
+
+### Tests
+
+* validate stdio clients and complete core coverage ([#8](https://github.com/enerBydev/nix-super-skill/issues/8)) ([80eb83d](https://github.com/enerBydev/nix-super-skill/commit/80eb83d7d98f0c4c09c9bd82f5c3501eb9ec1f5a))
+
+
+### Continuous Integration
+
+* align runtimes, coverage, and benchmarks ([#11](https://github.com/enerBydev/nix-super-skill/issues/11)) ([172b182](https://github.com/enerBydev/nix-super-skill/commit/172b18212c53ef7f4f4431c87009f26e5a02e250))
+* enforce GitFlow branch topology ([#10](https://github.com/enerBydev/nix-super-skill/issues/10)) ([f916deb](https://github.com/enerBydev/nix-super-skill/commit/f916debe0583394acba9a41e7b1884ed85cb757e))
+* gate npm publication and consolidate changelog ([#24](https://github.com/enerBydev/nix-super-skill/issues/24)) ([3755cf6](https://github.com/enerBydev/nix-super-skill/commit/3755cf66e4ada52c1eafe59fba5b4007a85e0da4))
+* harden actions and release recovery ([#12](https://github.com/enerBydev/nix-super-skill/issues/12)) ([3c437ee](https://github.com/enerBydev/nix-super-skill/commit/3c437eea17ab513d5414dd77f65b4f71c204b12e))
+* modernize workflows and release versioning ([#9](https://github.com/enerBydev/nix-super-skill/issues/9)) ([d2365b9](https://github.com/enerBydev/nix-super-skill/commit/d2365b91b3cf82f0a382e846c4bfe550289c79c4))
+* prepare safe npm release flow ([3426699](https://github.com/enerBydev/nix-super-skill/commit/3426699ded2ac2dcbb5992c483fa15f555e99a1d))
+* promote GitFlow and hardened automation ([711ba12](https://github.com/enerBydev/nix-super-skill/commit/711ba12e72bc4001cdf997338f2f1dd696f1db0d))
+* publish npm releases with Trusted Publishing ([#3](https://github.com/enerBydev/nix-super-skill/issues/3)) ([fe60076](https://github.com/enerBydev/nix-super-skill/commit/fe6007658bc80b10c63a91865f3cc1e5c9a3dafe))
+* standardize repository governance ([#13](https://github.com/enerBydev/nix-super-skill/issues/13)) ([8c3f7d9](https://github.com/enerBydev/nix-super-skill/commit/8c3f7d9fd006d2a34ad2f8384c19de5c7027baf2))
+
 ## [0.1.0](https://github.com/enerBydev/nix-super-skill/compare/v0.1.0...v0.1.0) (2026-12-02)
 
 
