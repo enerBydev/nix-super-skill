@@ -25,13 +25,13 @@ export default defineConfig({
     hookTimeout: 10000,
     alias: {
       "nix-super-skill": path.resolve(__dirname, "./src"),
-      "@xenova/transformers": path.resolve(__dirname, "./tests/mocks/transformers.mock.ts"),
+      "@huggingface/transformers": path.resolve(__dirname, "./tests/mocks/transformers.mock.ts"),
     },
   },
   resolve: {
     alias: {
       "nix-super-skill": path.resolve(__dirname, "./src"),
-      "@xenova/transformers": path.resolve(__dirname, "./tests/mocks/transformers.mock.ts"),
+      "@huggingface/transformers": path.resolve(__dirname, "./tests/mocks/transformers.mock.ts"),
     },
   },
 });

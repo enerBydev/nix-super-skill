@@ -12,6 +12,9 @@ concurrency:
   group: nightly-benchmarks-main
   cancel-in-progress: false
 
+env:
+  ONNXRUNTIME_NODE_INSTALL: "skip"
+
 jobs:
   benchmark:
     name: Run benchmarks

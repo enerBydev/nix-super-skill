@@ -24,9 +24,9 @@ export async function getEmbedder(model: string = "nomic-embed-text-v1"): Promis
   if (!pending) {
     pending = (async () => {
       logger.info({ model }, "Loading embedding model...");
-      const { pipeline } = await import("@xenova/transformers");
+      const { pipeline } = await import("@huggingface/transformers");
       const instance = await pipeline("feature-extraction", `Xenova/${model}`, {
-        quantized: true,
+        dtype: "q8",
       });
       logger.info({ model }, "Embedding model loaded");
       return instance;

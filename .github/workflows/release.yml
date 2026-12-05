@@ -23,6 +23,9 @@ concurrency:
   group: release-npm
   cancel-in-progress: false
 
+env:
+  ONNXRUNTIME_NODE_INSTALL: "skip"
+
 jobs:
   publish:
     name: Verify and publish to npm

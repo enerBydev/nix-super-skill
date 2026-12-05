@@ -229,7 +229,7 @@ npm run rest
 - **Nix** with flakes enabled (`nix --version` ≥ 2.18)
 - **Devenv** (optional, for devenv tools)
 - **nixos-option** (optional, for exact NixOS option lookup)
-- Embedding models are loaded on demand through `@xenova/transformers`; the first use may download model files
+- Embedding models are loaded on demand through `@huggingface/transformers`; the first use may download model files
 
 ## Releases
 
