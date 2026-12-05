@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import YAML from "yaml";
+import { validateCiTriggerWorkflows } from "./ci-trigger-policy.mjs";
 import { validateChangelog, validateReleaseWorkflow } from "./release-policy.mjs";
 
 const errors = [];
@@ -44,6 +45,10 @@ for (const file of readdirSync(".github/workflows").filter((name) => name.endsWi
     }
   }
 }
+
+const ciWorkflow = YAML.parse(readFileSync(".github/workflows/ci.yml", "utf8"));
+const prPolicyWorkflow = YAML.parse(readFileSync(".github/workflows/pr-policy.yml", "utf8"));
+errors.push(...validateCiTriggerWorkflows(ciWorkflow, prPolicyWorkflow));
 
 const vitestConfig = readFileSync("vitest.config.ts", "utf8");
 if (!vitestConfig.includes('include: ["src/**/*.ts", "scripts/*.mjs"]')) {
