@@ -28,6 +28,12 @@ export function validateReleaseWorkflow(workflow) {
     errors.push("npm CLI must install into the runner-writable RUNNER_TEMP prefix, not a privileged global path");
   }
 
+  const verification = steps.find((step) => step.name === "Verify expected npm version");
+  const verificationScript = verification?.run ?? "";
+  if (!verificationScript.includes("seq 1 60") || !verificationScript.includes("sleep 15")) {
+    errors.push("npm readback must allow up to 15 minutes for registry propagation");
+  }
+
   const disabled = steps.find((step) => step.name === "Confirm publication is disabled");
   if (disabled?.if !== "steps.publication.outputs.enabled == 'false' && inputs.verify_only != true") {
     errors.push("release.yml must report a disabled publication only outside verify_only mode");
