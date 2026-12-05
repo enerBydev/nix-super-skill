@@ -21,6 +21,13 @@ export function validateReleaseWorkflow(workflow) {
     }
   }
 
+  const installer = steps.find((step) => step.name === "Install npm CLI for Trusted Publishing");
+  const installScript = installer?.run ?? "";
+  if (!installScript.includes('npm install --prefix "$RUNNER_TEMP/npm-cli" npm@11.21.3')
+    || !installScript.includes('"$RUNNER_TEMP/npm-cli/bin"')) {
+    errors.push("npm CLI must install into the runner-writable RUNNER_TEMP prefix, not a privileged global path");
+  }
+
   const disabled = steps.find((step) => step.name === "Confirm publication is disabled");
   if (disabled?.if !== "steps.publication.outputs.enabled == 'false' && inputs.verify_only != true") {
     errors.push("release.yml must report a disabled publication only outside verify_only mode");
