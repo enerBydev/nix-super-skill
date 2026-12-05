@@ -10,6 +10,7 @@ export default defineConfig({
     environment: "node",
     coverage: {
       provider: "v8",
+      include: ["src/**/*.ts", "scripts/*.mjs"],
       reporter: ["text", "json", "json-summary", "html", "lcov"],
       thresholds: {
         lines: 30,

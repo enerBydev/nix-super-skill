@@ -71,7 +71,7 @@
   "bugs": "https://github.com/enerBydev/nix-super-skill/issues",
   "homepage": "https://github.com/enerBydev/nix-super-skill#readme",
   "engines": {
-    "node": ">=22.15.0"
+    "node": ">=22.15.0 <25.0.0"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
