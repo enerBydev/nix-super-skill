@@ -3,8 +3,20 @@ inheritance: true
 language: es
 reviews:
   profile: chill
+  review_status: true
+  review_progress: false
+  commit_status: false
+  high_level_summary_in_walkthrough: true
   auto_review:
     enabled: true
+    auto_incremental_review: true
+    auto_pause_after_reviewed_commits: 1
+    ignore_title_keywords:
+      - "chore(release):"
+      - "chore: sync main into develop"
+    ignore_usernames:
+      - "dependabot[bot]"
+      - "github-actions[bot]"
     base_branches:
       - "^develop$"
       - "^release/.*$"
