@@ -17,7 +17,7 @@ Release Please creates the GitHub Release; the npm workflow deliberately does no
 
 ## Current npm bootstrap status
 
-GitHub Release `v0.1.0` exists, but npm publication is intentionally paused. The package does not exist in the npm registry yet, and the first publish requires an interactive OTP. After that one-time bootstrap, configure Trusted Publishing and verify the automated tag workflow before announcing npm availability.
+GitHub Release `v0.1.0` and the npm bootstrap are complete. Trusted Publishing is configured for automated releases; `NPM_PUBLISH_ENABLED` still controls whether the publication steps run.
 
 ## Conventional Commits
 
@@ -46,4 +46,4 @@ Release PRs use `chore(release): <version>`. Versions are derived from commit ty
 - `RELEASE_PLEASE_TOKEN` — recommended PAT with `repo` and `workflow` scopes so release PRs trigger their own CI checks. `GITHUB_TOKEN` is the fallback, but GitHub may suppress CI on bot-created PRs.
 - `OPENCODE_TOKEN` — only needed for a later manual OpenCode Registry publication.
 
-The npm release workflow always runs the full verification suite on the tag, even if a release PR has no checks. Manual recovery checks out the exact requested tag and requires checkout, tag, and package version to agree. A manual `verify_only=true` run stops before installing publishing tools or calling npm, allowing a release rehearsal without publication. OpenCode Registry publication remains manual until its token and the npm/GitHub release flow are verified.
+The npm release workflow always runs the full verification suite on the tag, even if a release PR has no checks. Manual recovery checks out the exact requested tag and requires checkout, tag, and package version to agree. When publication is enabled, the CLI installs into the runner-writable `$RUNNER_TEMP/npm-cli` prefix rather than a privileged global path, and registry verification allows up to 15 minutes for propagation. A manual `verify_only=true` run stops before installing publishing tools or calling npm, allowing a release rehearsal without publication. OpenCode Registry publication remains manual until its token and the npm/GitHub release flow are verified.

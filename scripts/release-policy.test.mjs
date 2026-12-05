@@ -11,11 +11,11 @@ else
 fi
 `;
 
-function workflow({ condition = enabledCondition, run = evaluatorRun, includeDisabled = true } = {}) {
+function workflow({ condition = enabledCondition, run = evaluatorRun, includeDisabled = true, installRun = 'npm install --prefix "$RUNNER_TEMP/npm-cli" npm@11.21.3\n echo "$RUNNER_TEMP/npm-cli/bin" >> "$GITHUB_PATH"', verifyRun = "for _ in $(seq 1 60); do sleep 15; done" } = {}) {
   const steps = [
     { name: "Evaluate npm publication intent", run },
     ...["Install npm CLI for Trusted Publishing", "Publish to npm with provenance", "Verify expected npm version"]
-      .map((name) => ({ name, if: condition })),
+      .map((name) => ({ name, if: condition, run: name === "Install npm CLI for Trusted Publishing" ? installRun : name === "Verify expected npm version" ? verifyRun : "npm publish" })),
   ];
   if (includeDisabled) {
     steps.push({
@@ -43,6 +43,16 @@ test("rejects a missing case-sensitive evaluator", () => {
 test("rejects a workflow without the disabled-publication notice", () => {
   const errors = validateReleaseWorkflow(workflow({ includeDisabled: false }));
   assert.match(errors[0], /disabled publication/);
+});
+
+test("rejects a privileged global npm CLI installation", () => {
+  const errors = validateReleaseWorkflow(workflow({ installRun: "npm install -g npm@11.21.3" }));
+  assert.match(errors[0], /RUNNER_TEMP/);
+});
+
+test("rejects an npm readback window shorter than 15 minutes", () => {
+  const errors = validateReleaseWorkflow(workflow({ verifyRun: "for _ in $(seq 1 12); do sleep 5; done" }));
+  assert.match(errors[0], /15 minutes/);
 });
 
 test("accepts exactly one initial release heading", () => {
