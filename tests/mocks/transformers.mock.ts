@@ -1,4 +1,4 @@
-// Mock for @xenova/transformers to avoid sharp dependency in tests
+// Mock for @huggingface/transformers to avoid native model dependencies in tests
 
 import { vi } from "vitest";
 

@@ -34,6 +34,14 @@ try {
     stdio: "inherit",
   });
 
+  const consumerLock = JSON.parse(await readFile(join(consumer, "package-lock.json"), "utf8"));
+  const deprecatedPackages = Object.entries(consumerLock.packages ?? {})
+    .filter(([, metadata]) => Boolean(metadata.deprecated))
+    .map(([packagePath]) => packagePath.replace(/^node_modules\//, ""));
+  if (deprecatedPackages.length > 0) {
+    throw new Error(`Deprecated dependencies in packaged consumer: ${deprecatedPackages.join(", ")}`);
+  }
+
   execFileSync("node", ["--input-type=module", "-e", `
     const root = await import("nix-super-skill");
     const opencode = await import("nix-super-skill/opencode");

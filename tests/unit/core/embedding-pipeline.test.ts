@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { chunkText, getEmbedder, isEmbedderLoaded } from "../../../src/core/embedding-pipeline.js";
-import { pipeline } from "@xenova/transformers";
+import { pipeline } from "@huggingface/transformers";
 
 describe("chunkText", () => {
   it("splits text with the requested overlap", () => {
@@ -30,6 +30,7 @@ describe("getEmbedder", () => {
     const second = await getEmbedder("test-model-b");
     expect(second).toBeDefined();
     expect(pipeline).toHaveBeenCalledTimes(2);
+    expect(pipeline).toHaveBeenNthCalledWith(1, "feature-extraction", "Xenova/test-model-a", { dtype: "q8" });
     expect(isEmbedderLoaded("test-model-a")).toBe(true);
     expect(isEmbedderLoaded("test-model-missing")).toBe(false);
   });
