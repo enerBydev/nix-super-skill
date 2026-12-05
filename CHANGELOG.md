@@ -5,6 +5,41 @@ All notable changes to the Nix Super Skill will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1](https://github.com/enerBydev/nix-super-skill/compare/v0.2.0...v0.2.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* allow npm registry propagation time ([5a0421c](https://github.com/enerBydev/nix-super-skill/commit/5a0421c2b029cc3d7790e1ec04b4eb4ba35e5027))
+* allow npm registry propagation time ([165da56](https://github.com/enerBydev/nix-super-skill/commit/165da56ecc6233f7a532525b86486ebbfda5d8e1))
+* install npm CLI in writable prefix ([241ef37](https://github.com/enerBydev/nix-super-skill/commit/241ef37c04dcf7807c05a36e9bec75b50915bf61))
+* install npm CLI in writable prefix ([a5f6b54](https://github.com/enerBydev/nix-super-skill/commit/a5f6b54094dea71226f1136eb6f92de2d521417e))
+
+
+### Documentation
+
+* record npm publication and hotfix validation ([#31](https://github.com/enerBydev/nix-super-skill/issues/31)) ([9d4b13e](https://github.com/enerBydev/nix-super-skill/commit/9d4b13ef3f6c99ed9c8ed8b62f4b4bbe6feb6072))
+* record npm release evidence ([bca0f7f](https://github.com/enerBydev/nix-super-skill/commit/bca0f7f25d7ca09109d7163fb72ed1db1c8b1ef6))
+
+
+### Continuous Integration
+
+* **deps:** bump the actions group across 1 directory with 4 updates ([#21](https://github.com/enerBydev/nix-super-skill/issues/21)) ([c335885](https://github.com/enerBydev/nix-super-skill/commit/c33588546f947a92d2299b9d4113fa9503bd0afe))
+
+
+### Maintenance
+
+* merge main into develop after v0.2.0 ([b753e06](https://github.com/enerBydev/nix-super-skill/commit/b753e068c6a64cb96edd710f560bcacf45a668ea))
+* remediate dependency advisories ([0098cdd](https://github.com/enerBydev/nix-super-skill/commit/0098cdd28ac08337d344e13071f794a848d6ad15))
+* remediate transitive dependency advisories ([#36](https://github.com/enerBydev/nix-super-skill/issues/36)) ([946e675](https://github.com/enerBydev/nix-super-skill/commit/946e67563dbe4806784079a137b677ed85a132e3))
+* sync main into develop after v0.2.0 ([2d90c67](https://github.com/enerBydev/nix-super-skill/commit/2d90c675419f2bed346b8675d520f942b92f6243))
+* sync npm release hotfixes into develop ([164bdcf](https://github.com/enerBydev/nix-super-skill/commit/164bdcf26c7107a999c906d6964d5d8ceae65d99))
+* sync npm release hotfixes into develop ([57981a1](https://github.com/enerBydev/nix-super-skill/commit/57981a12a5dce63e099813a061110a35a3fb2df7))
+* upgrade fastify to fix request validation advisories ([#34](https://github.com/enerBydev/nix-super-skill/issues/34)) ([fa3389d](https://github.com/enerBydev/nix-super-skill/commit/fa3389d1b6899374488602f65f2a4b5e36241260))
+* upgrade pino for runtime compatibility ([#37](https://github.com/enerBydev/nix-super-skill/issues/37)) ([7302278](https://github.com/enerBydev/nix-super-skill/commit/7302278b8eaaebcc11d4394afdc004591d794638))
+* upgrade vitest and coverage to fix critical advisories ([#33](https://github.com/enerBydev/nix-super-skill/issues/33)) ([e63c574](https://github.com/enerBydev/nix-super-skill/commit/e63c574122b411b5326b13e81a3f78b48f79e4fb))
+* upgrade zod to fix collection validation advisory ([#35](https://github.com/enerBydev/nix-super-skill/issues/35)) ([d3beb78](https://github.com/enerBydev/nix-super-skill/commit/d3beb78a8baea02f2048aaa6f8302ccda43668bd))
+
 ## [0.2.0](https://github.com/enerBydev/nix-super-skill/compare/v0.1.0...v0.2.0) (2026-12-04)
 
 
