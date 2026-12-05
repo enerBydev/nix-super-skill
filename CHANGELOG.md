@@ -5,6 +5,21 @@ All notable changes to the Nix Super Skill will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2](https://github.com/enerBydev/nix-super-skill/compare/v0.2.1...v0.2.2) (2026-12-05)
+
+
+### Continuous Integration
+
+* skip optional ONNX CUDA downloads ([#41](https://github.com/enerBydev/nix-super-skill/issues/41)) ([ee4957f](https://github.com/enerBydev/nix-super-skill/commit/ee4957f5217d524c6a46beead92b0275eb0de582))
+
+
+### Maintenance
+
+* eliminate deprecated dependency warnings ([#40](https://github.com/enerBydev/nix-super-skill/issues/40)) ([d794a38](https://github.com/enerBydev/nix-super-skill/commit/d794a38932058c4ffa6c917a5274fbf148ca1068))
+* merge main into develop after v0.2.1 ([a5f8caa](https://github.com/enerBydev/nix-super-skill/commit/a5f8caacfcd987445c91bc3297c33f9314bf0486))
+* prepare 0.2.2 release ([91907c4](https://github.com/enerBydev/nix-super-skill/commit/91907c4a319fb8c9d7d4c804c8dbbe8d6b9a4ff7))
+* sync main into develop after v0.2.1 ([077c9bb](https://github.com/enerBydev/nix-super-skill/commit/077c9bbb3ef9632400562b33afe65281ad3fbcd2))
+
 ## [0.2.1](https://github.com/enerBydev/nix-super-skill/compare/v0.2.0...v0.2.1) (2026-12-05)
 
 
