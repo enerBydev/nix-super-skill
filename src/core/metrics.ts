@@ -1,13 +1,13 @@
 // Prometheus metrics
 
-import { Registry, Counter, Histogram, Gauge } from "prom-client";
+import { Registry, Counter, Histogram, Gauge } from "@prometheus-io/client";
 
 export const register = new Registry();
 
 register.setDefaultLabels({ app: "nix-super-skill" });
 
 // Collect default metrics
-import { collectDefaultMetrics } from "prom-client";
+import { collectDefaultMetrics } from "@prometheus-io/client";
 collectDefaultMetrics({ register, prefix: "nix_super_skill_" });
 
 // Custom metrics
