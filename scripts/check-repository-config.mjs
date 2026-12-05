@@ -22,6 +22,12 @@ for (const file of readdirSync(".github/ISSUE_TEMPLATE").filter((name) => name.e
 
 for (const file of readdirSync(".github/workflows").filter((name) => name.endsWith(".yml"))) {
   const workflow = YAML.parse(readFileSync(`.github/workflows/${file}`, "utf8"));
+  const usesNpmCi = Object.values(workflow.jobs ?? {}).some((job) =>
+    (job.steps ?? []).some((step) => typeof step.run === "string" && /\bnpm ci\b/.test(step.run))
+  );
+  if (usesNpmCi && workflow.env?.ONNXRUNTIME_NODE_INSTALL !== "skip") {
+    errors.push(`${file}: workflows using npm ci must skip optional ONNX Runtime CUDA downloads`);
+  }
   for (const [jobName, job] of Object.entries(workflow.jobs ?? {})) {
     for (const [index, step] of (job.steps ?? []).entries()) {
       if (!step.uses) continue;
