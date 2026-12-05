@@ -30,8 +30,9 @@ Back-merge \`main\` into \`develop\` after GitHub Release \`${releaseTag}\`, pre
 
 Evidence:
 
-\`\`\`text
 ${syncEvidence}
+
+\`\`\`text
 Required CI, Dependency Review, and review conversations must be green before merging. Their results are available directly on this PR.
 \`\`\`
 

@@ -19,6 +19,7 @@ test("builds a complete back-merge PR description without claiming unrun checks 
   assert.ok(body.includes("Source branch: `sync/main-to-develop-v0-2-2`"));
   assert.ok(body.includes("GitHub Release `v0.2.2`"));
   assert.ok(body.includes("actions/runs/123"));
+  assert.ok(body.indexOf("[Sync Main to Develop run]") < body.indexOf("```text"));
   assert.ok(body.includes("required PR CI must pass before merge"));
   assert.ok(!body.includes("- [ ]"));
 });
