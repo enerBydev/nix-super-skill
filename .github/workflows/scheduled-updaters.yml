@@ -12,6 +12,9 @@ concurrency:
   group: knowledge-index-updaters-main
   cancel-in-progress: false
 
+env:
+  ONNXRUNTIME_NODE_INSTALL: "skip"
+
 jobs:
   update-docs:
     name: Fetch documentation
