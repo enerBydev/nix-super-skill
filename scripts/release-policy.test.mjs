@@ -11,11 +11,19 @@ else
 fi
 `;
 
-function workflow({ condition = enabledCondition, run = evaluatorRun, includeDisabled = true, installRun = 'npm install --prefix "$RUNNER_TEMP/npm-cli" npm@11.21.3\n echo "$RUNNER_TEMP/npm-cli/bin" >> "$GITHUB_PATH"', verifyRun = "for _ in $(seq 1 60); do sleep 15; done" } = {}) {
+function workflow({ condition = enabledCondition, run = evaluatorRun, includeDisabled = true, installRun = 'npm install --prefix "$RUNNER_TEMP/npm-cli" --global npm@11.21.3\n echo "$RUNNER_TEMP/npm-cli/bin" >> "$GITHUB_PATH"', npmVersionRun = 'test "$(npm --version)" = "11.21.3"', verifyRun = "for _ in $(seq 1 60); do sleep 15; done" } = {}) {
   const steps = [
     { name: "Evaluate npm publication intent", run },
-    ...["Install npm CLI for Trusted Publishing", "Publish to npm with provenance", "Verify expected npm version"]
-      .map((name) => ({ name, if: condition, run: name === "Install npm CLI for Trusted Publishing" ? installRun : name === "Verify expected npm version" ? verifyRun : "npm publish" })),
+    ...["Install npm CLI for Trusted Publishing", "Verify npm CLI for Trusted Publishing", "Publish to npm with provenance", "Verify expected npm version"]
+      .map((name) => ({
+        name,
+        if: condition,
+        run: name === "Install npm CLI for Trusted Publishing"
+          ? installRun
+          : name === "Verify npm CLI for Trusted Publishing"
+            ? npmVersionRun
+            : name === "Verify expected npm version" ? verifyRun : "npm publish",
+      })),
   ];
   if (includeDisabled) {
     steps.push({
@@ -32,7 +40,7 @@ test("accepts a guarded release workflow", () => {
 
 test("rejects a publication condition using OR instead of AND", () => {
   const errors = validateReleaseWorkflow(workflow({ condition: "steps.publication.outputs.enabled == 'true' || inputs.verify_only != true" }));
-  assert.equal(errors.length, 3);
+  assert.equal(errors.length, 4);
 });
 
 test("rejects a missing case-sensitive evaluator", () => {
@@ -48,6 +56,18 @@ test("rejects a workflow without the disabled-publication notice", () => {
 test("rejects a privileged global npm CLI installation", () => {
   const errors = validateReleaseWorkflow(workflow({ installRun: "npm install -g npm@11.21.3" }));
   assert.match(errors[0], /RUNNER_TEMP/);
+});
+
+test("rejects a local npm CLI install whose bin directory is not on PATH", () => {
+  const errors = validateReleaseWorkflow(workflow({
+    installRun: 'npm install --prefix "$RUNNER_TEMP/npm-cli" npm@11.21.3\n echo "$RUNNER_TEMP/npm-cli/bin" >> "$GITHUB_PATH"',
+  }));
+  assert.match(errors[0], /install globally/);
+});
+
+test("rejects publishing without verifying the npm CLI version", () => {
+  const errors = validateReleaseWorkflow(workflow({ npmVersionRun: "echo skipping" }));
+  assert.match(errors[0], /verify the Trusted Publishing npm CLI version/);
 });
 
 test("rejects an npm readback window shorter than 15 minutes", () => {

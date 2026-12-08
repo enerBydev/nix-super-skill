@@ -1,5 +1,6 @@
 const publicationStepNames = [
   "Install npm CLI for Trusted Publishing",
+  "Verify npm CLI for Trusted Publishing",
   "Publish to npm with provenance",
   "Verify expected npm version",
 ];
@@ -23,9 +24,15 @@ export function validateReleaseWorkflow(workflow) {
 
   const installer = steps.find((step) => step.name === "Install npm CLI for Trusted Publishing");
   const installScript = installer?.run ?? "";
-  if (!installScript.includes('npm install --prefix "$RUNNER_TEMP/npm-cli" npm@11.21.3')
+  if (!installScript.includes('npm install --prefix "$RUNNER_TEMP/npm-cli" --global npm@11.21.3')
     || !installScript.includes('"$RUNNER_TEMP/npm-cli/bin"')) {
-    errors.push("npm CLI must install into the runner-writable RUNNER_TEMP prefix, not a privileged global path");
+    errors.push("npm CLI must install globally into the runner-writable RUNNER_TEMP prefix and expose its bin directory");
+  }
+
+  const npmVerification = steps.find((step) => step.name === "Verify npm CLI for Trusted Publishing");
+  const npmVerificationScript = npmVerification?.run ?? "";
+  if (!npmVerificationScript.includes("npm --version") || !npmVerificationScript.includes("11.21.3")) {
+    errors.push("release workflow must verify the Trusted Publishing npm CLI version before publishing");
   }
 
   const verification = steps.find((step) => step.name === "Verify expected npm version");
