@@ -5,6 +5,7 @@ User-facing documentation for Nix Super Skill.
 ## Guides
 
 - [Knowledge index artifacts](./knowledge-index.md)
+- [Host support and execution matrix](./host-support.md)
 - [Development and verification](./development.md)
 - [GitFlow and branch policy](./branching.md)
 - [Release process](./releases.md)
