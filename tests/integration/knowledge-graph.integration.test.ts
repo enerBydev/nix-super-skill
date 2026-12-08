@@ -59,6 +59,19 @@ describe("KnowledgeGraph Integration", () => {
           embedding: new Array(768).fill(0.7),
         },
       },
+      {
+        id: "mod-postgresql",
+        type: "module",
+        title: "postgresql module",
+        content: "PostgreSQL NixOS module",
+        source: "nixos-modules",
+        score: 0,
+        metadata: {
+          moduleName: "services/postgresql",
+          file: "nixos/modules/services/databases/postgresql.nix",
+          embedding: new Array(768).fill(0.6),
+        },
+      },
     ];
 
     await kg.indexItems(testItems);
@@ -80,6 +93,8 @@ describe("KnowledgeGraph Integration", () => {
       expect(result.data.results.length).toBeGreaterThan(0);
       expect(result.data.query).toBe("How to enable PostgreSQL?");
       expect(result.data.tookMs).toBeGreaterThanOrEqual(0);
+      expect(result.data.mode).toBe("hybrid");
+      expect(result.data.results.some((item) => (item.metadata["rankSources"] as string[]).includes("graph"))).toBe(true);
     }
   });
 

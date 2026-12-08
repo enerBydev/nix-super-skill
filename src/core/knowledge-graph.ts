@@ -1,7 +1,8 @@
 // Hybrid RAG: Vector search + Graph expansion + Ranking
 
 import { VectorStore } from "./vector-store.js";
-import { GraphDB } from "./graph-db.js";
+import { GraphDB, GraphNode } from "./graph-db.js";
+import { reciprocalRankFusion } from "./hybrid-ranking.js";
 import { getEmbedder, embedKnowledgeItems, EmbeddingConfig } from "./embedding-pipeline.js";
 import { KnowledgeItem, KnowledgeResult, KnowledgeQueryOptions, KnowledgeGraphOptions, ToolResult, successResult, errorResult } from "./types.js";
 import { getLogger } from "./logger.js";
@@ -39,7 +40,7 @@ export class KnowledgeGraph {
 
         // 3. Graph expansion (get related nodes)
         const nodeIds = vectorResults.map((r) => r.id);
-        let graphContext: unknown[] = [];
+        let graphContext: GraphNode[] = [];
 
         if (nodeIds.length > 0) {
           graphContext = await this.graphDb.expand(nodeIds, {
@@ -48,16 +49,21 @@ export class KnowledgeGraph {
           });
         }
 
-        // 4. Merge and rank
-        const merged = this.mergeAndRank(vectorResults, graphContext, options);
+        // 4. Fuse vector and graph candidates with reciprocal rank fusion.
+        const ranked = reciprocalRankFusion(vectorResults, graphContext, { limit: options.limit ?? 10 });
+        const degradedReason = !this.graphDb.isAvailable()
+          ? "graph_unavailable"
+          : graphContext.length === 0 ? "no_graph_matches" : undefined;
 
         const tookMs = Date.now() - startTime;
         knowledgeQueryDuration.observe({ type: options.type ?? "all" }, tookMs / 1000);
 
         return successResult({
-          results: merged.results.slice(0, options.limit ?? 10),
+          results: ranked.results,
           query: options.question,
           tookMs,
+          mode: ranked.graphContributed ? "hybrid" : "vector",
+          ...(degradedReason ? { degradedReason } : {}),
         });
       } catch (error) {
         logger.error({ error, question: options.question }, "Knowledge query failed");
@@ -128,15 +134,18 @@ export class KnowledgeGraph {
       // 2. Store in vector DB
       await this.vectorStore.upsert(itemsWithEmbeddings);
 
-      // 3. Store in graph DB
+      // 3. Store in graph DB: all nodes first, then relationships, so an edge
+      // never points to a node that appears later in the same batch.
       for (const item of itemsWithEmbeddings) {
-        await this.indexToGraph(item);
+        await this.indexNodesToGraph(item);
+      }
+      for (const item of itemsWithEmbeddings) {
+        await this.indexRelationshipsToGraph(item);
       }
     });
   }
 
-  private async indexToGraph(item: KnowledgeItem): Promise<void> {
-    // Map knowledge item types to graph nodes
+  private async indexNodesToGraph(item: KnowledgeItem): Promise<void> {
     switch (item.type) {
       case "option":
         await this.graphDb.upsertNode("Option", {
@@ -149,14 +158,6 @@ export class KnowledgeGraph {
           module: item.metadata["module"] as string,
           file: item.metadata["file"] as string,
         });
-        // Link to module
-        if (item.metadata["module"]) {
-          await this.graphDb.upsertRelationship(
-            "Module", "name", item.metadata["module"] as string,
-            "CONFIGURES",
-            "Option", "name", item.metadata["optionName"] as string
-          );
-        }
         break;
 
       case "package":
@@ -193,7 +194,23 @@ export class KnowledgeGraph {
           language: item.metadata["language"] as string,
           framework: item.metadata["framework"] as string,
         });
-        // Link to packages
+        break;
+    }
+  }
+
+  private async indexRelationshipsToGraph(item: KnowledgeItem): Promise<void> {
+    switch (item.type) {
+      case "option":
+        if (item.metadata["module"]) {
+          await this.graphDb.upsertRelationship(
+            "Module", "name", item.metadata["module"] as string,
+            "CONFIGURES",
+            "Option", "name", item.metadata["optionName"] as string
+          );
+        }
+        break;
+
+      case "example":
         for (const pkg of (item.metadata["packages"] as string[]) ?? []) {
           await this.graphDb.upsertRelationship(
             "Example", "id", item.id,
@@ -205,26 +222,4 @@ export class KnowledgeGraph {
     }
   }
 
-  private mergeAndRank(
-    vectorResults: KnowledgeItem[],
-    _graphContext: unknown[],
-    _options: KnowledgeQueryOptions
-  ): { results: KnowledgeItem[] } {
-    // Simple merge: vector results first, then graph context
-    // In production: use reciprocal rank fusion, cross-encoder reranking
-    const seen = new Set<string>();
-    const results: KnowledgeItem[] = [];
-
-    // Add vector results
-    for (const item of vectorResults) {
-      if (!seen.has(item.id)) {
-        seen.add(item.id);
-        results.push(item);
-      }
-    }
-
-    // Add graph context items (would need to convert to KnowledgeItem)
-    // For now, just return vector results
-    return { results };
-  }
 }
