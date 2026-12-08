@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EmbeddingRebuild } from "../../../src/updaters/embedding-rebuild.js";
@@ -68,6 +69,79 @@ describe("EmbeddingRebuild", () => {
       chunkOverlap: 0,
     });
     await expect(rebuild.rebuildAll()).resolves.toEqual({ documentsIndexed: 2, chunksIndexed: 2 });
+  });
+
+  it("indexes nested mining documents with canonical chunks and provenance", async () => {
+    const githubDir = join(cacheDir, "github", "o", "r", "documents");
+    const nixpkgsDir = join(cacheDir, "nixpkgs", "nixos-unstable", "documents");
+    await mkdir(githubDir, { recursive: true });
+    await mkdir(nixpkgsDir, { recursive: true });
+    await writeFile(join(githubDir, "doc1.json"), JSON.stringify({
+      id: "doc1",
+      title: "GitHub document",
+      content: "must not be re-chunked when canonical chunks exist",
+      provenance: {
+        sourceType: "github",
+        sourceUrl: "https://github.com/o/r/blob/rev/a.md",
+        revision: "rev",
+        fetchedAt: "2026-01-01T00:00:00.000Z",
+      },
+      chunks: [
+        { id: "c1", ordinal: 0, text: "first mined chunk", contentHash: "hash-1" },
+        { id: "c2", ordinal: 1, text: "second mined chunk", contentHash: "hash-2" },
+      ],
+    }));
+    await writeFile(join(nixpkgsDir, "doc2.json"), JSON.stringify({
+      id: "doc2",
+      title: "Package document",
+      provenance: {
+        sourceType: "nixpkgs",
+        sourceUrl: "https://github.com/NixOS/nixpkgs/blob/rev/pkg.nix",
+        revision: "rev",
+        fetchedAt: "2026-01-01T00:00:00.000Z",
+      },
+      chunks: [{ id: "c3", ordinal: 0, text: "package metadata", contentHash: "hash-3" }],
+    }));
+    await writeFile(
+      join(cacheDir, "github", "o", "r", "source-sync.json"),
+      JSON.stringify({ schemaVersion: 1, source: "github:o/r", items: {} })
+    );
+
+    const rebuild = new EmbeddingRebuild({
+      knowledgeGraph: { indexItems } as unknown as KnowledgeGraph,
+      cacheDir,
+      batchSize: 10,
+    });
+    await expect(rebuild.rebuildAll()).resolves.toEqual({ documentsIndexed: 2, chunksIndexed: 3 });
+
+    const items = indexItems.mock.calls.flatMap(([batch]) => batch);
+    expect(items.map((item) => item.id)).toEqual(["doc1#chunk-0", "doc1#chunk-1", "doc2#chunk-0"]);
+    expect(items[0]?.source).toBe("https://github.com/o/r/blob/rev/a.md");
+    expect(items[0]?.type).toBe("example");
+    expect(items[2]?.type).toBe("package");
+    expect(items[0]?.metadata["revision"]).toBe("rev");
+  });
+
+  it("deduplicates canonical mining chunks against previously indexed text", async () => {
+    await mkdir(join(cacheDir, "docs"), { recursive: true });
+    const githubDir = join(cacheDir, "github", "o", "r", "documents");
+    await mkdir(githubDir, { recursive: true });
+    await writeFile(join(cacheDir, "docs", "manual.json"), JSON.stringify({ source: "manual", content: "same text" }));
+    await writeFile(join(githubDir, "doc.json"), JSON.stringify({
+      id: "doc",
+      title: "Duplicate",
+      provenance: { sourceType: "github", sourceUrl: "https://github.com/o/r", revision: "rev", fetchedAt: "2026-01-01" },
+      chunks: [{ ordinal: 0, text: "same text", contentHash: createHash("sha256").update("same text").digest("hex") }],
+    }));
+
+    const rebuild = new EmbeddingRebuild({
+      knowledgeGraph: { indexItems } as unknown as KnowledgeGraph,
+      cacheDir,
+      batchSize: 10,
+      chunkSize: 100,
+      chunkOverlap: 0,
+    });
+    await expect(rebuild.rebuildAll()).resolves.toEqual({ documentsIndexed: 1, chunksIndexed: 1 });
   });
 
   it("fails instead of reporting success with no documents", async () => {
