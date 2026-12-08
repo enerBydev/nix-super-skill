@@ -171,15 +171,23 @@ The API limits request bodies to 1 MiB and validates tool calls. Do not expose i
 
 ## YAML Pipelines
 
-- `new-project` — Language → flake + devenv + validation/build (partial template coverage)
-- `migrate-shell` — shell.nix → flake + devenv
-- `debug-build` — Failed build → diagnostic report
-- `optimize-closure` — Closure analysis workflow; expects the referenced `pkgs/*.nix` analysis files
-- `ci-pipeline` — Generate CI configuration data
-- `update-flake` — Update inputs and run flake check
-- `generate-module` — Generate a NixOS/Home Manager module scaffold
+Run `nix.pipeline.list` for the live names. Use `nix.pipeline.run` with `dryRun: true` to inspect planned steps before executing:
 
-All seven files are validated at load time, copied into the npm package, and exercised in integration tests. Some workflows still require their external files and CLIs to produce meaningful results.
+```json
+{ "pipeline": "new-project", "params": { "language": "nodejs", "projectName": "demo" }, "dryRun": true }
+```
+
+| Pipeline | Required parameters | Optional parameters | Steps (tools) |
+|----------|---------------------|---------------------|---------------|
+| `new-project` | `language` (`rust`, `python`, `nodejs`, `go`, `haskell`), `projectName` | `framework`, `template`, `useNixosModule` (default `false`) | `nix.flake.init` → `nix.devenv.generate` → `nix.devenv.validate` → `nix.build` |
+| `migrate-shell` | `shellPath`, `targetDir` | `template` | `nix.eval` → `nix.flake.init` → `nix.devenv.generate` |
+| `debug-build` | `buildPath`, `errorLog` | — | `nix.eval` (error/deps/nixpkgs) → `nix.knowledge.query` |
+| `optimize-closure` | `flakePath` | `targetSize` | `nix.eval` (closure/large packages/report) → `nix.knowledge.query` |
+| `ci-pipeline` | `projectName`, `language` | `systems` (default `["x86_64-linux", "aarch64-linux"]`) | `nix.eval` |
+| `update-flake` | `flakePath` | `inputs` (array) | `nix.flake.update` → `nix.flake.check` |
+| `generate-module` | `moduleType` (`nixos`, `home-manager`), `moduleName`, `outputDir` | — | `nix.nixos.module.gen` |
+
+Parameter errors report every missing, unknown, or invalid value in one response. All seven files are validated at load time, copied into the npm package, and exercised in integration tests. Some workflows still require their external files and CLIs to produce meaningful results; `optimize-closure`, for example, expects the referenced `pkgs/*.nix` files.
 
 ## Configuration
 

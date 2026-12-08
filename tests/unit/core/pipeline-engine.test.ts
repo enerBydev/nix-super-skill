@@ -158,10 +158,12 @@ describe("PipelineEngine", () => {
   it("should reject unknown parameters", async () => {
     const result = await engine.run({
       pipeline: "new-project",
-      params: { language: "rust", projectName: "demo", unknown: true },
+      params: { language: "rust", projectName: "demo", unknown: true, extra: false },
     });
     expect(result.success).toBe(false);
-    if (!result.success) expect(result.error).toContain("Unknown parameter");
+    if (!result.success) {
+      expect(result.error).toContain("Unknown parameters: unknown, extra");
+    }
   });
 
   it("should handle missing required parameter", async () => {
@@ -172,7 +174,21 @@ describe("PipelineEngine", () => {
 
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toContain("Missing required parameter");
+      expect(result.error).toContain("Missing required parameters: language, projectName");
+    }
+  });
+
+  it("should report every parameter validation error at once", async () => {
+    const result = await engine.run({
+      pipeline: "new-project",
+      params: { language: "invalid", unknown: true },
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain("Unknown parameter: unknown");
+      expect(result.error).toContain("Missing required parameter: projectName");
+      expect(result.error).toContain("Parameter language must be one of:");
     }
   });
 

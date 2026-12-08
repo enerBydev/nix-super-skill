@@ -10,6 +10,12 @@ description: "Active Nix knowledge pipeline for AI agents - flakes, devenv, NixO
 # - Run nix.pipeline.run with dryRun: true before executing a pipeline. The seven
 #   packaged pipelines are ci-pipeline, debug-build, generate-module,
 #   migrate-shell, new-project, optimize-closure, and update-flake.
+# - Required pipeline params (dry-run first; validation reports every error):
+#   new-project: language, projectName; migrate-shell: shellPath, targetDir;
+#   debug-build: buildPath, errorLog; optimize-closure: flakePath;
+#   ci-pipeline: projectName, language; update-flake: flakePath;
+#   generate-module: moduleType, moduleName, outputDir.
+#   See README.md for allowed values, defaults, steps, and side effects.
 # - Mutating operations (nix.nixos.*, nix.hm.switch, nix.devenv.up, nix.build,
 #   nix.run) require explicit user intent and a concrete target configuration.
 #   Never run them speculatively or against an unspecified host.
