@@ -27,14 +27,14 @@
 | Flake and devenv tools | Implemented, with external CLI requirements |
 | Vector knowledge search | MVP with atomic JSON persistence across restarts |
 | Graph traversal | Implemented on embedded SQLite (`node:sqlite`); the npm `kuzu` package is deprecated |
-| Hybrid graph+vector ranking | Not implemented; current retrieval remains vector-only |
+| Hybrid graph+vector ranking | Implemented with reciprocal rank fusion and explicit vector fallback |
 | YAML pipelines | Seven files loaded, validated, packaged, and exercised with mock tools |
 | Programmatic fallback pipelines | `new-project`, `migrate-shell`, `debug-build` for legacy callers |
 | Documentation/wiki index updater | Scheduled workflow publishes `vector-store.json` as an artifact |
 | nixpkgs/GitHub example updaters | Prototypes; not connected to the persistent index |
 | npm package and CLI | ESM package, exports, CLI, and clean-tarball smoke test in CI |
 | REST API | Loopback by default; bearer token required for non-loopback hosts |
-| Production readiness | Not claimed; hybrid ranking and broader source coverage are pending |
+| Production readiness | Not claimed; broader source coverage and scale evaluation are pending |
 
 ## Quick Start
 

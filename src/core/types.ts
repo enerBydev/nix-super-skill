@@ -112,6 +112,8 @@ export interface KnowledgeResult {
   results: KnowledgeItem[];
   query: string;
   tookMs: number;
+  mode?: "vector" | "hybrid";
+  degradedReason?: string;
 }
 
 export interface KnowledgeItem {
