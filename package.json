@@ -29,6 +29,7 @@
   "files": [
     "dist",
     ".opencode/skill/nix-super-skill/skill.yaml",
+    ".opencode/skill/nix-super-skill/USAGE.md",
     "README.md",
     "LICENSE"
   ],

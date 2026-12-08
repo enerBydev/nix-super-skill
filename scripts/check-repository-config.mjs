@@ -1,8 +1,9 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import YAML from "yaml";
 import { validateCiTriggerWorkflows } from "./ci-trigger-policy.mjs";
 import { validateInstallScriptPolicy } from "./install-script-policy.mjs";
 import { validateChangelog, validateReleaseWorkflow } from "./release-policy.mjs";
+import { validateSkillManifest } from "./skill-manifest-policy.mjs";
 
 const errors = [];
 const dependabot = YAML.parse(readFileSync(".github/dependabot.yml", "utf8"));
@@ -65,9 +66,10 @@ if (packageManifest.engines?.node !== ">=22.15.0 <25.0.0") {
 errors.push(...validateInstallScriptPolicy(packageManifest));
 
 const skillManifest = YAML.parse(readFileSync(".opencode/skill/nix-super-skill/skill.yaml", "utf8"));
-if (skillManifest.version !== packageManifest.version) {
-  errors.push("Packaged skill.yaml version must match package.json");
+if (!existsSync(".opencode/skill/nix-super-skill/USAGE.md")) {
+  errors.push("Packaged USAGE.md must exist next to skill.yaml");
 }
+errors.push(...validateSkillManifest(skillManifest, packageManifest));
 
 const release = JSON.parse(readFileSync("release-please-config.json", "utf8"));
 if (!release["pull-request-title-pattern"] || release["pull-request-title"]) {
