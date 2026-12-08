@@ -5,6 +5,31 @@ All notable changes to the Nix Super Skill will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3](https://github.com/enerBydev/nix-super-skill/compare/v0.2.2...v0.2.3) (2026-12-08)
+
+
+### Documentation
+
+* define packaged skill usage contract ([#53](https://github.com/enerBydev/nix-super-skill/issues/53)) ([d02e047](https://github.com/enerBydev/nix-super-skill/commit/d02e0474f30feef89dfebec643aae8da6a5a8bab))
+
+
+### Continuous Integration
+
+* deduplicate pull request workflows ([#46](https://github.com/enerBydev/nix-super-skill/issues/46)) ([28b2fc5](https://github.com/enerBydev/nix-super-skill/commit/28b2fc5179c718c60a82acfea9dd024634ab124f))
+* **deps:** bump actions/setup-node ([#49](https://github.com/enerBydev/nix-super-skill/issues/49)) ([4ac8c8a](https://github.com/enerBydev/nix-super-skill/commit/4ac8c8acf8603f8a6ebf33e8493ab14a200306d2))
+* generate complete back-merge PR descriptions ([#45](https://github.com/enerBydev/nix-super-skill/issues/45)) ([543d913](https://github.com/enerBydev/nix-super-skill/commit/543d9137057b80386f123c32aa3ef90a8047be44))
+* install upstream Nix without FlakeHub login ([#50](https://github.com/enerBydev/nix-super-skill/issues/50)) ([430b62a](https://github.com/enerBydev/nix-super-skill/commit/430b62aeaa4528ea48a9cd7568fe3e7174dd50d7))
+* keep CodeRabbit feedback advisory ([#47](https://github.com/enerBydev/nix-super-skill/issues/47)) ([acbd036](https://github.com/enerBydev/nix-super-skill/commit/acbd036259c8625c2d3f15652d7affcee1bb8d95))
+
+
+### Maintenance
+
+* merge main into develop after v0.2.2 ([dfae8c0](https://github.com/enerBydev/nix-super-skill/commit/dfae8c0d835d13938f2dceaeedbdcffb58957637))
+* prepare 0.2.3 release ([42a1dd2](https://github.com/enerBydev/nix-super-skill/commit/42a1dd202837fd1c1b0f09146c93abfdc7b8fbf2))
+* record reviewed install script policy ([#51](https://github.com/enerBydev/nix-super-skill/issues/51)) ([1504017](https://github.com/enerBydev/nix-super-skill/commit/150401787dfc2bb41bb27e226c0e864c5d3673d9))
+* sync main into develop after v0.2.2 ([b177d71](https://github.com/enerBydev/nix-super-skill/commit/b177d71821e6af4185e301d1bb4f0c592253bea8))
+* update OpenTelemetry and TypeScript ESLint ([#52](https://github.com/enerBydev/nix-super-skill/issues/52)) ([b16b595](https://github.com/enerBydev/nix-super-skill/commit/b16b595c74350c703b1067af4877c3d2af81c21b))
+
 ## [0.2.2](https://github.com/enerBydev/nix-super-skill/compare/v0.2.1...v0.2.2) (2026-12-05)
 
 
