@@ -42,6 +42,9 @@ for (const file of readdirSync(".github/workflows").filter((name) => name.endsWi
       if (action.startsWith("actions/setup-node@") && step.with?.["package-manager-cache"] !== false) {
         errors.push(`${file}:${jobName}.steps[${index}] must disable package-manager-cache`);
       }
+      if (action.startsWith("DeterminateSystems/nix-installer-action@") && step.with?.determinate !== false) {
+        errors.push(`${file}:${jobName}.steps[${index}] must use upstream Nix without FlakeHub login`);
+      }
     }
   }
 }
