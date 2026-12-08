@@ -7,7 +7,7 @@ This manifest is an inventory, not an argument schema. Use MCP `tools/list` for 
 - Start read-only: `nix.eval`, `nix.search`, `nix.option`, `nix.flake.show`, `nix.flake.check`, `nix.pipeline.list`.
 - Mutating operations (`nix.nixos.*`, `nix.hm.switch`, `nix.devenv.up`, `nix.build`, `nix.run`) require explicit user intent and a concrete target configuration. Never run them speculatively or against an unspecified host.
 - Generated projects and files are written under the requested `projectDir`. Read the artifact back and validate it instead of trusting the tool's success flag.
-- `nix.knowledge.graph` and hybrid graph/vector ranking are placeholders until a real Kuzu backend exists. Do not present vector-only results as hybrid.
+- `nix.knowledge.graph` uses the embedded SQLite graph backend with bounded traversal. Hybrid graph/vector ranking is not implemented yet; do not present vector-only results as hybrid.
 
 ## Pipelines
 

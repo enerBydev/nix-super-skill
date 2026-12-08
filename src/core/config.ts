@@ -17,7 +17,7 @@ export const NixConfigSchema = z.object({
 export const KnowledgeGraphConfigSchema = z.object({
   embeddingsModel: z.string().default("nomic-embed-text-v1"),
   vectorDb: z.enum(["sqlite-vec", "chroma", "qdrant"]).default("sqlite-vec"),
-  graphDb: z.enum(["kuzu", "sqlite"]).default("kuzu"),
+  graphDb: z.enum(["kuzu", "sqlite"]).default("sqlite"),
   dataDir: z.string().default("~/.cache/nix-super-skill"),
   chunkSize: z.number().int().positive().default(512),
   chunkOverlap: z.number().int().nonnegative().default(50),

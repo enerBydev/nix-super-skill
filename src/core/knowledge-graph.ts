@@ -84,28 +84,20 @@ export class KnowledgeGraph {
   async findExamples(spec: { package: string; language?: string; framework?: string; limit?: number }): Promise<ToolResult<KnowledgeItem[]>> {
     return withSpan("knowledge.examples", async (_span) => {
       try {
-        // Query graph for examples using the package
-        const cypher = `
-          MATCH (e:Example)-[:EXAMPLE_OF]->(p:Package {name: $pkg})
-          ${spec.language ? "WHERE e.language = $lang" : ""}
-          ${spec.framework ? "AND e.framework = $fw" : ""}
-          RETURN e ORDER BY e.stars DESC LIMIT $limit
-        `;
-        const results = await this.graphDb.query(cypher, {
-          pkg: spec.package,
-          lang: spec.language,
-          fw: spec.framework,
-          limit: spec.limit ?? 5,
+        const results = await this.graphDb.findExamples(spec.package, {
+          language: spec.language,
+          framework: spec.framework,
+          limit: spec.limit,
         });
 
-        const examples = results.map((r: any) => ({
-          id: r.e.id,
+        const examples = results.map((example) => ({
+          id: example.id,
           type: "example" as const,
-          title: `Example: ${r.e.description}`,
-          content: r.e.code,
-          source: r.e.repo_url,
+          title: `Example: ${example.description}`,
+          content: example.code,
+          source: example.repo_url,
           score: 1.0,
-          metadata: { stars: r.e.stars, language: r.e.language, framework: r.e.framework },
+          metadata: { stars: example.stars, language: example.language, framework: example.framework },
         }));
 
         return successResult(examples);
@@ -119,11 +111,7 @@ export class KnowledgeGraph {
   async traceOption(option: string): Promise<ToolResult<unknown[]>> {
     return withSpan("knowledge.trace_option", async (_span) => {
       try {
-        const cypher = `
-          MATCH path = (o:Option {name: $opt})<-[:CONFIGURES*]-(m:Module)
-          RETURN path, m.file, m.type
-        `;
-        const results = await this.graphDb.query(cypher, { opt: option });
+        const results = await this.graphDb.traceOption(option);
         return successResult(results);
       } catch (error) {
         logger.error({ error, option }, "Trace option failed");
@@ -152,6 +140,7 @@ export class KnowledgeGraph {
     switch (item.type) {
       case "option":
         await this.graphDb.upsertNode("Option", {
+          itemId: item.id,
           name: item.metadata["optionName"] as string,
           type: item.metadata["optionType"] as string,
           description: item.content,
@@ -172,6 +161,7 @@ export class KnowledgeGraph {
 
       case "package":
         await this.graphDb.upsertNode("Package", {
+          itemId: item.id,
           name: item.metadata["packageName"] as string,
           version: item.metadata["version"] as string,
           description: item.content,
@@ -185,6 +175,7 @@ export class KnowledgeGraph {
 
       case "module":
         await this.graphDb.upsertNode("Module", {
+          itemId: item.id,
           name: item.metadata["moduleName"] as string,
           description: item.content,
           file: item.metadata["file"] as string,
@@ -194,6 +185,7 @@ export class KnowledgeGraph {
       case "example":
         await this.graphDb.upsertNode("Example", {
           id: item.id,
+          itemId: item.id,
           code: item.content,
           description: item.title,
           repo_url: item.source,

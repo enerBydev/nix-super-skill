@@ -13,7 +13,7 @@
 - **Nix Operations**: `eval`, `build`, `run`, `search`, `option`, `doctor` with timeouts; the Nix build sandbox is not a general execution security boundary
 - **Flakes Management**: `init`, `show`, `check`, `update`, `template` from any git template
 - **Devenv Integration**: `up`, `shell`, `generate`, `validate`, `export` to Docker/CI
-- **Knowledge Search (MVP)**: Atomic JSON-persistent vector search; the graph backend is not implemented
+- **Knowledge Search (MVP)**: Atomic JSON-persistent vector search plus an embedded SQLite graph backend with bounded traversal
 - **Pipelines**: Seven validated YAML workflows with typed parameters, dependency checks, and interpolation
 - **Multi-Agent**: OpenCode tools and MCP integration modules; see the implementation status below
 - **Knowledge Updaters**: Daily documentation/wiki fetch and an indexed artifact; nixpkgs/GitHub mining remain prototypes
@@ -26,14 +26,15 @@
 | Nix eval/build/run/search and diagnostics | Implemented; integration tests run when Nix is available |
 | Flake and devenv tools | Implemented, with external CLI requirements |
 | Vector knowledge search | MVP with atomic JSON persistence across restarts |
-| Kuzu graph traversal and hybrid ranking | Placeholder, not available |
+| Graph traversal | Implemented on embedded SQLite (`node:sqlite`); the npm `kuzu` package is deprecated |
+| Hybrid graph+vector ranking | Not implemented; current retrieval remains vector-only |
 | YAML pipelines | Seven files loaded, validated, packaged, and exercised with mock tools |
 | Programmatic fallback pipelines | `new-project`, `migrate-shell`, `debug-build` for legacy callers |
 | Documentation/wiki index updater | Scheduled workflow publishes `vector-store.json` as an artifact |
 | nixpkgs/GitHub example updaters | Prototypes; not connected to the persistent index |
 | npm package and CLI | ESM package, exports, CLI, and clean-tarball smoke test in CI |
 | REST API | Loopback by default; bearer token required for non-loopback hosts |
-| Production readiness | Not claimed; graph ranking and broader source coverage are pending |
+| Production readiness | Not claimed; hybrid ranking and broader source coverage are pending |
 
 ## Quick Start
 
@@ -131,7 +132,7 @@ The API limits request bodies to 1 MiB and validates tool calls. Do not expose i
 │  │        nix-knowledge-graph (vector MVP)          │           │
 │  │  - Embeddings: nomic-embed-text-v1 (on demand)      │           │
 │  │  - Vector: atomic JSON persistence              │           │
-│  │  - Graph: placeholder (not available)            │           │
+│  │  - Graph: embedded SQLite (node:sqlite)           │           │
 │  │  - Sources: docs/wiki index; other prototypes   │           │
 │  └──────┬───────────────────────────────────────────┘           │
 │         │                                                        │
@@ -176,7 +177,7 @@ The API limits request bodies to 1 MiB and validates tool calls. Do not expose i
 | Tool | Description |
 |------|-------------|
 | `query` | In-memory semantic search over indexed knowledge |
-| `graph` | Placeholder; graph backend is not implemented |
+| `graph` | Bounded graph expansion from an indexed node or knowledge-item ID |
 | `example` | Requires indexed examples; no persistent updater is connected yet |
 
 ### Pipelines (`tools.nix.pipeline.*`)
@@ -218,7 +219,7 @@ nix:
 knowledgeGraph:
   embeddingsModel: "nomic-embed-text-v1"
   vectorDb: "sqlite-vec" # Reserved; current backend is atomic JSON
-  graphDb: "kuzu" # Reserved; graph backend is a placeholder
+  graphDb: "sqlite" # Embedded graph backend; "kuzu" is retained only for config compatibility
   dataDir: "~/.cache/nix-super-skill"
 
 updater:
