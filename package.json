@@ -41,6 +41,7 @@
     "test:integration": "vitest run --no-coverage tests/integration/",
     "test:e2e": "vitest run --no-coverage tests/e2e/",
     "test:benchmarks": "vitest run --no-coverage --reporter=default --reporter=json --outputFile.json=artifacts/benchmark-results.json tests/benchmarks/",
+    "bench:vector": "node tests/benchmarks/vector-store-scale.bench.mjs",
     "test:coverage": "vitest run --coverage && node scripts/check-core-coverage.mjs",
     "test:watch": "vitest",
     "lint": "eslint src --ext .ts",
