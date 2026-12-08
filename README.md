@@ -52,7 +52,12 @@ Then in OpenCode:
 
 ### Claude Code (MCP)
 
-Add to `claude_desktop_config.json`:
+Add the server to the project `.mcp.json`, or register it with the CLI:
+
+```bash
+claude mcp add --scope project nix-super-skill -- npx -y nix-super-skill mcp
+```
+
 ```json
 {
   "mcpServers": {
@@ -64,26 +69,37 @@ Add to `claude_desktop_config.json`:
 }
 ```
 
-Then use slash commands: `/nix:flake init`, `/nix:devenv up`, `/nix:knowledge query`
+Claude Code must trust the working directory before it health-checks the server. Slash commands such as `/nix:flake init` are available only when the host-specific integration files are installed.
 
 ### Codex (MCP)
 
-```json
-{
-  "mcpServers": {
-    "nix-super-skill": {
-      "command": "npx",
-      "args": ["-y", "nix-super-skill", "mcp"]
-    }
-  }
-}
+Add to `~/.codex/config.toml` (Codex does not use the JSON `mcpServers` format):
+
+```toml
+[mcp_servers.nix-super-skill]
+command = "npx"
+args = ["-y", "nix-super-skill", "mcp"]
 ```
+
+Verify discovery with `codex mcp list`.
 
 ### Standalone MCP Server
 
 ```bash
 npx nix-super-skill mcp
 ```
+
+### Host integration status
+
+| Host | Discovery | MCP tools | Hooks / slash commands |
+|------|-----------|-----------|------------------------|
+| Generic MCP client | N/A | Validated with the official MCP SDK | N/A |
+| OpenCode | Project config resolved with `opencode debug config` | Validated by real agent tool calls | Not yet validated |
+| Codex | Validated with `codex mcp list` | Not yet validated | Not yet validated |
+| Claude Code | Server registration validated | Blocked in testing by directory trust | Not yet validated |
+| Gemini | Not yet tested | Not yet tested | Not yet tested |
+
+Native discovery and loading differ by host. MCP interoperability does not imply that every host automatically installs the skill, registers hooks, or exposes slash commands. In the tested OpenCode version, `opencode mcp list` did not display a project server even though `opencode debug config` resolved it.
 
 ### REST API
 
