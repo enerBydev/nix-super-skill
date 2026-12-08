@@ -5,9 +5,12 @@ User-facing documentation for Nix Super Skill.
 ## Guides
 
 - [Knowledge index artifacts](./knowledge-index.md)
+- [Host support and execution matrix](./host-support.md)
+- [Vector store scale limits](./vector-store-scale.md)
 - [Development and verification](./development.md)
 - [GitFlow and branch policy](./branching.md)
 - [Release process](./releases.md)
+- [Next release preparation](./release-preparation.md)
 - [Security model](./security.md)
 
 ## Internal documentation

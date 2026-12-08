@@ -17,7 +17,7 @@ export const NixConfigSchema = z.object({
 export const KnowledgeGraphConfigSchema = z.object({
   embeddingsModel: z.string().default("nomic-embed-text-v1"),
   vectorDb: z.enum(["sqlite-vec", "chroma", "qdrant"]).default("sqlite-vec"),
-  graphDb: z.enum(["kuzu", "sqlite"]).default("kuzu"),
+  graphDb: z.enum(["kuzu", "sqlite"]).default("sqlite"),
   dataDir: z.string().default("~/.cache/nix-super-skill"),
   chunkSize: z.number().int().positive().default(512),
   chunkOverlap: z.number().int().nonnegative().default(50),
@@ -33,11 +33,38 @@ export const KnowledgeGraphConfigSchema = z.object({
   }
 });
 
+export const MiningRepositorySchema = z.object({
+  owner: z.string().min(1),
+  repo: z.string().min(1),
+  ref: z.string().min(1).optional(),
+  paths: z.array(z.string().min(1)).min(1),
+});
+
+export const MiningConfigSchema = z.object({
+  nixpkgs: z.object({
+    channel: z.string().min(1),
+    revision: z.string().min(1),
+    query: z.string().default(""),
+    limit: z.number().int().positive().default(1000),
+    maxPackages: z.number().int().positive().optional(),
+    cronExpression: z.string().min(1).optional(),
+  }).optional(),
+  github: z.object({
+    repositories: z.array(MiningRepositorySchema).min(1),
+    apiBaseUrl: z.string().min(1).optional(),
+    maxFilesPerRepository: z.number().int().positive().optional(),
+    maxBytesPerFile: z.number().int().positive().optional(),
+    timeoutMs: z.number().int().positive().optional(),
+    cronExpression: z.string().min(1).optional(),
+  }).optional(),
+});
+
 export const UpdaterConfigSchema = z.object({
   autoUpdate: z.boolean().default(true),
   updateInterval: z.string().default("24h"),
   nixpkgsChannels: z.array(z.string()).default(["nixos-unstable", "nixos-24.11"]),
   githubToken: z.string().optional(),
+  mining: MiningConfigSchema.optional(),
 });
 
 export const CacheConfigSchema = z.object({

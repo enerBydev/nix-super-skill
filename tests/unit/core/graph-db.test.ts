@@ -1,51 +1,116 @@
-import { describe, it, expect } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { GraphDB } from "../../../src/core/graph-db.js";
 
-describe("GraphDB", () => {
-  it("should create graph DB instance", () => {
-    const db = new GraphDB({ dataDir: "/tmp/test-graph" });
-    expect(db).toBeDefined();
+let dataDir: string;
+let graph: GraphDB;
+
+beforeEach(async () => {
+  dataDir = await mkdtemp(join(tmpdir(), "graph-db-"));
+  graph = new GraphDB({ dataDir });
+});
+
+afterEach(async () => {
+  graph.close();
+  await rm(dataDir, { recursive: true, force: true });
+});
+
+describe("GraphDB SQLite backend", () => {
+  it("initializes a real embedded database", () => {
+    expect(graph.isAvailable()).toBe(true);
+    expect(graph.getStats()).toEqual({ nodes: 0, edges: 0 });
   });
 
-  it("should query with placeholder", async () => {
-    const db = new GraphDB({ dataDir: "/tmp/test-graph" });
-    const result = await db.query("MATCH (n) RETURN n", {});
-    expect(Array.isArray(result)).toBe(true);
-  });
-
-  it("should upsert node", async () => {
-    const db = new GraphDB({ dataDir: "/tmp/test-graph" });
-    await db.upsertNode("Package", {
-      name: "postgresql",
-      version: "15.0",
-      description: "PostgreSQL database",
-    });
-    expect(true).toBe(true);
-  });
-
-  it("should upsert relationship", async () => {
-    const db = new GraphDB({ dataDir: "/tmp/test-graph" });
-    await db.upsertRelationship(
-      "Module",
-      "name",
-      "postgresql",
+  it("persists nodes and edges across a reopen", async () => {
+    await graph.upsertNode("Module", { name: "postgresql", file: "postgresql.nix" });
+    await graph.upsertNode("Option", { itemId: "opt-1", name: "services.postgresql.enable" });
+    await graph.upsertRelationship(
+      "Module", "name", "postgresql",
       "CONFIGURES",
-      "Option",
-      "name",
-      "services.postgresql.enable"
+      "Option", "name", "services.postgresql.enable"
     );
-    expect(true).toBe(true);
+    expect(graph.getStats()).toEqual({ nodes: 2, edges: 1 });
+
+    graph.close();
+    graph = new GraphDB({ dataDir });
+    expect(graph.getStats()).toEqual({ nodes: 2, edges: 1 });
   });
 
-  it("should expand graph", async () => {
-    const db = new GraphDB({ dataDir: "/tmp/test-graph" });
-    const result = await db.expand(["node1"], { depth: 2 });
-    expect(Array.isArray(result)).toBe(true);
+  it("expands from an item id through bounded explicit relations", async () => {
+    await graph.upsertNode("Module", { name: "postgresql", file: "postgresql.nix" });
+    await graph.upsertNode("Option", { itemId: "opt-1", name: "services.postgresql.enable" });
+    await graph.upsertRelationship(
+      "Module", "name", "postgresql",
+      "CONFIGURES",
+      "Option", "name", "services.postgresql.enable"
+    );
+
+    const related = await graph.expand(["opt-1"], { depth: 1, relations: ["CONFIGURES"] });
+    expect(related).toHaveLength(1);
+    expect(related[0]).toMatchObject({ label: "Module", depth: 1 });
+    expect(related[0]?.properties["name"]).toBe("postgresql");
+
+    expect(await graph.expand(["opt-1"], { depth: 1, relations: ["OTHER"] })).toEqual([]);
+    expect(await graph.expand(["opt-1"], { depth: 0 })).toHaveLength(1);
   });
 
-  it("should close database", () => {
-    const db = new GraphDB({ dataDir: "/tmp/test-graph" });
-    db.close();
-    expect(true).toBe(true);
+  it("traces modules that configure an option", async () => {
+    await graph.upsertNode("Module", { name: "postgresql", file: "postgresql.nix", type: "service" });
+    await graph.upsertNode("Option", { name: "services.postgresql.enable" });
+    await graph.upsertRelationship(
+      "Module", "name", "postgresql",
+      "CONFIGURES",
+      "Option", "name", "services.postgresql.enable"
+    );
+
+    expect(await graph.traceOption("services.postgresql.enable")).toEqual([
+      { module: "postgresql", file: "postgresql.nix", type: "service", depth: 1 },
+    ]);
+    expect(await graph.traceOption("services.missing.enable")).toEqual([]);
+  });
+
+  it("finds examples linked to a package with filters", async () => {
+    await graph.upsertNode("Package", { name: "postgresql" });
+    await graph.upsertNode("Example", {
+      id: "example-1",
+      description: "PostgreSQL with flakes",
+      code: "{ services.postgresql.enable = true; }",
+      repo_url: "https://github.com/example/repo",
+      stars: 42,
+      language: "Nix",
+      framework: "flake",
+    });
+    await graph.upsertRelationship(
+      "Example", "id", "example-1",
+      "EXAMPLE_OF",
+      "Package", "name", "postgresql"
+    );
+
+    expect(await graph.findExamples("postgresql", { language: "Nix" })).toEqual([
+      {
+        id: "example-1",
+        description: "PostgreSQL with flakes",
+        code: "{ services.postgresql.enable = true; }",
+        repo_url: "https://github.com/example/repo",
+        stars: 42,
+        language: "Nix",
+        framework: "flake",
+      },
+    ]);
+    expect(await graph.findExamples("postgresql", { language: "Rust" })).toEqual([]);
+  });
+
+  it("degrades raw Cypher explicitly instead of faking it", async () => {
+    expect(await graph.query("MATCH (n) RETURN n")).toEqual([]);
+  });
+
+  it("ignores nodes without a stable key and closes idempotently", async () => {
+    await graph.upsertNode("Package", { version: "1.0.0" });
+    expect(graph.getStats()).toEqual({ nodes: 0, edges: 0 });
+    graph.close();
+    graph.close();
+    expect(graph.isAvailable()).toBe(false);
   });
 });

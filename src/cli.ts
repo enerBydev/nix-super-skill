@@ -1,8 +1,20 @@
 #!/usr/bin/env node
 
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { createOpenCodeSkill } from "./integrations/opencode/index.js";
 import { GenericMCPServer } from "./integrations/generic/mcp-server.js";
 import { RestAPI } from "./integrations/generic/rest-api.js";
+import { loadConfig, FullConfig } from "./core/config.js";
+import { NixExecutor } from "./core/nix-executor.js";
+import { KnowledgeGraph } from "./core/knowledge-graph.js";
+import { VectorStore } from "./core/vector-store.js";
+import { GraphDB } from "./core/graph-db.js";
+import { UpdaterConfig, UpdaterRegistry } from "./updaters/index.js";
+import { DEFAULT_DOC_SOURCES } from "./updaters/docs-sync.js";
+import { DEFAULT_WIKI_URL } from "./updaters/wiki-sync.js";
+import { scheduler } from "./updaters/scheduler.js";
+import { SourceMiningConfig } from "./updaters/source-mining.js";
 
 function printUsage(): void {
   console.log(`Usage: nix-super-skill <command> [options]
@@ -10,10 +22,12 @@ function printUsage(): void {
 Commands:
   mcp                         Start the MCP server over stdio
   rest [--port N] [--host H]  Start the REST API (defaults: port 3000, host 127.0.0.1)
+  update [--list] [--job N]   Start the updater scheduler, list jobs, or run one job now
   help                        Show this help
 
 Non-loopback REST hosts require NIX_SUPER_SKILL_AUTH_TOKEN.
-NIX_SUPER_SKILL_REST_ACCESS may be read-only, read-write, or admin.`);
+NIX_SUPER_SKILL_REST_ACCESS may be read-only, read-write, or admin.
+Updater mining is configured under updater.mining in the YAML config.`);
 }
 
 function readOption(args: string[], name: string): string | undefined {
@@ -21,11 +35,133 @@ function readOption(args: string[], name: string): string | undefined {
   return index >= 0 ? args[index + 1] : undefined;
 }
 
-async function main(): Promise<void> {
-  const [command, ...args] = process.argv.slice(2);
+function buildUpdaterConfig(config: FullConfig): UpdaterConfig {
+  const githubToken = config.updater.githubToken;
+  const cacheDir = config.knowledgeGraph.dataDir;
+  const executor = new NixExecutor({
+    ...config.nix,
+    nixpkgsPath: config.nix.nixpkgsPath ?? "",
+  });
+  const miningConfig = config.updater.mining;
+
+  let mining: SourceMiningConfig | undefined;
+  if (miningConfig) {
+    const nixpkgs = miningConfig.nixpkgs;
+    mining = {
+      cacheDir,
+      nixpkgs: nixpkgs
+        ? {
+            channel: nixpkgs.channel,
+            revision: nixpkgs.revision,
+            maxPackages: nixpkgs.maxPackages,
+            cronExpression: nixpkgs.cronExpression,
+            search: async () => {
+              const result = await executor.search({
+                query: nixpkgs.query,
+                limit: nixpkgs.limit,
+                type: "packages",
+              });
+              return {
+                success: result.success,
+                data: result.data as Record<string, unknown> | undefined,
+                error: result.error,
+              };
+            },
+          }
+        : undefined,
+      github: miningConfig.github
+        ? {
+            repositories: miningConfig.github.repositories,
+            githubToken,
+            apiBaseUrl: miningConfig.github.apiBaseUrl,
+            maxFilesPerRepository: miningConfig.github.maxFilesPerRepository,
+            maxBytesPerFile: miningConfig.github.maxBytesPerFile,
+            timeoutMs: miningConfig.github.timeoutMs,
+            cronExpression: miningConfig.github.cronExpression,
+          }
+        : undefined,
+    };
+  }
+
+  return {
+    cacheDir,
+    nixpkgs: {
+      channels: config.updater.nixpkgsChannels.map((name) => ({
+        name,
+        url: "github:NixOS/nixpkgs",
+        branch: name,
+      })),
+      githubToken,
+    },
+    docs: { sources: DEFAULT_DOC_SOURCES },
+    wiki: { url: DEFAULT_WIKI_URL, pages: [] },
+    github: { token: githubToken },
+    embeddings: { batchSize: 32 },
+    mining,
+  };
+}
+
+function waitForShutdown(): Promise<void> {
+  return new Promise((resolve) => {
+    const done = (): void => {
+      process.off("SIGINT", done);
+      process.off("SIGTERM", done);
+      resolve();
+    };
+    process.once("SIGINT", done);
+    process.once("SIGTERM", done);
+  });
+}
+
+async function runUpdateCommand(args: string[]): Promise<void> {
+  const list = args.includes("--list");
+  const job = readOption(args, "--job");
+  if (args.includes("--job") && !job) throw new Error("--job requires a value");
+  if (list && job) throw new Error("--list cannot be combined with --job");
+
+  const config = loadConfig();
+  const cacheDir = config.knowledgeGraph.dataDir;
+  const vectorStore = new VectorStore({ dataDir: cacheDir, dimension: 768 });
+  const graphDb = new GraphDB({ dataDir: cacheDir });
+  const knowledgeGraph = new KnowledgeGraph(vectorStore, graphDb, {
+    model: config.knowledgeGraph.embeddingsModel,
+    chunkSize: config.knowledgeGraph.chunkSize,
+    chunkOverlap: config.knowledgeGraph.chunkOverlap,
+    batchSize: 32,
+  });
+  const registry = new UpdaterRegistry(buildUpdaterConfig(config), knowledgeGraph);
+
+  try {
+    registry.initialize();
+    if (list) {
+      for (const status of scheduler.getAllJobStatuses()) {
+        console.log(`${status.name}\t${status.cronExpression}`);
+      }
+      return;
+    }
+    if (job) {
+      await registry.runJobNow(job);
+      return;
+    }
+    registry.start();
+    await waitForShutdown();
+  } finally {
+    registry.stop();
+    vectorStore.close();
+    graphDb.close();
+  }
+}
+
+export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
+  const [command, ...args] = argv;
 
   if (!command || command === "help" || command === "--help" || command === "-h") {
     printUsage();
+    return;
+  }
+
+  if (command === "update") {
+    await runUpdateCommand(args);
     return;
   }
 
@@ -72,7 +208,19 @@ async function main(): Promise<void> {
   console.log(`REST API listening on ${address}`);
 }
 
-main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exitCode = 1;
-});
+function isEntryPoint(): boolean {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isEntryPoint()) {
+  main().catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  });
+}

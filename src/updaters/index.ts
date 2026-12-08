@@ -5,6 +5,7 @@ import { DocsSync, DEFAULT_DOC_SOURCES } from "./docs-sync.js";
 import { WikiSync, DEFAULT_WIKI_URL } from "./wiki-sync.js";
 import { GitHubExamplesMiner } from "./github-examples.js";
 import { EmbeddingRebuild } from "./embedding-rebuild.js";
+import { SourceMiningConfig, SourceMiningUpdater } from "./source-mining.js";
 import { join } from "path";
 import { homedir } from "os";
 import { scheduler } from "./scheduler.js";
@@ -32,6 +33,7 @@ export interface UpdaterConfig {
   embeddings: {
     batchSize: number;
   };
+  mining?: SourceMiningConfig;
 }
 
 export class UpdaterRegistry {
@@ -42,6 +44,7 @@ export class UpdaterRegistry {
   private wikiSync: WikiSync | null = null;
   private githubMiner: GitHubExamplesMiner | null = null;
   private embeddingRebuild: EmbeddingRebuild | null = null;
+  private sourceMining: SourceMiningUpdater | null = null;
 
   constructor(config: UpdaterConfig, knowledgeGraph: KnowledgeGraph) {
     this.config = config;
@@ -131,6 +134,13 @@ export class UpdaterRegistry {
       },
     });
 
+    // Initialize bounded nixpkgs/GitHub source miners when configured.
+    if (this.config.mining) {
+      this.sourceMining = new SourceMiningUpdater(this.config.mining);
+      this.sourceMining.registerJobs(scheduler);
+      logger.info({ jobs: this.sourceMining.jobNames() }, "Source mining updaters initialized");
+    }
+
     logger.info("Updater registry initialized");
   }
 
@@ -142,6 +152,10 @@ export class UpdaterRegistry {
   stop(): void {
     scheduler.stop();
     logger.info("Updater scheduler stopped");
+  }
+
+  async runJobNow(name: string): Promise<void> {
+    await scheduler.runJobNow(name);
   }
 
   async runAllNow(): Promise<void> {
@@ -156,6 +170,11 @@ export class UpdaterRegistry {
     }
     if (this.githubMiner) {
       await this.githubMiner.syncAll();
+    }
+    if (this.sourceMining) {
+      for (const name of this.sourceMining.jobNames()) {
+        await scheduler.runJobNow(name);
+      }
     }
     if (this.embeddingRebuild) {
       await this.embeddingRebuild.rebuildAll();

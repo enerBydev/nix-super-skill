@@ -1,0 +1,6 @@
+{
+  "target": "7.0.2",
+  "state": "blocked",
+  "blockedBy": "typescript-eslint peer dependency on typescript (>=4.8.4 <6.1.0 as of 8.75.0)",
+  "resolution": "Set state to \"ready\" only when a stable typescript-eslint release admits the target, then follow docs/internal/roadmap/typescript-7-readiness.md (migration spike) and update package.json in the same change."
+}

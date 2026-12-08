@@ -4,6 +4,7 @@ import { validateCiTriggerWorkflows } from "./ci-trigger-policy.mjs";
 import { validateInstallScriptPolicy } from "./install-script-policy.mjs";
 import { validateChangelog, validateReleaseWorkflow } from "./release-policy.mjs";
 import { validateSkillManifest } from "./skill-manifest-policy.mjs";
+import { evaluateTypeScript7Readiness } from "./typescript-toolchain-policy.mjs";
 
 const errors = [];
 const dependabot = YAML.parse(readFileSync(".github/dependabot.yml", "utf8"));
@@ -65,6 +66,11 @@ if (packageManifest.engines?.node !== ">=22.15.0 <25.0.0") {
 }
 errors.push(...validateInstallScriptPolicy(packageManifest));
 
+const lockfile = JSON.parse(readFileSync("package-lock.json", "utf8"));
+const readinessRecord = JSON.parse(readFileSync("scripts/typescript-7-readiness.json", "utf8"));
+const typescriptReadiness = evaluateTypeScript7Readiness({ packageManifest, lockfile, record: readinessRecord });
+errors.push(...typescriptReadiness.errors);
+
 const skillManifest = YAML.parse(readFileSync(".opencode/skill/nix-super-skill/skill.yaml", "utf8"));
 errors.push(...validateSkillManifest({
   skillManifest,
@@ -93,3 +99,4 @@ if (errors.length > 0) {
 }
 
 console.log("Repository automation configuration passed structural checks");
+console.log(`TypeScript 7 readiness: ${typescriptReadiness.state} (typescript-eslint peer range ${typescriptReadiness.peerRange}, locked typescript ${typescriptReadiness.lockedVersion})`);

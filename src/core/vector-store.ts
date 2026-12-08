@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { KnowledgeItem } from "./types.js";
 import { getLogger } from "./logger.js";
+import { withFileLock, FileLockOptions } from "./file-lock.js";
 import { withSpan } from "./tracing.js";
 
 const logger = getLogger();
@@ -14,6 +15,9 @@ const STORAGE_VERSION = 1;
 export interface VectorStoreConfig {
   dataDir: string;
   dimension: number; // nomic-embed-text-v1 = 768
+  lockTimeoutMs?: number;
+  lockStaleMs?: number;
+  lockRetryMs?: number;
 }
 
 interface StoredVectorIndex {
@@ -27,6 +31,8 @@ export class VectorStore {
   private dimension: number;
   private dataDir: string;
   private filePath: string;
+  private lockPath: string;
+  private lockOptions: FileLockOptions;
   private mutationQueue: Promise<void> = Promise.resolve();
 
   constructor(config: VectorStoreConfig) {
@@ -36,6 +42,12 @@ export class VectorStore {
     this.dimension = config.dimension;
     this.dataDir = config.dataDir;
     this.filePath = join(config.dataDir, "vector-store.json");
+    this.lockPath = join(config.dataDir, "vector-store.lock");
+    this.lockOptions = {
+      timeoutMs: config.lockTimeoutMs,
+      staleMs: config.lockStaleMs,
+      retryMs: config.lockRetryMs,
+    };
     this.load();
     logger.info({ path: this.filePath }, "Using JSON-persistent vector store");
   }
@@ -144,12 +156,21 @@ export class VectorStore {
     }
   }
 
+  private reload(): void {
+    this.items.clear();
+    this.load();
+  }
+
   private mutate(change: (items: Map<string, KnowledgeItem>) => void): Promise<void> {
     const operation = this.mutationQueue.then(async () => {
-      const next = new Map(this.items);
-      change(next);
-      await this.persist(next);
-      this.items = next;
+      await withFileLock(this.lockPath, async () => {
+        // Reload inside the lock so a concurrent process's committed items are not overwritten.
+        this.reload();
+        const next = new Map(this.items);
+        change(next);
+        await this.persist(next);
+        this.items = next;
+      }, this.lockOptions);
     });
     this.mutationQueue = operation.catch(() => undefined);
     return operation;

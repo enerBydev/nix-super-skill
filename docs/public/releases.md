@@ -2,6 +2,8 @@
 
 Releases are proposed by **Release Please** from **Conventional Commits**. No package is published from a normal push to `main`.
 
+Before cutting a release, use the [next release preparation checklist](./release-preparation.md) for version policy, QA staging, promotion, OIDC publication, post-publish checks, back-merge, and recovery.
+
 ## Flow
 
 1. Routine PRs integrate into `develop` with Conventional Commit titles and required checks.

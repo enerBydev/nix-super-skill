@@ -7,7 +7,7 @@ This manifest is an inventory, not an argument schema. Use MCP `tools/list` for 
 - Start read-only: `nix.eval`, `nix.search`, `nix.option`, `nix.flake.show`, `nix.flake.check`, `nix.pipeline.list`.
 - Mutating operations (`nix.nixos.*`, `nix.hm.switch`, `nix.devenv.up`, `nix.build`, `nix.run`) require explicit user intent and a concrete target configuration. Never run them speculatively or against an unspecified host.
 - Generated projects and files are written under the requested `projectDir`. Read the artifact back and validate it instead of trusting the tool's success flag.
-- `nix.knowledge.graph` and hybrid graph/vector ranking are placeholders until a real Kuzu backend exists. Do not present vector-only results as hybrid.
+- `nix.knowledge.graph` uses the embedded SQLite graph backend with bounded traversal. Knowledge queries use reciprocal rank fusion when graph candidates contribute; otherwise they report `mode: "vector"` with a `degradedReason`. Do not present vector-only results as hybrid.
 
 ## Pipelines
 
@@ -39,10 +39,12 @@ Parameter validation reports missing, unknown, or invalid values; correct every 
 
 ## Host integration
 
-- Generic MCP stdio, OpenCode MCP tools, and Codex MCP discovery have been exercised.
-- In the tested OpenCode version, `opencode mcp list` did not display a project server even though `opencode debug config` resolved it. Verify with `debug config` before concluding MCP is unavailable.
-- Claude Code requires a trusted directory before it health-checks a server.
-- Gemini and host-specific hooks/slash commands are not verified. Do not claim universal native support.
+- Generic MCP stdio is validated end-to-end with the official SDK client (`tools/list` and `tools/call`).
+- OpenCode MCP tools have been executed by a real agent. `opencode debug config` resolves a project server; `opencode mcp list` is not authoritative (it has shown `connected`, `pending`, `failed`, and `No MCP servers configured` for the same project configuration depending on run and mode).
+- Codex MCP discovery is validated with `codex mcp list`; tool execution from Codex is not verified.
+- Claude Code project registration is validated, but an untrusted directory leaves the server at `Pending approval`, so MCP health and tool execution remain unverified.
+- Gemini was not tested (CLI not installed), and host-specific hooks/slash commands are not verified. Do not claim universal native support.
+- Run `npm run check:hosts` for the deterministic checks (no LLM calls); see the host support and execution matrix in the repository documentation for per-layer status.
 
 ## Configuration
 

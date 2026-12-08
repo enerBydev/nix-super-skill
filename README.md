@@ -13,7 +13,7 @@
 - **Nix Operations**: `eval`, `build`, `run`, `search`, `option`, `doctor` with timeouts; the Nix build sandbox is not a general execution security boundary
 - **Flakes Management**: `init`, `show`, `check`, `update`, `template` from any git template
 - **Devenv Integration**: `up`, `shell`, `generate`, `validate`, `export` to Docker/CI
-- **Knowledge Search (MVP)**: Atomic JSON-persistent vector search; the graph backend is not implemented
+- **Knowledge Search (MVP)**: Atomic JSON-persistent vector search plus an embedded SQLite graph backend with bounded traversal
 - **Pipelines**: Seven validated YAML workflows with typed parameters, dependency checks, and interpolation
 - **Multi-Agent**: OpenCode tools and MCP integration modules; see the implementation status below
 - **Knowledge Updaters**: Daily documentation/wiki fetch and an indexed artifact; nixpkgs/GitHub mining remain prototypes
@@ -25,15 +25,16 @@
 |------------|--------|
 | Nix eval/build/run/search and diagnostics | Implemented; integration tests run when Nix is available |
 | Flake and devenv tools | Implemented, with external CLI requirements |
-| Vector knowledge search | MVP with atomic JSON persistence across restarts |
-| Kuzu graph traversal and hybrid ranking | Placeholder, not available |
+| Vector knowledge search | MVP with atomic JSON persistence, cross-process locking, and restart recovery |
+| Graph traversal | Implemented on embedded SQLite (`node:sqlite`); the npm `kuzu` package is deprecated |
+| Hybrid graph+vector ranking | Implemented with reciprocal rank fusion and explicit vector fallback |
 | YAML pipelines | Seven files loaded, validated, packaged, and exercised with mock tools |
 | Programmatic fallback pipelines | `new-project`, `migrate-shell`, `debug-build` for legacy callers |
 | Documentation/wiki index updater | Scheduled workflow publishes `vector-store.json` as an artifact |
-| nixpkgs/GitHub example updaters | Prototypes; not connected to the persistent index |
+| nixpkgs/GitHub source mining | Bounded miners wired into the updater scheduler and `update` CLI; the scheduled workflow still publishes docs/wiki only |
 | npm package and CLI | ESM package, exports, CLI, and clean-tarball smoke test in CI |
 | REST API | Loopback by default; bearer token required for non-loopback hosts |
-| Production readiness | Not claimed; graph ranking and broader source coverage are pending |
+| Production readiness | Not claimed; broader source coverage and scale evaluation are pending |
 
 ## Quick Start
 
@@ -52,7 +53,12 @@ Then in OpenCode:
 
 ### Claude Code (MCP)
 
-Add to `claude_desktop_config.json`:
+Add the server to the project `.mcp.json`, or register it with the CLI:
+
+```bash
+claude mcp add --scope project nix-super-skill -- npx -y nix-super-skill mcp
+```
+
 ```json
 {
   "mcpServers": {
@@ -64,26 +70,41 @@ Add to `claude_desktop_config.json`:
 }
 ```
 
-Then use slash commands: `/nix:flake init`, `/nix:devenv up`, `/nix:knowledge query`
+Claude Code must trust the working directory before it health-checks the server. Slash commands such as `/nix:flake init` are available only when the host-specific integration files are installed.
 
 ### Codex (MCP)
 
-```json
-{
-  "mcpServers": {
-    "nix-super-skill": {
-      "command": "npx",
-      "args": ["-y", "nix-super-skill", "mcp"]
-    }
-  }
-}
+Add to `~/.codex/config.toml` (Codex does not use the JSON `mcpServers` format):
+
+```toml
+[mcp_servers.nix-super-skill]
+command = "npx"
+args = ["-y", "nix-super-skill", "mcp"]
 ```
+
+Verify discovery with `codex mcp list`.
 
 ### Standalone MCP Server
 
 ```bash
 npx nix-super-skill mcp
 ```
+
+### Host integration status
+
+Status per host and layer. "Validated" means an executable check or a recorded agent session, not universal support. See the [host support and execution matrix](./docs/public/host-support.md) for evidence and the deterministic check.
+
+Layers: **discovery** (host finds the configuration), **instructions** (skill or instruction files loaded), **MCP** (server connection), **tools** (tool listing and invocation), **hooks / slash commands** (host-specific extensions).
+
+| Host | Discovery | Instructions | MCP | Tools | Hooks / slash commands |
+|------|-----------|--------------|-----|-------|------------------------|
+| Generic MCP client | N/A | N/A | Validated | Validated | N/A |
+| OpenCode | Validated | Not tested | Validated (agent session) | Validated (agent session) | Not tested |
+| Claude Code | Validated (registration) | Not tested | Blocked (directory trust) | Not tested | Not tested |
+| Codex | Validated | Not tested | Not tested | Not tested | N/A |
+| Gemini | Not tested | Not tested | Not tested | Not tested | Not tested |
+
+Native discovery and loading differ by host. MCP interoperability does not imply that every host automatically installs the skill, registers hooks, or exposes slash commands. In OpenCode v2.4.3, `opencode debug config` resolves a project MCP server while `opencode mcp list` has been inconsistent (`connected`, `pending`, `failed`, or not listed); treat `debug config` as authoritative for discovery.
 
 ### REST API
 
@@ -100,6 +121,33 @@ NIX_SUPER_SKILL_AUTH_TOKEN="replace-with-a-secret" npx nix-super-skill rest --ho
 
 The API limits request bodies to 1 MiB and validates tool calls. Do not expose it publicly without also adding network-level controls.
 
+### Knowledge Updater CLI
+
+```bash
+npx nix-super-skill update --list          # print registered updater jobs
+npx nix-super-skill update --job nixpkgs-mining   # run one job once
+npx nix-super-skill update                 # start the cron scheduler
+```
+
+Source mining is opt-in through `updater.mining` in `~/.config/nix-super-skill/config.yaml`:
+
+```yaml
+updater:
+  githubToken: ghp_...
+  mining:
+    nixpkgs:
+      channel: nixos-unstable
+      revision: <nixpkgs-revision>
+      query: postgresql
+    github:
+      repositories:
+        - owner: NixOS
+          repo: nixpkgs
+          paths: [README.md]
+```
+
+Without a `mining` section no mining jobs are registered. Mining writes normalized documents under the data directory, where `EmbeddingRebuild` can ingest them.
+
 ## Architecture
 
 ```
@@ -115,7 +163,7 @@ The API limits request bodies to 1 MiB and validates tool calls. Do not expose i
 │  │        nix-knowledge-graph (vector MVP)          │           │
 │  │  - Embeddings: nomic-embed-text-v1 (on demand)      │           │
 │  │  - Vector: atomic JSON persistence              │           │
-│  │  - Graph: placeholder (not available)            │           │
+│  │  - Graph: embedded SQLite (node:sqlite)           │           │
 │  │  - Sources: docs/wiki index; other prototypes   │           │
 │  └──────┬───────────────────────────────────────────┘           │
 │         │                                                        │
@@ -160,7 +208,7 @@ The API limits request bodies to 1 MiB and validates tool calls. Do not expose i
 | Tool | Description |
 |------|-------------|
 | `query` | In-memory semantic search over indexed knowledge |
-| `graph` | Placeholder; graph backend is not implemented |
+| `graph` | Bounded graph expansion from an indexed node or knowledge-item ID |
 | `example` | Requires indexed examples; no persistent updater is connected yet |
 
 ### Pipelines (`tools.nix.pipeline.*`)
@@ -171,15 +219,23 @@ The API limits request bodies to 1 MiB and validates tool calls. Do not expose i
 
 ## YAML Pipelines
 
-- `new-project` — Language → flake + devenv + validation/build (partial template coverage)
-- `migrate-shell` — shell.nix → flake + devenv
-- `debug-build` — Failed build → diagnostic report
-- `optimize-closure` — Closure analysis workflow; expects the referenced `pkgs/*.nix` analysis files
-- `ci-pipeline` — Generate CI configuration data
-- `update-flake` — Update inputs and run flake check
-- `generate-module` — Generate a NixOS/Home Manager module scaffold
+Run `nix.pipeline.list` for the live names. Use `nix.pipeline.run` with `dryRun: true` to inspect planned steps before executing:
 
-All seven files are validated at load time, copied into the npm package, and exercised in integration tests. Some workflows still require their external files and CLIs to produce meaningful results.
+```json
+{ "pipeline": "new-project", "params": { "language": "nodejs", "projectName": "demo" }, "dryRun": true }
+```
+
+| Pipeline | Required parameters | Optional parameters | Steps (tools) |
+|----------|---------------------|---------------------|---------------|
+| `new-project` | `language` (`rust`, `python`, `nodejs`, `go`, `haskell`), `projectName` | `framework`, `template`, `useNixosModule` (default `false`) | `nix.flake.init` → `nix.devenv.generate` → `nix.devenv.validate` → `nix.build` |
+| `migrate-shell` | `shellPath`, `targetDir` | `template` | `nix.eval` → `nix.flake.init` → `nix.devenv.generate` |
+| `debug-build` | `buildPath`, `errorLog` | — | `nix.eval` (error/deps/nixpkgs) → `nix.knowledge.query` |
+| `optimize-closure` | `flakePath` | `targetSize` | `nix.eval` (closure/large packages/report) → `nix.knowledge.query` |
+| `ci-pipeline` | `projectName`, `language` | `systems` (default `["x86_64-linux", "aarch64-linux"]`) | `nix.eval` |
+| `update-flake` | `flakePath` | `inputs` (array) | `nix.flake.update` → `nix.flake.check` |
+| `generate-module` | `moduleType` (`nixos`, `home-manager`), `moduleName`, `outputDir` | — | `nix.nixos.module.gen` |
+
+Parameter errors report every missing, unknown, or invalid value in one response. All seven files are validated at load time, copied into the npm package, and exercised in integration tests. Some workflows still require their external files and CLIs to produce meaningful results; `optimize-closure`, for example, expects the referenced `pkgs/*.nix` files.
 
 ## Configuration
 
@@ -194,7 +250,7 @@ nix:
 knowledgeGraph:
   embeddingsModel: "nomic-embed-text-v1"
   vectorDb: "sqlite-vec" # Reserved; current backend is atomic JSON
-  graphDb: "kuzu" # Reserved; graph backend is a placeholder
+  graphDb: "sqlite" # Embedded graph backend; "kuzu" is retained only for config compatibility
   dataDir: "~/.cache/nix-super-skill"
 
 updater:

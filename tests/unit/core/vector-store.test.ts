@@ -144,6 +144,31 @@ describe("VectorStore", () => {
     expect(await store.count()).toBe(2);
   });
 
+  it("should serialize writes across two store instances", async () => {
+    const second = new VectorStore({ dataDir: tempDir, dimension: 768 });
+    const makeItem = (id: string): KnowledgeItem => ({
+      id,
+      type: "package",
+      title: id,
+      content: id,
+      source: "test",
+      score: 0,
+      metadata: { embedding: new Array(768).fill(0.1) },
+    });
+
+    await Promise.all([
+      store.upsert([makeItem("one")]),
+      second.upsert([makeItem("two")]),
+      store.upsert([makeItem("three")]),
+      second.upsert([makeItem("four")]),
+    ]);
+    second.close();
+
+    const reopened = new VectorStore({ dataDir: tempDir, dimension: 768 });
+    expect(await reopened.count()).toBe(4);
+    reopened.close();
+  });
+
   it("should delete items", async () => {
     const items: KnowledgeItem[] = [
       {
