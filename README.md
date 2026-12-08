@@ -25,7 +25,7 @@
 |------------|--------|
 | Nix eval/build/run/search and diagnostics | Implemented; integration tests run when Nix is available |
 | Flake and devenv tools | Implemented, with external CLI requirements |
-| Vector knowledge search | MVP with atomic JSON persistence across restarts |
+| Vector knowledge search | MVP with atomic JSON persistence, cross-process locking, and restart recovery |
 | Graph traversal | Implemented on embedded SQLite (`node:sqlite`); the npm `kuzu` package is deprecated |
 | Hybrid graph+vector ranking | Implemented with reciprocal rank fusion and explicit vector fallback |
 | YAML pipelines | Seven files loaded, validated, packaged, and exercised with mock tools |
