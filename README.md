@@ -92,15 +92,19 @@ npx nix-super-skill mcp
 
 ### Host integration status
 
-| Host | Discovery | MCP tools | Hooks / slash commands |
-|------|-----------|-----------|------------------------|
-| Generic MCP client | N/A | Validated with the official MCP SDK | N/A |
-| OpenCode | Project config resolved with `opencode debug config` | Validated by real agent tool calls | Not yet validated |
-| Codex | Validated with `codex mcp list` | Not yet validated | Not yet validated |
-| Claude Code | Server registration validated | Blocked in testing by directory trust | Not yet validated |
-| Gemini | Not yet tested | Not yet tested | Not yet tested |
+Status per host and layer. "Validated" means an executable check or a recorded agent session, not universal support. See the [host support and execution matrix](./docs/public/host-support.md) for evidence and the deterministic check.
 
-Native discovery and loading differ by host. MCP interoperability does not imply that every host automatically installs the skill, registers hooks, or exposes slash commands. In the tested OpenCode version, `opencode mcp list` did not display a project server even though `opencode debug config` resolved it.
+Layers: **discovery** (host finds the configuration), **instructions** (skill or instruction files loaded), **MCP** (server connection), **tools** (tool listing and invocation), **hooks / slash commands** (host-specific extensions).
+
+| Host | Discovery | Instructions | MCP | Tools | Hooks / slash commands |
+|------|-----------|--------------|-----|-------|------------------------|
+| Generic MCP client | N/A | N/A | Validated | Validated | N/A |
+| OpenCode | Validated | Not tested | Validated (agent session) | Validated (agent session) | Not tested |
+| Claude Code | Validated (registration) | Not tested | Blocked (directory trust) | Not tested | Not tested |
+| Codex | Validated | Not tested | Not tested | Not tested | N/A |
+| Gemini | Not tested | Not tested | Not tested | Not tested | Not tested |
+
+Native discovery and loading differ by host. MCP interoperability does not imply that every host automatically installs the skill, registers hooks, or exposes slash commands. In OpenCode v2.4.3, `opencode debug config` resolves a project MCP server while `opencode mcp list` has been inconsistent (`connected`, `pending`, `failed`, or not listed); treat `debug config` as authoritative for discovery.
 
 ### REST API
 
