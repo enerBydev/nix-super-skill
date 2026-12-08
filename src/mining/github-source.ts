@@ -1,8 +1,8 @@
-import { mkdir, rename, writeFile } from "node:fs/promises";
-import { dirname, extname, join } from "node:path";
+import { extname, join } from "node:path";
 import { validateSourceFile, validateSourcePath, validateSourceUrl } from "./allowlist.js";
 import { createDocument } from "./content.js";
 import { applySourceSync, diffSourceSync, loadSourceSync, saveSourceSync } from "./source-sync.js";
+import { writeJsonAtomic } from "./storage.js";
 import { IncomingSyncItem } from "./types.js";
 
 export interface GitHubRepositorySource {
@@ -65,13 +65,6 @@ function mimeType(path: string): string {
     default:
       return "text/plain";
   }
-}
-
-async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  const temporary = `${path}.${process.pid}.tmp`;
-  await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-  await rename(temporary, path);
 }
 
 export class GitHubSourceMiner {
