@@ -1,0 +1,154 @@
+# Host Support and Execution Matrix
+
+This page records what has actually been executed for each host, by layer. It is
+evidence, not a promise of universal native support.
+
+Layers:
+
+- **Discovery** — the host finds the integration configuration (MCP server entry,
+  skill, or extension).
+- **Instructions** — the host loads instruction files or a skill manifest so the
+  agent knows how to use the tools.
+- **MCP** — the host establishes the MCP connection with the server.
+- **Tools** — the host lists tools and invokes them.
+- **Hooks / slash commands** — host-specific lifecycle hooks or slash commands.
+
+## Status vocabulary
+
+| Status | Meaning |
+|--------|---------|
+| **Validated** | Executed with evidence: a deterministic check or a recorded agent session. |
+| **Blocked** | An attempt was made, but an external condition (trust, credentials, provider errors) prevented the layer from completing. |
+| **Not tested** | No attempt or no evidence yet. |
+| **N/A** | The layer does not apply to that host. |
+
+## Matrix
+
+| Host | Discovery | Instructions | MCP | Tools | Hooks / slash commands |
+|------|-----------|--------------|-----|-------|------------------------|
+| Generic MCP stdio client | N/A (manual stdio config) | N/A | Validated | Validated | N/A |
+| OpenCode | Validated | Not tested | Validated (agent session) | Validated (agent session) | Not tested |
+| Claude Code | Validated (registration) | Not tested | Blocked (directory trust) | Not tested | Not tested |
+| Codex | Validated | Not tested | Not tested | Not tested | N/A |
+| Gemini | Not tested | Not tested | Not tested | Not tested | Not tested |
+
+Tested on 2026-12-08 with Node.js v24.22.3, Nix 2.35.6, OpenCode v2.4.3,
+Claude Code 2.1.337, and codex-cli 0.167.2. The Gemini CLI was not installed.
+Versions matter: host behavior changes between releases.
+
+## Host details
+
+### Generic MCP stdio client
+
+The reference interoperability check uses the official MCP SDK client against the
+built server (`dist/cli.js mcp`) over real stdio. Observed:
+
+- `tools/list` returned 29 tools, including `nix.eval`, `nix.devenv.generate`,
+  and `nix.pipeline.list`.
+- `nix.eval` with `{ "expression": "1 + 1" }` returned the text `2`.
+- `nix.devenv.generate` with `{ "projectDir": <temp>, "language": "rust" }`
+  wrote `devenv.yaml`; reading the artifact back showed `version: 1` and a
+  `languages` section.
+- `nix.pipeline.list` returned 7 pipelines: `ci-pipeline`, `debug-build`,
+  `generate-module`, `migrate-shell`, `new-project`, `optimize-closure`,
+  `update-flake`.
+
+This validates the server side of MCP. It does not prove that every host exposes
+the same tools or follows the same lifecycle.
+
+### OpenCode
+
+Version: OpenCode v2.4.3.
+
+- **Discovery: validated.** In a project with an `opencode.json` MCP entry,
+  `opencode debug config` resolved the server, including its command array.
+- **Instructions: not tested.** The skill files
+  (`.opencode/skill/nix-super-skill/skill.yaml` and `USAGE.md`) are shipped, but
+  loading them through the OpenCode skill installer was not exercised.
+- **MCP and tools: validated by an agent session.** A real agent executed MCP
+  tools from this server. The deterministic script does not repeat this because
+  it would require an LLM call.
+- **Hooks / slash commands: not tested.** OpenCode hooks are declared in
+  `skill.yaml`, but they were not exercised through the host.
+
+`opencode mcp list` is not authoritative for discovery. With the same project
+configuration that `debug config` resolved, it has shown different results across
+runs and modes:
+
+- `✓ nix-super-skill connected` from the background service;
+- `No MCP servers configured` on a first run and with `--standalone`;
+- `pending` and `failed: Request timed out` in other runs.
+
+Use `opencode debug config` before concluding that MCP is unavailable.
+
+### Codex
+
+Version: codex-cli 0.167.2.
+
+- **Discovery: validated.** With an isolated `CODEX_HOME`,
+  `codex mcp add nix-super-skill -- node <path>/dist/cli.js mcp` wrote
+  `config.toml`, and `codex mcp list --json` returned the server with
+  `enabled: true` and a `stdio` transport.
+- **Instructions: not tested.** No `AGENTS.md` is shipped by this repository.
+- **MCP and tools: not tested.** No Codex connection or tool call was verified.
+- **Hooks / slash commands: N/A.** No Codex-specific hooks or slash commands are
+  shipped.
+
+### Claude Code
+
+Version: Claude Code 2.1.337.
+
+- **Discovery: validated as registration.**
+  `claude mcp add --scope project nix-super-skill -- node <path>/dist/cli.js mcp`
+  wrote the server to the project `.mcp.json`; `claude mcp get nix-super-skill`
+  reported `Scope: Project config`.
+- **Instructions: not tested.** Slash-command definitions exist in
+  `src/integrations/claudecode/slash-commands/`, but installing and loading them
+  in Claude Code was not verified.
+- **MCP: blocked.** In a directory that Claude Code has not trusted, the server
+  stays at `⏸ Pending approval (run claude to approve)` and is not
+  health-checked. `claude mcp list` also reports other user-scope servers as
+  `Not checked (folder not trusted)`.
+- **Tools: not tested.** Agent runs were blocked by provider model errors.
+- **Hooks / slash commands: not tested.**
+
+### Gemini
+
+The Gemini CLI was not installed (`gemini: command not found`), so no layer was
+tested. This repository ships no Gemini-specific integration; only the generic
+MCP server could apply in principle. Do not claim Gemini support without running
+the matrix on a machine where the CLI is available.
+
+## Repeatable check
+
+`scripts/check-host-matrix.mjs` (run with `npm run check:hosts`) performs the
+deterministic, no-LLM checks:
+
+- starts the built MCP server over stdio with the official SDK client and checks
+  `tools/list`, `nix.eval` (when Nix is available), the `devenv.yaml` artifact,
+  and the 7 pipelines;
+- resolves an OpenCode project MCP entry with `opencode debug config` and records
+  the `opencode mcp list` status as information only;
+- registers and discovers a Codex stdio server in an isolated `CODEX_HOME`;
+- registers a Claude Code project server in an isolated `HOME` and
+  `CLAUDE_CONFIG_DIR`, then records the health-check status;
+- skips host CLIs that are not installed;
+- never calls an LLM.
+
+```bash
+ONNXRUNTIME_NODE_INSTALL=skip npm ci
+npm run build
+npm run check:hosts
+```
+
+On the tested machine the summary was `8 passed, 0 failed, 1 skipped` (Gemini
+skipped). The script exits non-zero only when an executed deterministic check
+fails.
+
+## Not claimed
+
+- Universal native support in any host.
+- Codex tool execution.
+- Claude Code MCP health or tool execution.
+- Gemini discovery, MCP, tools, or hooks.
+- OpenCode skill loading, hooks, or slash commands.
