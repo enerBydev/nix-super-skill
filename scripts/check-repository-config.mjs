@@ -1,5 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import YAML from "yaml";
+import { validateCiTriggerWorkflows } from "./ci-trigger-policy.mjs";
+import { validateInstallScriptPolicy } from "./install-script-policy.mjs";
 import { validateChangelog, validateReleaseWorkflow } from "./release-policy.mjs";
 
 const errors = [];
@@ -41,9 +43,16 @@ for (const file of readdirSync(".github/workflows").filter((name) => name.endsWi
       if (action.startsWith("actions/setup-node@") && step.with?.["package-manager-cache"] !== false) {
         errors.push(`${file}:${jobName}.steps[${index}] must disable package-manager-cache`);
       }
+      if (action.startsWith("DeterminateSystems/nix-installer-action@") && step.with?.determinate !== false) {
+        errors.push(`${file}:${jobName}.steps[${index}] must use upstream Nix without FlakeHub login`);
+      }
     }
   }
 }
+
+const ciWorkflow = YAML.parse(readFileSync(".github/workflows/ci.yml", "utf8"));
+const prPolicyWorkflow = YAML.parse(readFileSync(".github/workflows/pr-policy.yml", "utf8"));
+errors.push(...validateCiTriggerWorkflows(ciWorkflow, prPolicyWorkflow));
 
 const vitestConfig = readFileSync("vitest.config.ts", "utf8");
 if (!vitestConfig.includes('include: ["src/**/*.ts", "scripts/*.mjs"]')) {
@@ -53,10 +62,22 @@ const packageManifest = JSON.parse(readFileSync("package.json", "utf8"));
 if (packageManifest.engines?.node !== ">=22.15.0 <25.0.0") {
   errors.push("Node engine range must match the tested Node 22/24 support contract");
 }
+errors.push(...validateInstallScriptPolicy(packageManifest));
+
+const skillManifest = YAML.parse(readFileSync(".opencode/skill/nix-super-skill/skill.yaml", "utf8"));
+if (skillManifest.version !== packageManifest.version) {
+  errors.push("Packaged skill.yaml version must match package.json");
+}
 
 const release = JSON.parse(readFileSync("release-please-config.json", "utf8"));
 if (!release["pull-request-title-pattern"] || release["pull-request-title"]) {
   errors.push("Release Please must use pull-request-title-pattern");
+}
+const skillExtraFile = release.packages?.["."]?.["extra-files"]?.find(
+  (entry) => entry.path === ".opencode/skill/nix-super-skill/skill.yaml"
+);
+if (skillExtraFile?.type !== "yaml" || skillExtraFile?.jsonpath !== "$.version") {
+  errors.push("Release Please must keep the packaged skill.yaml version synchronized");
 }
 
 const releaseWorkflow = YAML.parse(readFileSync(".github/workflows/release.yml", "utf8"));

@@ -77,9 +77,9 @@
     "@huggingface/transformers": "^4.3.2",
     "@modelcontextprotocol/sdk": "^1.0.0",
     "@opentelemetry/api": "^1.10.0",
-    "@opentelemetry/instrumentation-pino": "^0.71.0",
+    "@opentelemetry/instrumentation-pino": "^0.72.1",
     "@opentelemetry/resources": "^3.1.1",
-    "@opentelemetry/sdk-node": "^0.301.2",
+    "@opentelemetry/sdk-node": "^0.302.0",
     "@opentelemetry/semantic-conventions": "^1.45.0",
     "@prometheus-io/client": "^0.16.1",
     "ajv": "^8.20.0",
@@ -104,7 +104,9 @@
     "vitest": "5.1.2"
   },
   "allowScripts": {
-    "sharp@0.32.6": true
+    "esbuild@0.28.2": true,
+    "onnxruntime-node": false,
+    "protobufjs": false
   },
   "overrides": {
     "sharp": "0.35.6",

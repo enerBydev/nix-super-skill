@@ -1,6 +1,24 @@
 name: "nix-super-skill"
-version: "0.1.0"
+version: "0.2.2"
 description: "Active Nix knowledge pipeline for AI agents - flakes, devenv, NixOS, Home Manager"
+
+# Agent usage contract:
+# - This manifest is an inventory, not an argument schema. Use MCP tools/list for
+#   live descriptions and JSON schemas before constructing a tool call.
+# - Start read-only: nix.eval, nix.search, nix.option, nix.flake.show,
+#   nix.flake.check, nix.pipeline.list.
+# - Run nix.pipeline.run with dryRun: true before executing a pipeline. The seven
+#   packaged pipelines are ci-pipeline, debug-build, generate-module,
+#   migrate-shell, new-project, optimize-closure, and update-flake.
+# - Mutating operations (nix.nixos.*, nix.hm.switch, nix.devenv.up, nix.build,
+#   nix.run) require explicit user intent and a concrete target configuration.
+#   Never run them speculatively or against an unspecified host.
+# - Generated projects and files are written under the requested projectDir.
+#   Read the artifact back and validate it instead of trusting the tool's success flag.
+# - nix.knowledge.graph and hybrid graph/vector ranking are placeholders until a
+#   real Kuzu backend exists. Do not present vector-only results as hybrid.
+# - Full installation, configuration, tool, and limitation details are in the
+#   packaged README.md at the package root.
 author: "Nix Community"
 license: "MIT"
 repository: "https://github.com/enerBydev/nix-super-skill"

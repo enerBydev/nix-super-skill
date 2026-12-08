@@ -84,9 +84,12 @@ jobs:
       - name: Open back-merge PR
         run: |
           if [ -n "${SYNC_BRANCH:-}" ]; then
+            body_file="$RUNNER_TEMP/backmerge-pr-body.md"
+            SYNC_RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+              node scripts/backmerge-pr-body.mjs > "$body_file"
             gh pr create \
               --base develop \
               --head "$SYNC_BRANCH" \
               --title "chore: sync main into develop after $RELEASE_TAG" \
-              --body "Back-merge of \`main\` into \`develop\` after GitHub Release \`$RELEASE_TAG\`. Merge with a merge commit after required checks. Resolve conflicts in a local sync branch if this workflow cannot merge automatically."
+              --body-file "$body_file"
           fi

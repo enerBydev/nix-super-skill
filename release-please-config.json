@@ -20,7 +20,14 @@
   "packages": {
     ".": {
       "package-name": "nix-super-skill",
-      "changelog-path": "CHANGELOG.md"
+      "changelog-path": "CHANGELOG.md",
+      "extra-files": [
+        {
+          "type": "yaml",
+          "path": ".opencode/skill/nix-super-skill/skill.yaml",
+          "jsonpath": "$.version"
+        }
+      ]
     }
   }
 }
