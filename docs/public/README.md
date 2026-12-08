@@ -9,6 +9,7 @@ User-facing documentation for Nix Super Skill.
 - [Development and verification](./development.md)
 - [GitFlow and branch policy](./branching.md)
 - [Release process](./releases.md)
+- [Next release preparation](./release-preparation.md)
 - [Security model](./security.md)
 
 ## Internal documentation
