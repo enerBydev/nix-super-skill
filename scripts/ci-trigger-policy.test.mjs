@@ -6,7 +6,7 @@ function validCi() {
   return {
     on: { pull_request: { types: ["opened", "synchronize", "reopened"] } },
     concurrency: {
-      group: "ci-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.event.pull_request.head.ref || github.ref_name }}",
+      group: "ci-${{ github.event_name }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.event.pull_request.head.ref || github.ref_name }}",
       "cancel-in-progress": true,
     },
     jobs: { "lint-and-typecheck": {} },
@@ -53,7 +53,18 @@ test("rejects concurrency that can duplicate or cancel unrelated QA branches", (
   const ci = validCi();
   ci.concurrency = { group: "ci-${{ github.sha }}", "cancel-in-progress": false };
   const errors = validateCiTriggerWorkflows(ci, validPolicy());
+  assert.ok(errors.some((error) => error.includes("event_name")));
   assert.ok(errors.some((error) => error.includes("head.ref")));
   assert.ok(errors.some((error) => error.includes("ref_name")));
   assert.ok(errors.some((error) => error.includes("cancel superseded runs")));
+});
+
+test("rejects cross-event concurrency that can cancel a required push run", () => {
+  const ci = validCi();
+  ci.concurrency = {
+    group: "ci-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.event.pull_request.head.ref || github.ref_name }}",
+    "cancel-in-progress": true,
+  };
+  const errors = validateCiTriggerWorkflows(ci, validPolicy());
+  assert.ok(errors.some((error) => error.includes("event_name")));
 });
