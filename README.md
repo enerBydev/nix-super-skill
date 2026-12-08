@@ -31,7 +31,7 @@
 | YAML pipelines | Seven files loaded, validated, packaged, and exercised with mock tools |
 | Programmatic fallback pipelines | `new-project`, `migrate-shell`, `debug-build` for legacy callers |
 | Documentation/wiki index updater | Scheduled workflow publishes `vector-store.json` as an artifact |
-| nixpkgs/GitHub example updaters | Prototypes; not connected to the persistent index |
+| nixpkgs/GitHub source mining | Bounded miners wired into the updater scheduler and `update` CLI; the scheduled workflow still publishes docs/wiki only |
 | npm package and CLI | ESM package, exports, CLI, and clean-tarball smoke test in CI |
 | REST API | Loopback by default; bearer token required for non-loopback hosts |
 | Production readiness | Not claimed; broader source coverage and scale evaluation are pending |
@@ -116,6 +116,33 @@ NIX_SUPER_SKILL_AUTH_TOKEN="replace-with-a-secret" npx nix-super-skill rest --ho
 ```
 
 The API limits request bodies to 1 MiB and validates tool calls. Do not expose it publicly without also adding network-level controls.
+
+### Knowledge Updater CLI
+
+```bash
+npx nix-super-skill update --list          # print registered updater jobs
+npx nix-super-skill update --job nixpkgs-mining   # run one job once
+npx nix-super-skill update                 # start the cron scheduler
+```
+
+Source mining is opt-in through `updater.mining` in `~/.config/nix-super-skill/config.yaml`:
+
+```yaml
+updater:
+  githubToken: ghp_...
+  mining:
+    nixpkgs:
+      channel: nixos-unstable
+      revision: <nixpkgs-revision>
+      query: postgresql
+    github:
+      repositories:
+        - owner: NixOS
+          repo: nixpkgs
+          paths: [README.md]
+```
+
+Without a `mining` section no mining jobs are registered. Mining writes normalized documents under the data directory, where `EmbeddingRebuild` can ingest them.
 
 ## Architecture
 
