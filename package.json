@@ -1,6 +1,6 @@
 {
   "name": "nix-super-skill",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Active Nix knowledge pipeline for AI agents",
   "type": "module",
   "main": "./dist/index.js",
@@ -29,6 +29,7 @@
   "files": [
     "dist",
     ".opencode/skill/nix-super-skill/skill.yaml",
+    ".opencode/skill/nix-super-skill/USAGE.md",
     "README.md",
     "LICENSE"
   ],

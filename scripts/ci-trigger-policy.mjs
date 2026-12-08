@@ -26,6 +26,7 @@ export function validateCiTriggerWorkflows(ciWorkflow, prPolicyWorkflow) {
 
   const group = ciWorkflow.concurrency?.group ?? "";
   for (const expression of [
+    "github.event_name",
     "github.event.pull_request.head.sha",
     "github.event.pull_request.head.ref",
     "github.sha",
