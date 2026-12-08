@@ -27,11 +27,11 @@ Run `nix.pipeline.list` for the live names. Always start with `dryRun: true`:
 | `update-flake` | `flakePath` | `inputs` |
 | `generate-module` | `moduleType` (`nixos`, `home-manager`), `moduleName`, `outputDir` | — |
 
-Parameter validation reports every missing, unknown, or invalid value in one response.
+Parameter validation reports missing, unknown, or invalid values; correct every reported value and retry.
 
 ## Errors and recovery
 
-- A parameter error means nothing executed; fix all listed parameters and retry.
+- A parameter error means nothing executed; correct the reported values and retry. More than one validation round may be needed.
 - `NIX_NOT_FOUND` means the Nix binary is unavailable; do not fake a result.
 - A timeout is not success; inspect whether an artifact was partially written before retrying.
 - If the MCP server disconnects, restart the client/server and re-list tools before calling them.
@@ -46,4 +46,4 @@ Parameter validation reports every missing, unknown, or invalid value in one res
 
 ## Configuration
 
-Defaults live in `skill.yaml`. Runtime configuration can be provided through `~/.config/nix-super-skill/config.yaml` or environment variables documented in the package README.
+Runtime defaults are defined by the configuration schema in `src/core/config.ts` and summarized in the package README. `skill.yaml` is skill metadata, not the runtime default source. Configuration can be provided through `~/.config/nix-super-skill/config.yaml` or documented environment variables.

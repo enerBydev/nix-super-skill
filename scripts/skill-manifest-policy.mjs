@@ -1,8 +1,11 @@
 const usagePath = ".opencode/skill/nix-super-skill/USAGE.md";
 
-export function validateSkillManifest(skillManifest, packageManifest) {
+export function validateSkillManifest({ skillManifest, packageManifest, usageExists }) {
   const errors = [];
 
+  if (!usageExists) {
+    errors.push(`Packaged ${usagePath} must exist next to skill.yaml`);
+  }
   if (skillManifest.version !== packageManifest.version) {
     errors.push("Packaged skill.yaml version must match package.json");
   }

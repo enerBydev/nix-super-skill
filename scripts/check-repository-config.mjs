@@ -66,10 +66,11 @@ if (packageManifest.engines?.node !== ">=22.15.0 <25.0.0") {
 errors.push(...validateInstallScriptPolicy(packageManifest));
 
 const skillManifest = YAML.parse(readFileSync(".opencode/skill/nix-super-skill/skill.yaml", "utf8"));
-if (!existsSync(".opencode/skill/nix-super-skill/USAGE.md")) {
-  errors.push("Packaged USAGE.md must exist next to skill.yaml");
-}
-errors.push(...validateSkillManifest(skillManifest, packageManifest));
+errors.push(...validateSkillManifest({
+  skillManifest,
+  packageManifest,
+  usageExists: existsSync(".opencode/skill/nix-super-skill/USAGE.md"),
+}));
 
 const release = JSON.parse(readFileSync("release-please-config.json", "utf8"));
 if (!release["pull-request-title-pattern"] || release["pull-request-title"]) {
