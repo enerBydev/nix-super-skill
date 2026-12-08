@@ -5,6 +5,50 @@ All notable changes to the Nix Super Skill will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0](https://github.com/enerBydev/nix-super-skill/compare/v0.2.3...v0.3.0) (2026-12-08)
+
+
+### Features
+
+* add bounded GitHub source miner ([#65](https://github.com/enerBydev/nix-super-skill/issues/65)) ([dd58568](https://github.com/enerBydev/nix-super-skill/commit/dd58568077f5b1e21138d5d284fb58be900965f9))
+* add mining provenance and sync foundations ([#64](https://github.com/enerBydev/nix-super-skill/issues/64)) ([531b80f](https://github.com/enerBydev/nix-super-skill/commit/531b80f99af400be57f11057d03bd8d64ae75ab0))
+* add nixpkgs metadata source miner ([#69](https://github.com/enerBydev/nix-super-skill/issues/69)) ([2b6e9b4](https://github.com/enerBydev/nix-super-skill/commit/2b6e9b4430cf0e3354cd424ee8695fb8f90efeb0))
+* fuse graph and vector rankings ([#72](https://github.com/enerBydev/nix-super-skill/issues/72)) ([e851dab](https://github.com/enerBydev/nix-super-skill/commit/e851dab102eacb5b64d77142c4a1a15bc8841bb1))
+* implement embedded SQLite graph backend ([#71](https://github.com/enerBydev/nix-super-skill/issues/71)) ([7d95724](https://github.com/enerBydev/nix-super-skill/commit/7d957248133b3247fc535e65f32848beb856a7f4))
+* index mined documents with provenance ([#70](https://github.com/enerBydev/nix-super-skill/issues/70)) ([2b14f34](https://github.com/enerBydev/nix-super-skill/commit/2b14f343432dc49e23a18ad1fbc7a21dabf5b58a))
+* schedule source miners through updater registry and CLI ([#85](https://github.com/enerBydev/nix-super-skill/issues/85)) ([a3b0a1b](https://github.com/enerBydev/nix-super-skill/commit/a3b0a1baa7a7f630fb1a71c147424dca81452659))
+
+
+### Bug Fixes
+
+* lock vector store writes across processes ([#73](https://github.com/enerBydev/nix-super-skill/issues/73)) ([93fc480](https://github.com/enerBydev/nix-super-skill/commit/93fc4801eb6a517dd6cb93d09da561b86357394a))
+* use the verified npm CLI for trusted publishing ([#66](https://github.com/enerBydev/nix-super-skill/issues/66)) ([088758d](https://github.com/enerBydev/nix-super-skill/commit/088758d82d918c4ce67a800825c4b7aeaae4c664))
+
+
+### Documentation
+
+* document host execution matrix and add check script ([#82](https://github.com/enerBydev/nix-super-skill/issues/82)) ([0842841](https://github.com/enerBydev/nix-super-skill/commit/0842841bf3bbfdcd7cfdccf2a9c4b95e7c62b072)), closes [#77](https://github.com/enerBydev/nix-super-skill/issues/77)
+* document real host integration status ([#61](https://github.com/enerBydev/nix-super-skill/issues/61)) ([ae69b43](https://github.com/enerBydev/nix-super-skill/commit/ae69b43dbaf948d77d8932949c9501e028d474dd))
+* prepare next release checklist and changelog review ([#81](https://github.com/enerBydev/nix-super-skill/issues/81)) ([f8f638f](https://github.com/enerBydev/nix-super-skill/commit/f8f638fc71c436334d0fd57aa1c081c1034127b2))
+* update internal documentation pointer ([#74](https://github.com/enerBydev/nix-super-skill/issues/74)) ([ff4b964](https://github.com/enerBydev/nix-super-skill/commit/ff4b964460c667e823f1df5a1f8dee074507fbc4))
+
+
+### Tests
+
+* benchmark vector store scale limits and document migration trigger ([#79](https://github.com/enerBydev/nix-super-skill/issues/79)) ([#83](https://github.com/enerBydev/nix-super-skill/issues/83)) ([f577212](https://github.com/enerBydev/nix-super-skill/commit/f577212b28337c63e45a9e6b791b2a1dc62a6a67))
+* cover updater failure and recovery e2e ([#62](https://github.com/enerBydev/nix-super-skill/issues/62)) ([13a696a](https://github.com/enerBydev/nix-super-skill/commit/13a696a3170e2268df6be48a822619ab174f0900))
+* measure steady-state tool latency ([#75](https://github.com/enerBydev/nix-super-skill/issues/75)) ([7b655ac](https://github.com/enerBydev/nix-super-skill/commit/7b655ac5b20f91a19fea966f31f151c98a231250))
+
+
+### Maintenance
+
+* merge main into develop after v0.2.3 ([23108b3](https://github.com/enerBydev/nix-super-skill/commit/23108b363de600cd2bc38043e734860297dd4fcb))
+* merge main into develop after v0.2.3 npm fix ([6821f88](https://github.com/enerBydev/nix-super-skill/commit/6821f8830005056e73444688a1b2d4fc2c8026a1))
+* prepare 0.3.0 release ([103b67d](https://github.com/enerBydev/nix-super-skill/commit/103b67df2a69c02559c22012e67da9542b2def6c))
+* record TypeScript 7 readiness block ([#84](https://github.com/enerBydev/nix-super-skill/issues/84)) ([3312a29](https://github.com/enerBydev/nix-super-skill/commit/3312a29ce019d3cda2caf25af729769b2c4cbf80))
+* sync main into develop after npm Trusted Publishing fix ([cae5a0e](https://github.com/enerBydev/nix-super-skill/commit/cae5a0e32702a07ba9f91886fd7120b91ff516bc))
+* sync main into develop after v0.2.3 ([1f1c754](https://github.com/enerBydev/nix-super-skill/commit/1f1c7543e58cce55e1affb7c02d8623dc3bb9ab4))
+
 ## [0.2.3](https://github.com/enerBydev/nix-super-skill/compare/v0.2.2...v0.2.3) (2026-12-08)
 
 
