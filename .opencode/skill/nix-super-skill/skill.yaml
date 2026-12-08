@@ -62,7 +62,7 @@ config:
   nixpkgs_path: ~/.cache/nix-super-skill/nixpkgs
   embeddings_model: nomic-embed-text-v1
   vector_db: json
-  graph_db: placeholder
+  graph_db: sqlite
   auto_update: true
   update_interval: 24h (documentation/wiki only)
   nixpkgs_channels:
