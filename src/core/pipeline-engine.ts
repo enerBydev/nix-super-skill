@@ -393,29 +393,41 @@ export class PipelineEngine {
     provided: Record<string, unknown>
   ): { params: Record<string, unknown> } | { error: string } {
     const params = { ...provided };
-    for (const name of Object.keys(provided)) {
-      if (!Object.hasOwn(pipeline.params, name)) return { error: `Unknown parameter: ${name}` };
+    const errors: string[] = [];
+    const unknown = Object.keys(provided).filter((name) => !Object.hasOwn(pipeline.params, name));
+    if (unknown.length > 0) {
+      errors.push(`Unknown parameter${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}`);
     }
 
+    const missing: string[] = [];
     for (const [name, spec] of Object.entries(pipeline.params)) {
       if (params[name] === undefined && Object.hasOwn(spec, "default")) {
         params[name] = spec.default;
       }
       if (spec.required && params[name] === undefined) {
-        return { error: `Missing required parameter: ${name}` };
+        missing.push(name);
+        continue;
       }
       if (params[name] === undefined) continue;
 
       const value = params[name];
-      if (!matchesPipelineType(value, spec.type)) return { error: `Parameter ${name} must be ${spec.type}` };
+      if (!matchesPipelineType(value, spec.type)) {
+        errors.push(`Parameter ${name} must be ${spec.type}`);
+        continue;
+      }
       if (spec.enum && !spec.enum.some((allowed) => Object.is(allowed, value))) {
-        return { error: `Parameter ${name} must be one of: ${spec.enum.join(", ")}` };
+        errors.push(`Parameter ${name} must be one of: ${spec.enum.join(", ")}`);
+        continue;
       }
       if (spec.type === "array" && Array.isArray(value) && spec.items && !value.every((item) => matchesPipelineType(item, spec.items!.type))) {
-        return { error: `Every item in ${name} must be ${spec.items.type}` };
+        errors.push(`Every item in ${name} must be ${spec.items.type}`);
       }
     }
-    return { params };
+    if (missing.length > 0) {
+      errors.unshift(`Missing required parameter${missing.length > 1 ? "s" : ""}: ${missing.join(", ")}`);
+    }
+
+    return errors.length > 0 ? { error: errors.join("; ") } : { params };
   }
 
   private interpolateParams(
