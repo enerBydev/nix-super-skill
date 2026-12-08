@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import YAML from "yaml";
 import { validateCiTriggerWorkflows } from "./ci-trigger-policy.mjs";
+import { validateInstallScriptPolicy } from "./install-script-policy.mjs";
 import { validateChangelog, validateReleaseWorkflow } from "./release-policy.mjs";
 
 const errors = [];
@@ -61,15 +62,7 @@ const packageManifest = JSON.parse(readFileSync("package.json", "utf8"));
 if (packageManifest.engines?.node !== ">=22.15.0 <25.0.0") {
   errors.push("Node engine range must match the tested Node 22/24 support contract");
 }
-const reviewedInstallScripts = { "esbuild@0.28.2": true, "onnxruntime-node": false, "protobufjs": false };
-for (const [name, allowed] of Object.entries(reviewedInstallScripts)) {
-  if (packageManifest.allowScripts?.[name] !== allowed) {
-    errors.push(`allowScripts must record the reviewed policy for ${name}=${allowed}`);
-  }
-}
-if (Object.keys(packageManifest.allowScripts ?? {}).some((name) => name.startsWith("sharp@"))) {
-  errors.push("allowScripts must not retain a stale sharp entry");
-}
+errors.push(...validateInstallScriptPolicy(packageManifest));
 
 const skillManifest = YAML.parse(readFileSync(".opencode/skill/nix-super-skill/skill.yaml", "utf8"));
 if (skillManifest.version !== packageManifest.version) {
