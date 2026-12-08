@@ -67,7 +67,22 @@ test("rejects a local npm CLI install whose bin directory is not on PATH", () =>
 
 test("rejects publishing without verifying the npm CLI version", () => {
   const errors = validateReleaseWorkflow(workflow({ npmVersionRun: "echo skipping" }));
-  assert.match(errors[0], /verify the Trusted Publishing npm CLI version/);
+  assert.match(errors[0], /compare the Trusted Publishing npm CLI version/);
+});
+
+test("rejects a mere textual mention of the npm CLI version", () => {
+  const errors = validateReleaseWorkflow(workflow({ npmVersionRun: "echo npm --version 11.21.3" }));
+  assert.match(errors[0], /compare the Trusted Publishing npm CLI version/);
+});
+
+test("rejects verification that runs after publication", () => {
+  const release = workflow();
+  const steps = release.jobs.publish.steps;
+  const verification = steps.findIndex((step) => step.name === "Verify npm CLI for Trusted Publishing");
+  const [moved] = steps.splice(verification, 1);
+  steps.push(moved);
+  const errors = validateReleaseWorkflow(release);
+  assert.match(errors[0], /install, verify, and only then publish/);
 });
 
 test("rejects an npm readback window shorter than 15 minutes", () => {

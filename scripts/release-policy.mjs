@@ -31,8 +31,19 @@ export function validateReleaseWorkflow(workflow) {
 
   const npmVerification = steps.find((step) => step.name === "Verify npm CLI for Trusted Publishing");
   const npmVerificationScript = npmVerification?.run ?? "";
-  if (!npmVerificationScript.includes("npm --version") || !npmVerificationScript.includes("11.21.3")) {
-    errors.push("release workflow must verify the Trusted Publishing npm CLI version before publishing");
+  const comparesVersion = /npm --version/.test(npmVerificationScript)
+    && /(?:!=|==|=|-ne|-eq)[^\n]*11\.21\.3|11\.21\.3[^\n]*(?:!=|==|=|-ne|-eq)/.test(npmVerificationScript)
+    && (/exit 1/.test(npmVerificationScript) || /\btest\b/.test(npmVerificationScript))
+    && !/echo[^\n]*npm --version/.test(npmVerificationScript);
+  if (!comparesVersion) {
+    errors.push("release workflow must compare the Trusted Publishing npm CLI version and fail on a mismatch");
+  }
+
+  const installIndex = steps.findIndex((step) => step.name === "Install npm CLI for Trusted Publishing");
+  const npmVerificationIndex = steps.findIndex((step) => step.name === "Verify npm CLI for Trusted Publishing");
+  const publishIndex = steps.findIndex((step) => step.name === "Publish to npm with provenance");
+  if (!(installIndex < npmVerificationIndex && npmVerificationIndex < publishIndex)) {
+    errors.push("release workflow must install, verify, and only then publish with npm");
   }
 
   const verification = steps.find((step) => step.name === "Verify expected npm version");
