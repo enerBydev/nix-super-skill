@@ -86,8 +86,17 @@ jobs:
       - name: Install npm CLI for Trusted Publishing
         if: steps.publication.outputs.enabled == 'true'
         run: | # zizmor: ignore[adhoc-packages] exact npm CLI version required for Trusted Publishing.
-          npm install --prefix "$RUNNER_TEMP/npm-cli" npm@11.21.3
+          npm install --prefix "$RUNNER_TEMP/npm-cli" --global npm@11.21.3
           echo "$RUNNER_TEMP/npm-cli/bin" >> "$GITHUB_PATH"
+
+      - name: Verify npm CLI for Trusted Publishing
+        if: steps.publication.outputs.enabled == 'true'
+        run: |
+          installed="$(npm --version)"
+          if [ "$installed" != "11.21.3" ]; then
+            echo "Trusted Publishing requires npm 11.21.3, found $installed"
+            exit 1
+          fi
 
       - name: Publish to npm with provenance
         if: steps.publication.outputs.enabled == 'true'
