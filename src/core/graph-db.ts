@@ -3,10 +3,12 @@
 // Kuzu's npm package is deprecated and unmaintained, so this backend implements
 // the graph contract with SQLite tables, indexes, recursive CTEs, and bounded
 // traversal. Raw Cypher is intentionally not emulated; callers use typed methods.
+// The legacy query() entry point is deprecated and throws instead of returning [].
 
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { GraphQueryUnsupportedError } from "./errors.js";
 import { getLogger } from "./logger.js";
 import { withSpan } from "./tracing.js";
 
@@ -138,14 +140,15 @@ export class GraphDB {
     return row?.id ?? null;
   }
 
-  async query(_cypher: string, _params: Record<string, unknown> = {}): Promise<unknown[]> {
+  /**
+   * @deprecated Raw Cypher is not supported by the SQLite graph backend.
+   * Use `expand`, `findExamples`, or `traceOption` instead. This method will
+   * be removed in a future release.
+   * @throws {GraphQueryUnsupportedError} Always; raw Cypher is never executed.
+   */
+  async query(_cypher: string, _params: Record<string, unknown> = {}): Promise<never> {
     return withSpan("graph.query", async (_span) => {
-      if (!this.isAvailable()) {
-        logger.warn("Graph DB not initialized");
-        return [];
-      }
-      logger.warn("Raw Cypher is not supported by the SQLite graph backend; use typed graph methods");
-      return [];
+      throw new GraphQueryUnsupportedError();
     });
   }
 

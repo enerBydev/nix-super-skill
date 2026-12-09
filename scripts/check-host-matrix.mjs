@@ -2,7 +2,7 @@
 // Deterministic host execution checks for the documented support matrix.
 // No LLM calls: only CLI discovery, configuration resolution, and MCP protocol calls.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -189,6 +189,124 @@ async function checkOpenCode() {
   }
 }
 
+// Drives the Codex app-server JSON-RPC protocol (newline-delimited JSON over
+// stdio) to connect to the configured MCP server and call its tools. This is
+// Codex's own client path, not a model turn, so it needs no LLM.
+async function checkCodexAppServer(codexHome) {
+  const host = "Codex";
+  const child = spawn("codex", ["app-server"], {
+    env: { ...process.env, CODEX_HOME: codexHome },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let buffer = "";
+  let stderr = "";
+  let nextId = 1;
+  const pending = new Map();
+  child.stderr.on("data", (chunk) => (stderr += chunk));
+  child.stdin.on("error", () => {});
+  child.on("error", () => {});
+
+  const lines = (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      let message;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      const entry = message.id !== undefined ? pending.get(message.id) : undefined;
+      if (!entry) continue;
+      pending.delete(message.id);
+      if (message.error) entry.reject(new Error(JSON.stringify(message.error)));
+      else entry.resolve(message.result);
+    }
+  };
+  child.stdout.on("data", (chunk) => lines(chunk.toString()));
+
+  const request = (method, params) => {
+    const id = nextId++;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+    });
+  };
+  const notify = (method, params) => {
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`);
+  };
+
+  let timeout;
+  try {
+    await Promise.race([
+      (async () => {
+        await request("initialize", {
+          clientInfo: { name: "nix-super-skill-host-check", version: "1.0.0" },
+          capabilities: {},
+        });
+        notify("initialized", {});
+        const thread = await request("thread/start", { cwd: root, approvalPolicy: "never", ephemeral: true });
+        const threadId = thread.thread.id;
+        const status = await request("mcpServerStatus/list", { detail: "full", serverName: "nix-super-skill", threadId });
+        const server = (status.data ?? []).find((entry) => entry.name === "nix-super-skill");
+        if (!server || server.runtimeStatus !== "connected") {
+          throw new Error(`MCP server status was ${JSON.stringify(server?.runtimeStatus ?? "missing")}, expected connected`);
+        }
+        const toolNames = Object.keys(server.tools ?? {});
+        for (const required of ["nix.eval", "nix.devenv.generate", "nix.pipeline.list"]) {
+          if (!toolNames.includes(required)) throw new Error(`tools/list is missing ${required}`);
+        }
+        report(host, "MCP", "PASS", `codex app-server connected and listed ${toolNames.length} tools`);
+
+        try {
+          const text = (result) =>
+            (result.content ?? []).filter((item) => item.type === "text").map((item) => item.text).join("\n");
+          const pipelines = JSON.parse(
+            text(
+              await request("mcpServer/tool/call", {
+                server: "nix-super-skill",
+                threadId,
+                tool: "nix.pipeline.list",
+                arguments: {},
+              })
+            )
+          ).pipelines ?? [];
+          if (pipelines.length === 7) report(host, "tools", "PASS", "mcpServer/tool/call nix.pipeline.list returned 7 pipelines");
+          else report(host, "tools", "FAIL", `mcpServer/tool/call nix.pipeline.list returned ${pipelines.length} pipelines`);
+
+          if (commandExists("nix")) {
+            const evaluated = text(
+              await request("mcpServer/tool/call", {
+                server: "nix-super-skill",
+                threadId,
+                tool: "nix.eval",
+                arguments: { expression: "1 + 1" },
+              })
+            );
+            if (evaluated === "2") report(host, "tools", "PASS", 'mcpServer/tool/call nix.eval("1 + 1") returned 2');
+            else report(host, "tools", "FAIL", `mcpServer/tool/call nix.eval("1 + 1") returned ${JSON.stringify(evaluated)}`);
+          } else {
+            report(host, "tools", "SKIP", "nix binary not found; nix.eval not exercised through Codex");
+          }
+        } catch (error) {
+          report(host, "tools", "FAIL", error instanceof Error ? error.message : String(error));
+        }
+      })(),
+      new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error("codex app-server timed out")), 90_000);
+      }),
+    ]);
+  } catch (error) {
+    report(host, "MCP", "FAIL", `${error instanceof Error ? error.message : String(error)}${stderr ? `; stderr: ${stderr.trim().slice(0, 300)}` : ""}`);
+  } finally {
+    clearTimeout(timeout);
+    child.kill();
+  }
+}
+
 async function checkCodex() {
   const host = "Codex";
   if (!commandExists("codex")) {
@@ -215,7 +333,9 @@ async function checkCodex() {
       report(host, "discovery", "PASS", `codex mcp list discovered the stdio server (${version})`);
     } else {
       report(host, "discovery", "FAIL", "codex mcp list did not return the configured stdio server");
+      return;
     }
+    await checkCodexAppServer(codexHome);
   } finally {
     await rm(codexHome, { recursive: true, force: true });
   }
