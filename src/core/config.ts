@@ -23,6 +23,9 @@ export const KnowledgeGraphConfigSchema = z.object({
   chunkOverlap: z.number().int().nonnegative().default(50),
   topK: z.number().int().positive().default(10),
   graphDepth: z.number().int().positive().default(2),
+  // Minimum cosine similarity for vector search hits. Default matches the
+  // historical hard-coded 0.1 cutoff; -1 disables the cutoff.
+  minScore: z.number().min(-1).max(1).default(0.1),
 }).superRefine((config, context) => {
   if (config.chunkOverlap >= config.chunkSize) {
     context.addIssue({
@@ -62,7 +65,6 @@ export const MiningConfigSchema = z.object({
 export const UpdaterConfigSchema = z.object({
   autoUpdate: z.boolean().default(true),
   updateInterval: z.string().default("24h"),
-  nixpkgsChannels: z.array(z.string()).default(["nixos-unstable", "nixos-24.11"]),
   githubToken: z.string().optional(),
   mining: MiningConfigSchema.optional(),
 });
@@ -158,6 +160,7 @@ function environmentConfig(env: NodeJS.ProcessEnv): RawConfig {
   assign(config.knowledgeGraph, "embeddingsModel", "NIX_SUPER_SKILL_EMBEDDINGS_MODEL");
   assign(config.knowledgeGraph, "chunkSize", "NIX_SUPER_SKILL_CHUNK_SIZE", (value) => parseNumber("NIX_SUPER_SKILL_CHUNK_SIZE", value));
   assign(config.knowledgeGraph, "chunkOverlap", "NIX_SUPER_SKILL_CHUNK_OVERLAP", (value) => parseNumber("NIX_SUPER_SKILL_CHUNK_OVERLAP", value));
+  assign(config.knowledgeGraph, "minScore", "NIX_SUPER_SKILL_MIN_SCORE", (value) => parseNumber("NIX_SUPER_SKILL_MIN_SCORE", value));
   assign(config.updater, "autoUpdate", "NIX_SUPER_SKILL_AUTO_UPDATE", (value) => parseBoolean("NIX_SUPER_SKILL_AUTO_UPDATE", value));
   assign(config.updater, "updateInterval", "NIX_SUPER_SKILL_UPDATE_INTERVAL");
   assign(config.updater, "githubToken", "NIX_SUPER_SKILL_GITHUB_TOKEN");

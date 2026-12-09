@@ -41,6 +41,8 @@ updater:
 
     expect(output.some((line) => line.startsWith("nixpkgs-mining\t"))).toBe(true);
     expect(output.some((line) => line.startsWith("embedding-rebuild\t"))).toBe(true);
+    expect(output.some((line) => line.startsWith("nixpkgs-sync\t"))).toBe(false);
+    expect(output.some((line) => line.startsWith("github-examples\t"))).toBe(false);
   });
 
   it("runs a configured mining job and reports unknown jobs", async () => {

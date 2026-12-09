@@ -15,7 +15,7 @@ export function createKnowledgeQueryTool(knowledgeGraph: KnowledgeGraph): Tool {
         question: { type: "string", description: "Natural language question about Nix/NixOS/devenv" },
         type: { type: "string", enum: ["option", "package", "module", "example", "pattern"], description: "Filter by knowledge type" },
         context: { type: "object", description: "Additional context (language, framework, etc.)" },
-        limit: { type: "number", default: 10, description: "Maximum results" },
+        limit: { type: "number", description: "Maximum results (defaults to the configured topK)" },
       },
       required: ["question"],
       additionalProperties: false,

@@ -28,7 +28,7 @@ describe("Config", () => {
     const validConfig = {
       nix: { nixBinary: "nix", experimentalFeatures: ["flakes"], sandbox: true, maxBuildTime: 300000 },
       knowledgeGraph: { embeddingsModel: "nomic-embed-text-v1", vectorDb: "sqlite-vec", graphDb: "kuzu", dataDir: "~/.cache", chunkSize: 512, chunkOverlap: 50, topK: 10, graphDepth: 2 },
-      updater: { autoUpdate: true, updateInterval: "24h", nixpkgsChannels: ["nixos-unstable"] },
+      updater: { autoUpdate: true, updateInterval: "24h" },
       cache: { ttl: "7d", maxSize: "2GB" },
       logging: { level: "info", prettyPrint: false },
     };
@@ -40,7 +40,7 @@ describe("Config", () => {
     const invalidConfig = {
       nix: { nixBinary: "nix", experimentalFeatures: ["flakes"], sandbox: true, maxBuildTime: -1 },
       knowledgeGraph: { embeddingsModel: "nomic-embed-text-v1", vectorDb: "sqlite-vec", graphDb: "kuzu", dataDir: "~/.cache", chunkSize: 512, chunkOverlap: 50, topK: 10, graphDepth: 2 },
-      updater: { autoUpdate: true, updateInterval: "24h", nixpkgsChannels: ["nixos-unstable"] },
+      updater: { autoUpdate: true, updateInterval: "24h" },
       cache: { ttl: "7d", maxSize: "2GB" },
       logging: { level: "info", prettyPrint: false },
     };
@@ -60,6 +60,8 @@ knowledgeGraph:
   dataDir: ~/nix-data
   chunkSize: 100
   chunkOverlap: 20
+  topK: 5
+  graphDepth: 3
 updater:
   githubToken: file-token
 logging:
@@ -79,6 +81,8 @@ logging:
     expect(config.nix.maxBuildTime).toBe(2000);
     expect(config.nix.experimentalFeatures).toEqual(["flakes"]);
     expect(config.knowledgeGraph.dataDir).toBe(resolve(homedir(), "nix-data"));
+    expect(config.knowledgeGraph.topK).toBe(5);
+    expect(config.knowledgeGraph.graphDepth).toBe(3);
     expect(config.updater.githubToken).toBe("environment-token");
     expect(config.logging.level).toBe("warn");
   });
@@ -102,6 +106,27 @@ logging:
   it("rejects chunk overlap greater than or equal to chunk size", () => {
     const result = KnowledgeGraphConfigSchema.safeParse({ chunkSize: 100, chunkOverlap: 100 });
     expect(result.success).toBe(false);
+  });
+
+  it("defaults minScore to the historical 0.1 cutoff", () => {
+    expect(KnowledgeGraphConfigSchema.parse({}).minScore).toBe(0.1);
+    expect(loadConfig({ env: {} }).knowledgeGraph.minScore).toBe(0.1);
+  });
+
+  it("accepts minScore in -1..1 and rejects values outside it", () => {
+    for (const minScore of [-1, 0, 0.25, 1]) {
+      expect(KnowledgeGraphConfigSchema.safeParse({ minScore }).success).toBe(true);
+    }
+    for (const minScore of [-1.01, 1.01, Number.NaN]) {
+      expect(KnowledgeGraphConfigSchema.safeParse({ minScore }).success).toBe(false);
+    }
+  });
+
+  it("reads minScore from the environment", async () => {
+    const configPath = join(tempDir, "config.yaml");
+    await writeFile(configPath, "");
+    const config = loadConfig({ configPath, env: { NIX_SUPER_SKILL_MIN_SCORE: "0.25" } });
+    expect(config.knowledgeGraph.minScore).toBe(0.25);
   });
 
   it("reports invalid YAML with its path", async () => {

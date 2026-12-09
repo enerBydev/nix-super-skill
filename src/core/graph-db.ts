@@ -13,6 +13,8 @@ import { withSpan } from "./tracing.js";
 const logger = getLogger();
 const identifier = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+export const MAX_GRAPH_DEPTH = 4;
+
 export interface GraphDBConfig {
   dataDir: string;
 }
@@ -199,7 +201,7 @@ export class GraphDB {
       const ids = nodeIds.filter((id) => typeof id === "string" && id.length > 0).slice(0, 100);
       if (ids.length === 0) return [];
 
-      const depth = Math.max(1, Math.min(options.depth ?? 2, 4));
+      const depth = Math.max(1, Math.min(options.depth ?? 2, MAX_GRAPH_DEPTH));
       const relations = (options.relations ?? []).filter((relation) => identifier.test(relation)).slice(0, 20);
       const placeholders = ids.map(() => "?").join(", ");
       const relationClause = relations.length > 0
