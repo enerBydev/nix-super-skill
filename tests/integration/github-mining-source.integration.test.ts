@@ -184,11 +184,12 @@ describe("GitHubSourceMiner against a controlled HTTP service", () => {
 
     const state = await loadSourceSync(join(cacheDir, "github", "o", "r", "source-sync.json"));
     const items = Object.values(state?.items ?? {});
-    // The failed path keeps its prior entry, and the successfully updated document gets a new
-    // content-addressed entry without tombstoning the old version during a partial run.
+    // Identity is stable per path: the updated path refreshes in place to revision2,
+    // the failed path keeps revision1, and neither is tombstoned on a partial run.
+    expect(items).toHaveLength(2);
     expect(items.every((item) => !item.removedAt)).toBe(true);
     expect(items.filter((item) => item.revision === "revision2")).toHaveLength(1);
-    expect(items.filter((item) => item.revision === "revision1")).toHaveLength(2);
+    expect(items.filter((item) => item.revision === "revision1")).toHaveLength(1);
   });
 
   it("preserves prior items when every content request fails", async () => {
