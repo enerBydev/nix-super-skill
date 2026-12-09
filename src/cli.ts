@@ -119,6 +119,9 @@ async function runUpdateCommand(args: string[]): Promise<void> {
     chunkSize: config.knowledgeGraph.chunkSize,
     chunkOverlap: config.knowledgeGraph.chunkOverlap,
     batchSize: 32,
+  }, {
+    topK: config.knowledgeGraph.topK,
+    graphDepth: config.knowledgeGraph.graphDepth,
   });
   const registry = new UpdaterRegistry(buildUpdaterConfig(config), knowledgeGraph);
 

@@ -48,6 +48,9 @@ export async function createOpenCodeSkill(): Promise<OpenCodeSkillContext> {
     chunkSize: config.knowledgeGraph.chunkSize,
     chunkOverlap: config.knowledgeGraph.chunkOverlap,
     batchSize: 32,
+  }, {
+    topK: config.knowledgeGraph.topK,
+    graphDepth: config.knowledgeGraph.graphDepth,
   });
   const pipelineEngine = new PipelineEngine(undefined, []);
   await pipelineEngine.loadPipelines();

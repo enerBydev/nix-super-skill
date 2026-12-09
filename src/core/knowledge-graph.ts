@@ -1,7 +1,7 @@
 // Hybrid RAG: Vector search + Graph expansion + Ranking
 
 import { VectorStore } from "./vector-store.js";
-import { GraphDB, GraphNode } from "./graph-db.js";
+import { GraphDB, GraphNode, MAX_GRAPH_DEPTH } from "./graph-db.js";
 import { reciprocalRankFusion } from "./hybrid-ranking.js";
 import { getEmbedder, embedKnowledgeItems, EmbeddingConfig } from "./embedding-pipeline.js";
 import { KnowledgeItem, KnowledgeResult, KnowledgeQueryOptions, KnowledgeGraphOptions, ToolResult, successResult, errorResult } from "./types.js";
@@ -11,15 +11,32 @@ import { knowledgeQueryDuration } from "./metrics.js";
 
 const logger = getLogger();
 
+const DEFAULT_TOP_K = 10;
+const DEFAULT_GRAPH_DEPTH = 2;
+
+export interface KnowledgeGraphQueryDefaults {
+  topK?: number;
+  graphDepth?: number;
+}
+
 export class KnowledgeGraph {
   private vectorStore: VectorStore;
   private graphDb: GraphDB;
   private embeddingConfig: EmbeddingConfig;
+  private topK: number;
+  private graphDepth: number;
 
-  constructor(vectorStore: VectorStore, graphDb: GraphDB, embeddingConfig: EmbeddingConfig) {
+  constructor(
+    vectorStore: VectorStore,
+    graphDb: GraphDB,
+    embeddingConfig: EmbeddingConfig,
+    queryDefaults: KnowledgeGraphQueryDefaults = {}
+  ) {
     this.vectorStore = vectorStore;
     this.graphDb = graphDb;
     this.embeddingConfig = embeddingConfig;
+    this.topK = queryDefaults.topK ?? DEFAULT_TOP_K;
+    this.graphDepth = Math.max(1, Math.min(queryDefaults.graphDepth ?? DEFAULT_GRAPH_DEPTH, MAX_GRAPH_DEPTH));
   }
 
   async query(options: KnowledgeQueryOptions): Promise<ToolResult<KnowledgeResult>> {
@@ -33,8 +50,9 @@ export class KnowledgeGraph {
         const queryEmbedding = Array.from(output.data) as number[];
 
         // 2. Vector search
+        const limit = options.limit ?? this.topK;
         const vectorResults = await this.vectorStore.search(queryEmbedding, {
-          k: options.limit ?? 10,
+          k: limit,
           filter: { type: options.type },
         });
 
@@ -44,13 +62,13 @@ export class KnowledgeGraph {
 
         if (nodeIds.length > 0) {
           graphContext = await this.graphDb.expand(nodeIds, {
-            depth: 2,
+            depth: this.graphDepth,
             relations: ["CONFIGURES", "DEPENDS_ON", "EXAMPLE_OF", "OVERRIDES"],
           });
         }
 
         // 4. Fuse vector and graph candidates with reciprocal rank fusion.
-        const ranked = reciprocalRankFusion(vectorResults, graphContext, { limit: options.limit ?? 10 });
+        const ranked = reciprocalRankFusion(vectorResults, graphContext, { limit });
         const degradedReason = !this.graphDb.isAvailable()
           ? "graph_unavailable"
           : graphContext.length === 0 ? "no_graph_matches" : undefined;

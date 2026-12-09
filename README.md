@@ -254,6 +254,8 @@ knowledgeGraph:
   vectorDb: "sqlite-vec" # Reserved; current backend is atomic JSON
   graphDb: "sqlite" # Embedded graph backend; "kuzu" is retained only for config compatibility
   dataDir: "~/.cache/nix-super-skill"
+  topK: 10 # Default result limit for knowledge queries
+  graphDepth: 2 # Default graph expansion depth for knowledge queries (capped at 4)
 
 updater:
   autoUpdate: true
