@@ -7,7 +7,7 @@ import { KnowledgeGraph } from "../../../src/core/knowledge-graph.js";
 import { VectorStore } from "../../../src/core/vector-store.js";
 import { UpdaterConfig, UpdaterRegistry } from "../../../src/updaters/index.js";
 import { scheduler } from "../../../src/updaters/scheduler.js";
-import { NIXPKGS_MINING_JOB } from "../../../src/updaters/source-mining.js";
+import { GITHUB_MINING_JOB, NIXPKGS_MINING_JOB } from "../../../src/updaters/source-mining.js";
 
 let cacheDir: string;
 let vectorStore: VectorStore;
@@ -26,10 +26,8 @@ const packages = {
 
 function config(mining?: UpdaterConfig["mining"]): UpdaterConfig {
   return {
-    nixpkgs: { channels: [] },
     docs: { sources: [] },
     wiki: { url: "http://127.0.0.1:1/w", pages: [] },
-    github: {},
     cacheDir,
     embeddings: { batchSize: 32 },
     mining,
@@ -79,6 +77,14 @@ describe("UpdaterRegistry source mining", () => {
     const registry = new UpdaterRegistry(config(), knowledgeGraph);
     registry.initialize();
     expect(scheduler.getJobStatus(NIXPKGS_MINING_JOB)).toBeUndefined();
+    expect(scheduler.getJobStatus(GITHUB_MINING_JOB)).toBeUndefined();
+  });
+
+  it("does not register the removed legacy nixpkgs and GitHub jobs", () => {
+    const registry = new UpdaterRegistry(config(), knowledgeGraph);
+    registry.initialize();
+    expect(scheduler.getJobStatus("nixpkgs-sync")).toBeUndefined();
+    expect(scheduler.getJobStatus("github-examples")).toBeUndefined();
   });
 
   it("rejects unknown job names through the scheduler", async () => {

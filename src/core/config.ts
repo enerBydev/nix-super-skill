@@ -62,7 +62,6 @@ export const MiningConfigSchema = z.object({
 export const UpdaterConfigSchema = z.object({
   autoUpdate: z.boolean().default(true),
   updateInterval: z.string().default("24h"),
-  nixpkgsChannels: z.array(z.string()).default(["nixos-unstable", "nixos-24.11"]),
   githubToken: z.string().optional(),
   mining: MiningConfigSchema.optional(),
 });

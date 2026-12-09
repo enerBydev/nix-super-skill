@@ -1,9 +1,7 @@
 // Updater Registry - Orchestrates all auto-updaters
 
-import { NixpkgsSync } from "./nixpkgs-sync.js";
 import { DocsSync, DEFAULT_DOC_SOURCES } from "./docs-sync.js";
 import { WikiSync, DEFAULT_WIKI_URL } from "./wiki-sync.js";
-import { GitHubExamplesMiner } from "./github-examples.js";
 import { EmbeddingRebuild } from "./embedding-rebuild.js";
 import { SourceMiningConfig, SourceMiningUpdater } from "./source-mining.js";
 import { join } from "path";
@@ -15,19 +13,12 @@ import { getLogger } from "../core/logger.js";
 const logger = getLogger();
 
 export interface UpdaterConfig {
-  nixpkgs: {
-    channels: Array<{ name: string; url: string; branch: string }>;
-    githubToken?: string;
-  };
   docs: {
     sources: Array<{ name: string; url: string; type: string; updateInterval: string }>;
   };
   wiki: {
     url: string;
     pages: string[];
-  };
-  github: {
-    token?: string;
   };
   cacheDir: string;
   embeddings: {
@@ -39,10 +30,8 @@ export interface UpdaterConfig {
 export class UpdaterRegistry {
   private config: UpdaterConfig;
   private knowledgeGraph: KnowledgeGraph;
-  private nixpkgsSync: NixpkgsSync | null = null;
   private docsSync: DocsSync | null = null;
   private wikiSync: WikiSync | null = null;
-  private githubMiner: GitHubExamplesMiner | null = null;
   private embeddingRebuild: EmbeddingRebuild | null = null;
   private sourceMining: SourceMiningUpdater | null = null;
 
@@ -52,24 +41,6 @@ export class UpdaterRegistry {
   }
 
   initialize(): void {
-    // Initialize nixpkgs sync
-    if (this.config.nixpkgs.channels.length > 0) {
-      this.nixpkgsSync = new NixpkgsSync(
-        this.config.nixpkgs.channels,
-        this.config.cacheDir,
-        this.config.nixpkgs.githubToken
-      );
-
-      scheduler.registerJob({
-        name: "nixpkgs-sync",
-        cronExpression: "0 3 * * *", // Daily at 3 AM
-        run: async () => {
-          const results = await this.nixpkgsSync!.syncAll();
-          logger.info({ results }, "nixpkgs sync completed");
-        },
-      });
-    }
-
     // Initialize docs sync
     if (this.config.docs.sources.length > 0) {
       this.docsSync = new DocsSync(
@@ -100,21 +71,6 @@ export class UpdaterRegistry {
       run: async () => {
         const result = await this.wikiSync!.syncAll();
         logger.info({ result }, "wiki sync completed");
-      },
-    });
-
-    // Initialize GitHub examples miner
-    this.githubMiner = new GitHubExamplesMiner(
-      this.config.cacheDir,
-      this.config.github.token
-    );
-
-    scheduler.registerJob({
-      name: "github-examples",
-      cronExpression: "0 6 * * 0", // Weekly on Sunday at 6 AM
-      run: async () => {
-        const result = await this.githubMiner!.syncAll();
-        logger.info({ result }, "GitHub examples mining completed");
       },
     });
 
@@ -159,17 +115,11 @@ export class UpdaterRegistry {
   }
 
   async runAllNow(): Promise<void> {
-    if (this.nixpkgsSync) {
-      await this.nixpkgsSync.syncAll();
-    }
     if (this.docsSync) {
       await this.docsSync.syncAll();
     }
     if (this.wikiSync) {
       await this.wikiSync.syncAll();
-    }
-    if (this.githubMiner) {
-      await this.githubMiner.syncAll();
     }
     if (this.sourceMining) {
       for (const name of this.sourceMining.jobNames()) {
@@ -197,21 +147,12 @@ export class UpdaterRegistry {
 
 // Default configuration
 export const DEFAULT_UPDATER_CONFIG: UpdaterConfig = {
-  nixpkgs: {
-    channels: [
-      { name: "nixos-unstable", url: "github:NixOS/nixpkgs", branch: "nixos-unstable" },
-      { name: "nixos-24.11", url: "github:NixOS/nixpkgs", branch: "nixos-24.11" },
-    ],
-  },
   docs: {
     sources: DEFAULT_DOC_SOURCES,
   },
   wiki: {
     url: DEFAULT_WIKI_URL,
     pages: [],
-  },
-  github: {
-    token: undefined,
   },
   cacheDir: join(homedir(), ".cache", "nix-super-skill"),
   embeddings: {
