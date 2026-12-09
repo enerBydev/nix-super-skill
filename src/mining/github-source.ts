@@ -182,6 +182,7 @@ export class GitHubSourceMiner {
           provenance: {
             sourceType: "github",
             sourceUrl,
+            sourceIdentity: `github:${repository.owner}/${repository.repo}/${path}`,
             revision,
             fetchedAt: (this.config.now?.() ?? new Date()).toISOString(),
           },

@@ -106,6 +106,34 @@ describe("NixpkgsSourceMiner", () => {
     expect(Object.values(state?.items ?? {}).some((item) => item.removedAt)).toBe(false);
   });
 
+  it("keeps identity stable when the revision changes with identical content", async () => {
+    await miner(packages, "rev1").syncAll();
+
+    const [second] = await miner(packages, "rev2").syncAll();
+    expect(second).toMatchObject({ success: true, packagesIndexed: 0, packagesUnchanged: 2, packagesRemoved: 0 });
+
+    const state = await loadSourceSync(join(cacheDir, "nixpkgs", "nixos-unstable", "source-sync.json"));
+    expect(state?.revision).toBe("rev2");
+    expect(Object.keys(state?.items ?? {})).toHaveLength(2);
+    expect(Object.values(state?.items ?? {}).every((item) => item.revision === "rev2" && !item.removedAt)).toBe(true);
+    expect(await readdir(join(cacheDir, "nixpkgs", "nixos-unstable", "documents"))).toHaveLength(2);
+  });
+
+  it("marks the same attribute path as updated when its content changes", async () => {
+    await miner(packages, "rev1").syncAll();
+
+    const changed = {
+      "pkgs.postgresql": { ...packages["pkgs.postgresql"], version: "17.0" },
+      "pkgs.redis": packages["pkgs.redis"],
+    };
+    const [second] = await miner(changed, "rev2").syncAll();
+    expect(second).toMatchObject({ success: true, packagesIndexed: 1, packagesUnchanged: 1, packagesRemoved: 0 });
+
+    const state = await loadSourceSync(join(cacheDir, "nixpkgs", "nixos-unstable", "source-sync.json"));
+    expect(Object.keys(state?.items ?? {})).toHaveLength(2);
+    expect(await readdir(join(cacheDir, "nixpkgs", "nixos-unstable", "documents"))).toHaveLength(2);
+  });
+
   it("records a removed package as a tombstone", async () => {
     await miner(packages).syncAll();
     const [second] = await miner({ "pkgs.postgresql": packages["pkgs.postgresql"] }).syncAll();
