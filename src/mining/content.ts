@@ -15,13 +15,21 @@ export function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-export function createDocumentId(provenance: Provenance, contentHash: string): string {
-  return sha256([
-    provenance.sourceType,
-    provenance.sourceUrl,
-    provenance.revision,
-    contentHash,
-  ].join("\u0000"));
+/**
+ * Canonical, revision-free identity of a source item.
+ *
+ * Identity is `sourceType` + a stable source identity (GitHub repository+path,
+ * nixpkgs channel+attribute path), never the commit or channel revision, so a
+ * new revision keeps the same document ID. `contentHash` decides whether the
+ * item is unchanged or updated; the revision stays provenance metadata.
+ */
+export function canonicalSourceIdentity(provenance: Provenance): string {
+  const base = (provenance.sourceIdentity ?? provenance.sourceUrl).replace(/\/+$/, "");
+  return [provenance.sourceType, base].join("\u0000");
+}
+
+export function createDocumentId(provenance: Provenance): string {
+  return sha256(canonicalSourceIdentity(provenance));
 }
 
 export function createChunkId(documentId: string, ordinal: number, text: string): string {
@@ -84,7 +92,7 @@ export function createDocument(options: {
   if (!content) throw new Error("Document content must not be empty");
 
   const contentHash = sha256(content);
-  const id = createDocumentId(options.provenance, contentHash);
+  const id = createDocumentId(options.provenance);
   const chunks: SourceChunk[] = chunkText(content, options.maxChars, options.overlap).map((text, ordinal) => ({
     id: createChunkId(id, ordinal, text),
     documentId: id,

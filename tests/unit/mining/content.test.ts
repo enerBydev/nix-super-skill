@@ -54,7 +54,7 @@ describe("createDocument", () => {
     expect(first.chunks.map((chunk) => chunk.ordinal)).toEqual([0, 1]);
   });
 
-  it("changes identity when content or revision changes", () => {
+  it("keeps identity stable across revisions while content hashes track changes", () => {
     const base = createDocument({ title: "doc", content: "hello", mimeType: "text/plain", provenance, maxChars: 20 });
     const changedContent = createDocument({ title: "doc", content: "hello!", mimeType: "text/plain", provenance, maxChars: 20 });
     const changedRevision = createDocument({
@@ -64,8 +64,38 @@ describe("createDocument", () => {
       provenance: { ...provenance, revision: "def456" },
       maxChars: 20,
     });
-    expect(changedContent.id).not.toBe(base.id);
-    expect(changedRevision.id).not.toBe(base.id);
+    expect(changedContent.id).toBe(base.id);
+    expect(changedContent.contentHash).not.toBe(base.contentHash);
+    expect(changedContent.chunks[0]?.id).not.toBe(base.chunks[0]?.id);
+    expect(changedRevision.id).toBe(base.id);
+    expect(changedRevision.contentHash).toBe(base.contentHash);
+    expect(changedRevision.provenance.revision).toBe("def456");
+  });
+
+  it("prefers the canonical source identity over the revision-scoped URL", () => {
+    const first = createDocument({
+      title: "doc",
+      content: "hello",
+      mimeType: "text/plain",
+      provenance: { ...provenance, sourceUrl: "https://github.com/example/repo/blob/abc123/a.md", sourceIdentity: "github:example/repo/a.md" },
+      maxChars: 20,
+    });
+    const second = createDocument({
+      title: "doc",
+      content: "hello",
+      mimeType: "text/plain",
+      provenance: { ...provenance, revision: "def456", sourceUrl: "https://github.com/example/repo/blob/def456/a.md", sourceIdentity: "github:example/repo/a.md" },
+      maxChars: 20,
+    });
+    const otherPath = createDocument({
+      title: "doc",
+      content: "hello",
+      mimeType: "text/plain",
+      provenance: { ...provenance, sourceIdentity: "github:example/repo/b.md" },
+      maxChars: 20,
+    });
+    expect(second.id).toBe(first.id);
+    expect(otherPath.id).not.toBe(first.id);
   });
 
   it("rejects empty content", () => {

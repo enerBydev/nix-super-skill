@@ -85,17 +85,8 @@ function buildUpdaterConfig(config: FullConfig): UpdaterConfig {
 
   return {
     cacheDir,
-    nixpkgs: {
-      channels: config.updater.nixpkgsChannels.map((name) => ({
-        name,
-        url: "github:NixOS/nixpkgs",
-        branch: name,
-      })),
-      githubToken,
-    },
     docs: { sources: DEFAULT_DOC_SOURCES },
     wiki: { url: DEFAULT_WIKI_URL, pages: [] },
-    github: { token: githubToken },
     embeddings: { batchSize: 32 },
     mining,
   };
