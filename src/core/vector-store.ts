@@ -12,9 +12,21 @@ import { withSpan } from "./tracing.js";
 const logger = getLogger();
 const STORAGE_VERSION = 1;
 
+/**
+ * Historical similarity cutoff, kept as the default so existing callers keep
+ * their current behavior. Lower it (down to -1) to surface weaker matches.
+ */
+export const DEFAULT_MIN_SCORE = 0.1;
+
 export interface VectorStoreConfig {
   dataDir: string;
   dimension: number; // nomic-embed-text-v1 = 768
+  /**
+   * Cosine similarity cutoff applied by search, in the inclusive range -1..1.
+   * Hits must score strictly greater than this value. Defaults to
+   * DEFAULT_MIN_SCORE (0.1); use -1 to always return the top k.
+   */
+  minScore?: number;
   lockTimeoutMs?: number;
   lockStaleMs?: number;
   lockRetryMs?: number;
@@ -33,6 +45,7 @@ export class VectorStore {
   private filePath: string;
   private lockPath: string;
   private lockOptions: FileLockOptions;
+  private minScore: number;
   private mutationQueue: Promise<void> = Promise.resolve();
 
   constructor(config: VectorStoreConfig) {
@@ -48,8 +61,12 @@ export class VectorStore {
       staleMs: config.lockStaleMs,
       retryMs: config.lockRetryMs,
     };
+    this.minScore = config.minScore ?? DEFAULT_MIN_SCORE;
+    if (typeof this.minScore !== "number" || !Number.isFinite(this.minScore) || this.minScore < -1 || this.minScore > 1) {
+      throw new RangeError("minScore must be a finite number between -1 and 1");
+    }
     this.load();
-    logger.info({ path: this.filePath }, "Using JSON-persistent vector store");
+    logger.info({ path: this.filePath, minScore: this.minScore }, "Using JSON-persistent vector store");
   }
 
   isPersistent(): boolean {
@@ -69,6 +86,14 @@ export class VectorStore {
     });
   }
 
+  /**
+   * Cosine-similarity search over the in-memory index, ordered by descending
+   * similarity and truncated to k. Only hits with score strictly greater than
+   * the configured minScore are returned (default 0.1). Items without a usable
+   * embedding score 0, so they are excluded by any positive cutoff and can be
+   * returned only when minScore is negative. Pass minScore: -1 to always
+   * return the top k.
+   */
   async search(
     queryEmbedding: number[],
     options: { k?: number; filter?: { type?: string } } = {}
@@ -91,7 +116,7 @@ export class VectorStore {
           }
           return { ...item, score: similarity };
         })
-        .filter((r) => r.score > 0.1)
+        .filter((r) => r.score > this.minScore)
         .sort((a, b) => b.score - a.score)
         .slice(0, k);
 

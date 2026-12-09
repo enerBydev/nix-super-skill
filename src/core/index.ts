@@ -20,6 +20,7 @@ export interface NixSuperSkillConfig {
     dataDir: string;
     topK?: number;
     graphDepth?: number;
+    minScore?: number;
   };
   logging: {
     level: "trace" | "debug" | "info" | "warn" | "error";
@@ -53,6 +54,7 @@ export async function createNixSuperSkill(config: NixSuperSkillConfig): Promise<
   const vectorStore = new VectorStore({
     dataDir: config.knowledgeGraph.dataDir,
     dimension: 768,
+    minScore: config.knowledgeGraph.minScore,
   });
   const graphDb = new GraphDB({ dataDir: config.knowledgeGraph.dataDir });
   const knowledgeGraph = new KnowledgeGraph(vectorStore, graphDb, {
