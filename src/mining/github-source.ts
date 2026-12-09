@@ -10,6 +10,11 @@ export interface GitHubRepositorySource {
   repo: string;
   ref?: string;
   paths: string[];
+  /**
+   * Package names these mined files are examples of, when the operator knows
+   * them. They become explicit EXAMPLE_OF links; nothing is inferred from text.
+   */
+  packages?: string[];
 }
 
 export interface GitHubSourceConfig {
@@ -175,6 +180,7 @@ export class GitHubSourceMiner {
           continue;
         }
 
+        const packages = [...new Set(repository.packages ?? [])].filter(Boolean);
         const document = createDocument({
           title: `${repository.owner}/${repository.repo}:${path}`,
           content,
@@ -183,9 +189,11 @@ export class GitHubSourceMiner {
             sourceType: "github",
             sourceUrl,
             sourceIdentity: `github:${repository.owner}/${repository.repo}/${path}`,
+            path,
             revision,
             fetchedAt: (this.config.now?.() ?? new Date()).toISOString(),
           },
+          ...(packages.length > 0 ? { metadata: { packages } } : {}),
           maxChars: 2000,
           overlap: 100,
         });

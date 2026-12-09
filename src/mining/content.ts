@@ -85,6 +85,7 @@ export function createDocument(options: {
   content: string;
   mimeType: string;
   provenance: Provenance;
+  metadata?: Record<string, unknown>;
   maxChars: number;
   overlap?: number;
 }): SourceDocument {
@@ -107,6 +108,7 @@ export function createDocument(options: {
     content,
     mimeType: options.mimeType,
     provenance: options.provenance,
+    ...(options.metadata ? { metadata: options.metadata } : {}),
     contentHash,
     chunks,
   };

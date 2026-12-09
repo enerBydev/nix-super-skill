@@ -36,6 +36,9 @@ export interface GraphExample {
   stars: number;
   language?: string;
   framework?: string;
+  revision?: string;
+  path?: string;
+  source_url?: string;
 }
 
 export interface GraphOptionTrace {
@@ -270,7 +273,7 @@ export class GraphDB {
         WHERE e.type = 'EXAMPLE_OF' AND p.label = 'Package'
           AND json_extract(p.properties, '$.name') = ?
           ${filters.length > 0 ? `AND ${filters.join(" AND ")}` : ""}
-        ORDER BY json_extract(ex.properties, '$.stars') DESC
+        ORDER BY json_extract(ex.properties, '$.stars') DESC, ex.id
         LIMIT ?
       `).all(...params) as Array<{ properties: string }>;
 
@@ -282,8 +285,11 @@ export class GraphDB {
           code: String(properties["code"] ?? ""),
           repo_url: String(properties["repo_url"] ?? ""),
           stars: Number(properties["stars"] ?? 0),
-          language: typeof properties["language"] === "string" ? properties["language"] : undefined,
-          framework: typeof properties["framework"] === "string" ? properties["framework"] : undefined,
+          ...(typeof properties["language"] === "string" ? { language: properties["language"] } : {}),
+          ...(typeof properties["framework"] === "string" ? { framework: properties["framework"] } : {}),
+          ...(typeof properties["revision"] === "string" ? { revision: properties["revision"] } : {}),
+          ...(typeof properties["path"] === "string" ? { path: properties["path"] } : {}),
+          ...(typeof properties["source_url"] === "string" ? { source_url: properties["source_url"] } : {}),
         };
       });
     } catch (error) {

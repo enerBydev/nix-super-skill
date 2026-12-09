@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -56,7 +56,14 @@ describe("NixpkgsSourceMiner", () => {
     const state = await loadSourceSync(join(cacheDir, "nixpkgs", "nixos-unstable", "source-sync.json"));
     expect(state?.revision).toBe("rev1");
     expect(Object.keys(state?.items ?? {})).toHaveLength(2);
-    expect(await readdir(join(cacheDir, "nixpkgs", "nixos-unstable", "documents"))).toHaveLength(2);
+    const documentsDir = join(cacheDir, "nixpkgs", "nixos-unstable", "documents");
+    const documentFiles = await readdir(documentsDir);
+    expect(documentFiles).toHaveLength(2);
+    const documents = await Promise.all(documentFiles.map(async (file) =>
+      JSON.parse(await readFile(join(documentsDir, file), "utf8")) as { metadata: Record<string, unknown> }
+    ));
+    expect(documents.map((document) => document.metadata["packageName"]).sort()).toEqual(["postgresql", "redis"]);
+    expect(documents.map((document) => document.metadata["attributePath"]).sort()).toEqual(["pkgs.postgresql", "pkgs.redis"]);
 
     const [unchanged] = await miner(packages).syncAll();
     expect(unchanged).toMatchObject({ success: true, packagesIndexed: 0, packagesUnchanged: 2 });

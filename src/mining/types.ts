@@ -13,6 +13,8 @@ export interface Provenance {
    * Falls back to `sourceUrl` when absent.
    */
   sourceIdentity?: string;
+  /** Repository-relative path for file-backed sources. */
+  path?: string;
   revision: string;
   fetchedAt: string;
   license?: string;
@@ -32,6 +34,8 @@ export interface SourceDocument {
   content: string;
   mimeType: string;
   provenance: Provenance;
+  /** Source-provided metadata carried through ingestion (for example explicit package links). */
+  metadata?: Record<string, unknown>;
   contentHash: string;
   chunks: SourceChunk[];
 }

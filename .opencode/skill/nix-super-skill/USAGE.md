@@ -8,6 +8,7 @@ This manifest is an inventory, not an argument schema. Use MCP `tools/list` for 
 - Mutating operations (`nix.nixos.*`, `nix.hm.switch`, `nix.devenv.up`, `nix.build`, `nix.run`) require explicit user intent and a concrete target configuration. Never run them speculatively or against an unspecified host.
 - Generated projects and files are written under the requested `projectDir`. Read the artifact back and validate it instead of trusting the tool's success flag.
 - `nix.knowledge.graph` uses the embedded SQLite graph backend with bounded traversal. Knowledge queries use reciprocal rank fusion when graph candidates contribute; otherwise they report `mode: "vector"` with a `degradedReason`. Do not present vector-only results as hybrid.
+- `nix.knowledge.example` returns only mined code examples with an explicit `EXAMPLE_OF` edge to the requested package. An empty result means no example declared that package; do not substitute an unrelated example or claim a link that metadata does not contain.
 
 ## Pipelines
 
