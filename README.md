@@ -16,7 +16,7 @@
 - **Knowledge Search (MVP)**: Atomic JSON-persistent vector search plus an embedded SQLite graph backend with bounded traversal
 - **Pipelines**: Seven validated YAML workflows with typed parameters, dependency checks, and interpolation
 - **Multi-Agent**: OpenCode tools and MCP integration modules; see the implementation status below
-- **Knowledge Updaters**: Documentation/wiki sync, embedding rebuild, and opt-in bounded nixpkgs/GitHub source mining
+- **Knowledge Updaters**: Documentation/wiki sync, embedding rebuild, and opt-in bounded nixpkgs/GitHub source mining; scheduled GitHub mining is gated by `MINING_ENABLED` and retains a short-lived cache artifact
 - **Observability**: OpenTelemetry traces, Prometheus metrics, structured JSON logs, health endpoint
 
 ## Implementation Status
@@ -31,7 +31,7 @@
 | YAML pipelines | Seven files loaded, validated, packaged, and exercised with mock tools |
 | Programmatic fallback pipelines | `new-project`, `migrate-shell`, `debug-build` for legacy callers |
 | Documentation/wiki index updater | Scheduled workflow publishes `vector-store.json` as an artifact |
-| nixpkgs/GitHub source mining | Bounded miners wired into the updater scheduler and `update` CLI; legacy prototype jobs were removed. The scheduled workflow still publishes docs/wiki only |
+| nixpkgs/GitHub source mining | Bounded miners wired into the updater scheduler and `update` CLI; legacy prototype jobs were removed. Scheduled GitHub mining is opt-in via `MINING_ENABLED` and retains a two-day `mining-cache` artifact, while nixpkgs mining needs a local Nix environment |
 | npm package and CLI | ESM package, exports, CLI, and clean-tarball smoke test in CI |
 | REST API | Loopback by default; bearer token required for non-loopback hosts |
 | Production readiness | Not claimed; broader source coverage and scale evaluation are pending |
@@ -149,6 +149,30 @@ updater:
 Without a `mining` section no mining jobs are registered. Mining writes normalized documents under the data directory, where `EmbeddingRebuild` can ingest them.
 
 The legacy `nixpkgs-sync` and `github-examples` prototype jobs were removed: they were registered by default but could never succeed (nixpkgs indexing was not implemented and GitHub examples were not extracted or persisted). The bounded `nixpkgs-mining` and `github-mining` jobs replace them, so `update --list` only shows jobs that can do real work.
+
+### Scheduled mining (opt-in)
+
+The `Knowledge Index Updaters` workflow publishes only the documentation/wiki index. Its separate `mine-sources` job runs bounded GitHub source mining and is skipped unless the repository variable `MINING_ENABLED` is `true`. It does not publish an npm package or a knowledge index; it retains the mined documents and `source-sync` state as a `mining-cache` artifact for 2 days for downstream use, and writes counts to the job summary. The cache contains documents and sync state only, never the GitHub token. The job fails when a source is empty, failed, or partial.
+
+Configure it with repository variables and a secret:
+
+| Name | Kind | Purpose |
+|------|------|---------|
+| `MINING_ENABLED` | variable | Set to `true` to enable the scheduled mining job |
+| `MINING_GITHUB_REPOSITORIES` | variable | Required JSON array of `{ "owner", "repo", "paths", "ref"? }` entries |
+| `MINING_GITHUB_TOKEN` | secret | GitHub token for API requests; without it requests are anonymous and heavily rate-limited |
+| `MINING_GITHUB_MAX_FILES_PER_REPOSITORY` | variable | Optional file limit per repository (default 100) |
+| `MINING_GITHUB_MAX_BYTES_PER_FILE` | variable | Optional file size limit (default 262144) |
+| `MINING_GITHUB_TIMEOUT_MS` | variable | Optional per-request timeout (default 30000) |
+
+```bash
+gh variable set MINING_ENABLED --body true
+gh variable set MINING_GITHUB_REPOSITORIES \
+  --body '[{"owner":"NixOS","repo":"nixpkgs","paths":["README.md"]}]'
+gh secret set MINING_GITHUB_TOKEN
+```
+
+The job is bounded by a 30-minute timeout plus the per-request limits. Nixpkgs mining is not scheduled: it requires a Nix installation and a configured nixpkgs channel, so run it manually with `nix-super-skill update --job nixpkgs-mining`.
 
 ## Architecture
 

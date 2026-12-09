@@ -158,3 +158,45 @@ jobs:
           name: nix-knowledge-index
           path: /tmp/knowledge-index/vector-store.json
           retention-days: 30
+
+  mine-sources:
+    name: Mine GitHub sources (opt-in)
+    if: vars.MINING_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Mine configured GitHub sources
+        env:
+          MINING_GITHUB_REPOSITORIES: ${{ vars.MINING_GITHUB_REPOSITORIES }}
+          MINING_GITHUB_API_BASE_URL: ${{ vars.MINING_GITHUB_API_BASE_URL }}
+          MINING_GITHUB_MAX_FILES_PER_REPOSITORY: ${{ vars.MINING_GITHUB_MAX_FILES_PER_REPOSITORY }}
+          MINING_GITHUB_MAX_BYTES_PER_FILE: ${{ vars.MINING_GITHUB_MAX_BYTES_PER_FILE }}
+          MINING_GITHUB_TIMEOUT_MS: ${{ vars.MINING_GITHUB_TIMEOUT_MS }}
+          MINING_GITHUB_TOKEN: ${{ secrets.MINING_GITHUB_TOKEN }}
+          NIX_SUPER_SKILL_DATA_DIR: ${{ runner.temp }}/mining-cache
+        run: node scripts/run-scheduled-mining.mjs
+
+      - name: Upload mining cache
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mining-cache
+          path: ${{ runner.temp }}/mining-cache
+          if-no-files-found: error
+          retention-days: 2

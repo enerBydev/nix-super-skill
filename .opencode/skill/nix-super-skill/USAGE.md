@@ -46,6 +46,12 @@ Parameter validation reports missing, unknown, or invalid values; correct every 
 - Gemini was not tested (CLI not installed), and host-specific hooks/slash commands are not verified. Do not claim universal native support.
 - Run `npm run check:hosts` for the deterministic checks (no LLM calls); see the host support and execution matrix in the repository documentation for per-layer status.
 
+## Knowledge updating and mining
+
+- Mining is not an MCP tool. It runs through the `nix-super-skill update` CLI (opt-in `updater.mining` configuration) or the repository's GitHub Actions workflow.
+- The scheduled workflow publishes only the documentation/wiki knowledge index. Its `mine-sources` job runs bounded GitHub mining only when the repository variable `MINING_ENABLED` is `true`; it publishes no package or index but retains a two-day `mining-cache` artifact (documents and source-sync state only, never the token), and fails on empty or partial evidence.
+- Nixpkgs mining is manual: it needs a local Nix installation and channel. Do not assume the scheduled workflow has mined nixpkgs data.
+
 ## Configuration
 
 Runtime defaults are defined by the configuration schema in `src/core/config.ts` and summarized in the package README. `skill.yaml` is skill metadata, not the runtime default source. Configuration can be provided through `~/.config/nix-super-skill/config.yaml` or documented environment variables.
