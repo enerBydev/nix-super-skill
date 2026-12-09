@@ -41,6 +41,8 @@ export const MiningRepositorySchema = z.object({
   repo: z.string().min(1),
   ref: z.string().min(1).optional(),
   paths: z.array(z.string().min(1)).min(1),
+  // Explicit package associations for mined examples. Never inferred from text.
+  packages: z.array(z.string().min(1)).optional(),
 });
 
 export const MiningConfigSchema = z.object({

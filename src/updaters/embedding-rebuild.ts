@@ -9,6 +9,7 @@ import { chunkText } from "../core/embedding-pipeline.js";
 import { KnowledgeItem } from "../core/types.js";
 import { updaterRunsTotal } from "../core/metrics.js";
 import { withSpan } from "../core/tracing.js";
+import { githubRepositoryUrl, isExampleContent, languageForPath, sourcePath } from "../mining/examples.js";
 
 const logger = getLogger();
 
@@ -50,21 +51,25 @@ export class EmbeddingRebuild {
           { dir: join(this.config.cacheDir, "nixpkgs"), recursive: true },
         ];
         const seenChunkHashes = new Set<string>();
+        const allItems: KnowledgeItem[] = [];
         let documentsIndexed = 0;
-        let chunksIndexed = 0;
 
         for (const source of sources) {
           const items = await this.loadItemsFromDir(source.dir, seenChunkHashes, source.recursive);
           if (items.length === 0) continue;
-          await this.config.knowledgeGraph.indexItems(items);
           documentsIndexed += new Set(items.map((item) => item.metadata["sourceId"])).size;
-          chunksIndexed += items.length;
-          logger.info({ source: source.dir, chunks: items.length }, "Items indexed");
+          allItems.push(...items);
+          logger.info({ source: source.dir, chunks: items.length }, "Items loaded");
         }
 
-        if (chunksIndexed === 0) {
+        if (allItems.length === 0) {
           throw new Error(`No knowledge documents found in ${sources.map((source) => source.dir).join(" or ")}`);
         }
+
+        // Index every node before any relationship: examples from the GitHub
+        // source must be able to link to packages from the nixpkgs source.
+        await this.config.knowledgeGraph.indexItems(allItems);
+        const chunksIndexed = allItems.length;
 
         updaterRunsTotal.labels({ updater: "embedding-rebuild", status: "success" }).inc();
         const result = { documentsIndexed, chunksIndexed };
@@ -138,6 +143,14 @@ export class EmbeddingRebuild {
 
     const rawChunks = data["chunks"];
     if (Array.isArray(rawChunks) && rawChunks.length > 0) {
+      const sourceIdentity = typeof provenance["sourceIdentity"] === "string" ? provenance["sourceIdentity"] : undefined;
+      const provenancePath = typeof provenance["path"] === "string" ? provenance["path"] : undefined;
+      const path = sourcePath({ path: provenancePath, sourceIdentity, sourceUrl: source });
+      const language = languageForPath(path);
+      const repoUrl = githubRepositoryUrl({ sourceIdentity, sourceUrl: source });
+      const documentMetadata = typeof data["metadata"] === "object" && data["metadata"] !== null && !Array.isArray(data["metadata"])
+        ? data["metadata"] as Record<string, unknown>
+        : {};
       const items: KnowledgeItem[] = [];
       for (const [index, rawChunk] of rawChunks.entries()) {
         if (typeof rawChunk !== "object" || rawChunk === null) continue;
@@ -152,20 +165,28 @@ export class EmbeddingRebuild {
         const ordinal = typeof chunk["ordinal"] === "number" && Number.isInteger(chunk["ordinal"])
           ? chunk["ordinal"]
           : index;
+        const type: KnowledgeItem["type"] = sourceType === "github"
+          ? (isExampleContent(path, content) ? "example" : "pattern")
+          : sourceType === "nixpkgs" ? "package" : "pattern";
         items.push({
           id: `${sourceId}#chunk-${ordinal}`,
-          type: sourceType === "github" ? "example" : sourceType === "nixpkgs" ? "package" : "pattern",
+          type,
           title: rawChunks.length > 1 ? `${title} (part ${ordinal + 1}/${rawChunks.length})` : title,
           content,
           source,
           score: 0,
           metadata: {
+            ...documentMetadata,
             sourceId,
             chunkIndex: ordinal,
             fetchedAt,
             url: source,
             revision,
             sourceType,
+            sourceUrl: source,
+            ...(path ? { path } : {}),
+            ...(language ? { language } : {}),
+            ...(repoUrl ? { repoUrl } : {}),
             contentHash: hash,
           },
         });

@@ -79,6 +79,9 @@ describe("GraphDB SQLite backend", () => {
       description: "PostgreSQL with flakes",
       code: "{ services.postgresql.enable = true; }",
       repo_url: "https://github.com/example/repo",
+      source_url: "https://github.com/example/repo/blob/rev1/examples/postgresql.nix",
+      revision: "rev1",
+      path: "examples/postgresql.nix",
       stars: 42,
       language: "Nix",
       framework: "flake",
@@ -98,6 +101,9 @@ describe("GraphDB SQLite backend", () => {
         stars: 42,
         language: "Nix",
         framework: "flake",
+        revision: "rev1",
+        path: "examples/postgresql.nix",
+        source_url: "https://github.com/example/repo/blob/rev1/examples/postgresql.nix",
       },
     ]);
     expect(await graph.findExamples("postgresql", { language: "Rust" })).toEqual([]);
