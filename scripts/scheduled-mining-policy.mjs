@@ -70,6 +70,9 @@ export function validateScheduledMiningWorkflow(workflow) {
     if (steps.indexOf(artifact) < miningIndex) {
       errors.push(`${MINING_JOB_NAME} artifact must be uploaded after mining`);
     }
+    if (artifact.if !== undefined) {
+      errors.push(`${MINING_JOB_NAME} artifact upload must not be conditional so nixpkgs-only runs are retained`);
+    }
   }
 
   for (const [index, step] of steps.entries()) {

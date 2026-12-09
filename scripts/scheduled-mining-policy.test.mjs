@@ -94,6 +94,10 @@ test("requires exactly one pinned mining-cache artifact", () => {
   const unpinned = validWorkflow();
   artifactStep(unpinned).uses = "actions/upload-artifact@v7";
   assert.ok(validateScheduledMiningWorkflow(unpinned).some((error) => error.includes("pinned to a full commit SHA")));
+
+  const conditional = validWorkflow();
+  artifactStep(conditional).if = "steps.github-mining.outcome == 'success'";
+  assert.ok(validateScheduledMiningWorkflow(conditional).some((error) => error.includes("must not be conditional")));
 });
 
 test("requires the cache name, path, error-on-empty, and short retention", () => {

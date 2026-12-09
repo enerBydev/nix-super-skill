@@ -158,9 +158,11 @@ The legacy `nixpkgs-sync` and `github-examples` prototype jobs were removed: the
 
 The `Knowledge Index Updaters` workflow publishes only the documentation/wiki index. Its separate `mine-sources` job is skipped unless the repository variable `MINING_ENABLED` is `true`, and then:
 
-- **GitHub mining runs automatically** for the configured repositories, bounded by file count, file size, and request timeout.
+- **GitHub mining runs automatically** when `MINING_GITHUB_REPOSITORIES` is set, bounded by file count, file size, and request timeout. Without it the job logs that GitHub mining is skipped.
 - **Nixpkgs metadata mining runs automatically only when `MINING_NIXPKGS_ENABLED` is also `true`.** The job installs upstream Nix (`determinate: false`) from the pinned installer action, resolves the mutable channel branch to one immutable commit SHA (`git ls-remote`, falling back to `nix flake metadata`), and runs one bounded `nix search --json github:NixOS/nixpkgs/<revision>` pass with the configured query and package limit. The resolved revision is recorded in every mined document's provenance and in the job summary.
 - The job uploads the mined documents and `source-sync` state as a two-day `mining-cache` artifact.
+
+Either source can run alone; the job fails fast with a clear error when neither `MINING_GITHUB_REPOSITORIES` nor `MINING_NIXPKGS_ENABLED=true` is configured.
 
 **What remains manual:** the published knowledge index is still documentation/wiki only; mining output is never embedded or published automatically. Downloading the `mining-cache` artifact, rebuilding embeddings from it, and running custom `updater.mining` jobs (for example `nix-super-skill update --job nixpkgs-mining` with your own config or a local nixpkgs checkout) are manual. The job publishes no npm package and no knowledge index.
 
@@ -171,7 +173,7 @@ Configure it with repository variables and a secret:
 | Name | Kind | Purpose |
 |------|------|---------|
 | `MINING_ENABLED` | variable | Set to `true` to enable the scheduled mining job |
-| `MINING_GITHUB_REPOSITORIES` | variable | Required JSON array of `{ "owner", "repo", "paths", "ref"? }` entries |
+| `MINING_GITHUB_REPOSITORIES` | variable | JSON array of `{ "owner", "repo", "paths", "ref"? }` entries; required unless nixpkgs mining is enabled |
 | `MINING_GITHUB_TOKEN` | secret | GitHub token for API requests; without it requests are anonymous and heavily rate-limited |
 | `MINING_GITHUB_MAX_FILES_PER_REPOSITORY` | variable | Optional file limit per repository (default 100) |
 | `MINING_GITHUB_MAX_BYTES_PER_FILE` | variable | Optional file size limit (default 262144) |

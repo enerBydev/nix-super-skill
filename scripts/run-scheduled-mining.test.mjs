@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { afterEach, beforeEach } from "node:test";
@@ -97,9 +97,14 @@ test("reads limits, token, and data directory from the environment", () => {
   assert.equal(config.cacheDir, "/tmp/mining-data");
 });
 
-test("rejects missing, malformed, or unsafe repository configuration", () => {
-  assert.throws(() => miningConfigFromEnv({}), /MINING_GITHUB_REPOSITORIES is required/);
-  assert.throws(() => miningConfigFromEnv({ MINING_GITHUB_REPOSITORIES: "{}" }), /non-empty JSON array/);
+test("treats GitHub repositories as optional so nixpkgs can mine alone", () => {
+  assert.deepEqual(miningConfigFromEnv({}).repositories, []);
+  assert.deepEqual(miningConfigFromEnv({ MINING_GITHUB_REPOSITORIES: "" }).repositories, []);
+  assert.deepEqual(miningConfigFromEnv({ MINING_GITHUB_REPOSITORIES: "[]" }).repositories, []);
+});
+
+test("rejects malformed or unsafe repository configuration", () => {
+  assert.throws(() => miningConfigFromEnv({ MINING_GITHUB_REPOSITORIES: "{}" }), /JSON array/);
   assert.throws(() => miningConfigFromEnv({ MINING_GITHUB_REPOSITORIES: "not-json" }), /valid JSON/);
   assert.throws(
     () => miningConfigFromEnv({ MINING_GITHUB_REPOSITORIES: JSON.stringify([{ owner: "../o", repo: "r", paths: ["a.md"] }]) }),
@@ -351,7 +356,7 @@ test("mines nixpkgs into the shared cache when the nixpkgs gate is on", async ()
   }
 });
 
-test("skips nixpkgs cleanly when its gate is off", async () => {
+test("mines GitHub only when the nixpkgs gate is off", async () => {
   const logs = [];
   const evidence = await runScheduledMining({
     env: env(),
@@ -363,8 +368,62 @@ test("skips nixpkgs cleanly when its gate is off", async () => {
     summaryPath: "",
   });
   assert.equal(evidence.ok, true);
-  assert.equal(evidence.sources.length, 1);
+  assert.deepEqual(evidence.sources.map((source) => source.source), ["github:NixOS/nixpkgs"]);
   assert.ok(logs.some((line) => line.includes("Nixpkgs mining: skipped")));
+});
+
+test("mines nixpkgs only when no GitHub repositories are configured", async () => {
+  await fakeBinary("git", `printf '%s\\trefs/heads/nixos-unstable\\n' '${SHA}'`);
+  const dir = await mkdtemp(join(tmpdir(), "mining-nixpkgs-only-"));
+  try {
+    const logs = [];
+    let githubMinerCreated = false;
+    let captured;
+    const evidence = await runScheduledMining({
+      env: {
+        MINING_NIXPKGS_ENABLED: "true",
+        MINING_NIXPKGS_QUERY: "postgresql",
+        NIX_SUPER_SKILL_DATA_DIR: join(dir, "mining-cache"),
+        PATH: pathEnv().PATH,
+      },
+      createMiner: () => {
+        githubMinerCreated = true;
+        return { syncAll: async () => [result()] };
+      },
+      createNixpkgsMiner: (config) => {
+        captured = config;
+        return {
+          syncAll: async () => {
+            await mkdir(join(config.cacheDir, "nixpkgs", config.channel), { recursive: true });
+            await writeFile(join(config.cacheDir, "nixpkgs", config.channel, "document.json"), "{}\n");
+            return [nixpkgsResult()];
+          },
+        };
+      },
+      log: (line) => logs.push(line),
+      summaryPath: "",
+    });
+
+    assert.equal(githubMinerCreated, false);
+    assert.equal(captured.revision, SHA);
+    assert.equal(evidence.ok, true);
+    assert.deepEqual(evidence.sources.map((source) => source.source), ["nixpkgs:nixos-unstable"]);
+    assert.ok(logs.some((line) => line.includes("GitHub mining: skipped")));
+    // The nixpkgs-only pass still writes into the uploaded mining-cache path.
+    assert.equal(
+      await readFile(join(dir, "mining-cache", "nixpkgs", "nixos-unstable", "document.json"), "utf8"),
+      "{}\n"
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("fails fast when neither source is configured", async () => {
+  await assert.rejects(
+    runScheduledMining({ env: {}, log: () => {}, summaryPath: "" }),
+    /No mining sources are enabled/
+  );
 });
 
 test("fails the run when no immutable nixpkgs revision can be resolved", async () => {

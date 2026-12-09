@@ -42,8 +42,9 @@ function repositoryName(value, name) {
 }
 
 function parseRepositories(raw) {
-  if (typeof raw !== "string" || raw.trim() === "") {
-    throw new Error("MINING_GITHUB_REPOSITORIES is required (JSON array of {owner, repo, paths[, ref]})");
+  if (raw === undefined || raw === null || (typeof raw === "string" && raw.trim() === "")) return [];
+  if (typeof raw !== "string") {
+    throw new Error("MINING_GITHUB_REPOSITORIES must be a JSON array of {owner, repo, paths[, ref]}");
   }
   let parsed;
   try {
@@ -51,8 +52,8 @@ function parseRepositories(raw) {
   } catch {
     throw new Error("MINING_GITHUB_REPOSITORIES must be valid JSON");
   }
-  if (!Array.isArray(parsed) || parsed.length === 0) {
-    throw new Error("MINING_GITHUB_REPOSITORIES must be a non-empty JSON array");
+  if (!Array.isArray(parsed)) {
+    throw new Error("MINING_GITHUB_REPOSITORIES must be a JSON array");
   }
   return parsed.map((entry, index) => {
     const prefix = `MINING_GITHUB_REPOSITORIES[${index}]`;
@@ -375,19 +376,31 @@ export async function runScheduledMining(options = {}) {
   const details = [];
   const results = [];
 
-  log(`Mining GitHub sources: ${config.repositories.map((repository) => `${repository.owner}/${repository.repo} (${repository.paths.length} path(s))`).join(", ")}`);
-  log(`Limits: maxFilesPerRepository=${config.maxFilesPerRepository}, maxBytesPerFile=${config.maxBytesPerFile}, timeoutMs=${config.timeoutMs}`);
-  log(`Authentication: ${config.githubToken ? "token" : "anonymous"}`);
+  // Each source is optional on its own, but a run with no source at all is a
+  // configuration error rather than a silent no-op.
+  if (config.repositories.length === 0 && !nixpkgs.enabled) {
+    throw new Error(
+      "No mining sources are enabled: set MINING_GITHUB_REPOSITORIES or MINING_NIXPKGS_ENABLED=true"
+    );
+  }
 
-  try {
-    const miner = options.createMiner ? options.createMiner(config) : await createDefaultMiner(config);
-    results.push(...(await miner.syncAll()));
-  } catch (error) {
-    const message = redactSecrets(error instanceof Error ? error.message : String(error), secrets);
-    const lines = ["### Scheduled source mining", "", "- Result: **failed**", `- Error: ${message}`];
-    for (const line of lines) log(line);
-    if (summaryPath) await appendFile(summaryPath, `${lines.join("\n")}\n`);
-    throw new Error(`Scheduled source mining failed: ${message}`);
+  if (config.repositories.length === 0) {
+    log("GitHub mining: skipped (MINING_GITHUB_REPOSITORIES is not set)");
+  } else {
+    log(`Mining GitHub sources: ${config.repositories.map((repository) => `${repository.owner}/${repository.repo} (${repository.paths.length} path(s))`).join(", ")}`);
+    log(`Limits: maxFilesPerRepository=${config.maxFilesPerRepository}, maxBytesPerFile=${config.maxBytesPerFile}, timeoutMs=${config.timeoutMs}`);
+    log(`Authentication: ${config.githubToken ? "token" : "anonymous"}`);
+
+    try {
+      const miner = options.createMiner ? options.createMiner(config) : await createDefaultMiner(config);
+      results.push(...(await miner.syncAll()));
+    } catch (error) {
+      const message = redactSecrets(error instanceof Error ? error.message : String(error), secrets);
+      const lines = ["### Scheduled source mining", "", "- Result: **failed**", `- Error: ${message}`];
+      for (const line of lines) log(line);
+      if (summaryPath) await appendFile(summaryPath, `${lines.join("\n")}\n`);
+      throw new Error(`Scheduled source mining failed: ${message}`);
+    }
   }
 
   if (!nixpkgs.enabled) {
