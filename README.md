@@ -16,7 +16,7 @@
 - **Knowledge Search (MVP)**: Atomic JSON-persistent vector search plus an embedded SQLite graph backend with bounded traversal
 - **Pipelines**: Seven validated YAML workflows with typed parameters, dependency checks, and interpolation
 - **Multi-Agent**: OpenCode tools and MCP integration modules; see the implementation status below
-- **Knowledge Updaters**: Daily documentation/wiki fetch and an indexed artifact; nixpkgs/GitHub mining remain prototypes
+- **Knowledge Updaters**: Documentation/wiki sync, embedding rebuild, and opt-in bounded nixpkgs/GitHub source mining through the updater scheduler and `update` CLI (controlled by `updater.mining`); the scheduled GitHub workflow job is separately gated by `MINING_ENABLED` (and nixpkgs mining by `MINING_NIXPKGS_ENABLED`) and retains a short-lived cache artifact, while the published knowledge index remains docs/wiki only
 - **Observability**: OpenTelemetry traces, Prometheus metrics, structured JSON logs, health endpoint
 
 ## Implementation Status
@@ -31,7 +31,7 @@
 | YAML pipelines | Seven files loaded, validated, packaged, and exercised with mock tools |
 | Programmatic fallback pipelines | `new-project`, `migrate-shell`, `debug-build` for legacy callers |
 | Documentation/wiki index updater | Scheduled workflow publishes `vector-store.json` as an artifact |
-| nixpkgs/GitHub source mining | Bounded miners wired into the updater scheduler and `update` CLI; the scheduled workflow still publishes docs/wiki only |
+| nixpkgs/GitHub source mining | Bounded miners wired into the updater scheduler and `update` CLI when `updater.mining` is configured; legacy prototype jobs were removed. The scheduled GitHub workflow job is separately opt-in via `MINING_ENABLED`, mines nixpkgs metadata only when `MINING_NIXPKGS_ENABLED` is also `true` (installing upstream Nix at a pinned immutable revision), and retains a two-day `mining-cache` artifact; the published index artifact remains docs/wiki only |
 | npm package and CLI | ESM package, exports, CLI, and clean-tarball smoke test in CI |
 | REST API | Loopback by default; bearer token required for non-loopback hosts |
 | Production readiness | Not claimed; broader source coverage and scale evaluation are pending |
@@ -101,7 +101,7 @@ Layers: **discovery** (host finds the configuration), **instructions** (skill or
 | Generic MCP client | N/A | N/A | Validated | Validated | N/A |
 | OpenCode | Validated | Not tested | Validated (agent session) | Validated (agent session) | Not tested |
 | Claude Code | Validated (registration) | Not tested | Blocked (directory trust) | Not tested | Not tested |
-| Codex | Validated | Not tested | Not tested | Not tested | N/A |
+| Codex | Validated | Not tested | Validated | Validated | N/A |
 | Gemini | Not tested | Not tested | Not tested | Not tested | Not tested |
 
 Native discovery and loading differ by host. MCP interoperability does not imply that every host automatically installs the skill, registers hooks, or exposes slash commands. In OpenCode v2.4.3, `opencode debug config` resolves a project MCP server while `opencode mcp list` has been inconsistent (`connected`, `pending`, `failed`, or not listed); treat `debug config` as authoritative for discovery.
@@ -144,9 +144,56 @@ updater:
         - owner: NixOS
           repo: nixpkgs
           paths: [README.md]
+        - owner: example
+          repo: postgresql-examples
+          paths: [examples/postgresql.nix]
+          packages: [postgresql]
 ```
 
-Without a `mining` section no mining jobs are registered. Mining writes normalized documents under the data directory, where `EmbeddingRebuild` can ingest them.
+Without a `mining` section no mining jobs are registered. Mining writes normalized documents under the data directory, where `EmbeddingRebuild` can ingest them. GitHub chunks that are code files or contain fenced code become `Example` graph nodes with repository, revision, and path provenance; prose chunks stay searchable as `pattern` items. An `EXAMPLE_OF` edge is written only for package names declared in source metadata (the optional `packages` list above) and only when the matching `Package` node exists; package links are never inferred from document text. Nixpkgs mining creates those `Package` nodes from package metadata.
+
+The legacy `nixpkgs-sync` and `github-examples` prototype jobs were removed: they were registered by default but could never succeed (nixpkgs indexing was not implemented and GitHub examples were not extracted or persisted). The bounded `nixpkgs-mining` and `github-mining` jobs replace them, so `update --list` only shows jobs that can do real work.
+
+### Scheduled mining (opt-in)
+
+The `Knowledge Index Updaters` workflow publishes only the documentation/wiki index. Its separate `mine-sources` job is skipped unless the repository variable `MINING_ENABLED` is `true`, and then:
+
+- **GitHub mining runs automatically** when `MINING_GITHUB_REPOSITORIES` is set, bounded by file count, file size, and request timeout. Without it the job logs that GitHub mining is skipped.
+- **Nixpkgs metadata mining runs automatically only when `MINING_NIXPKGS_ENABLED` is also `true`.** The job installs upstream Nix (`determinate: false`) from the pinned installer action, resolves the mutable channel branch to one immutable commit SHA (`git ls-remote`, falling back to `nix flake metadata`), and runs one bounded `nix search --json github:NixOS/nixpkgs/<revision>` pass with the configured query and package limit. The resolved revision is recorded in every mined document's provenance and in the job summary.
+- The job uploads the mined documents and `source-sync` state as a two-day `mining-cache` artifact.
+
+Either source can run alone; the job fails fast with a clear error when neither `MINING_GITHUB_REPOSITORIES` nor `MINING_NIXPKGS_ENABLED=true` is configured.
+
+**What remains manual:** the published knowledge index is still documentation/wiki only; mining output is never embedded or published automatically. Downloading the `mining-cache` artifact, rebuilding embeddings from it, and running custom `updater.mining` jobs (for example `nix-super-skill update --job nixpkgs-mining` with your own config or a local nixpkgs checkout) are manual. The job publishes no npm package and no knowledge index.
+
+The job fails when a source is empty, failed, or partial. A nixpkgs search truncated by the package limit is partial on purpose, so narrow `MINING_NIXPKGS_QUERY` or raise `MINING_NIXPKGS_LIMIT` instead of ignoring it. The job is bounded by a 45-minute timeout plus the per-command timeouts. The cache contains documents (with provenance) and sync state only, never the GitHub token.
+
+Configure it with repository variables and a secret:
+
+| Name | Kind | Purpose |
+|------|------|---------|
+| `MINING_ENABLED` | variable | Set to `true` to enable the scheduled mining job |
+| `MINING_GITHUB_REPOSITORIES` | variable | JSON array of `{ "owner", "repo", "paths", "ref"? }` entries; required unless nixpkgs mining is enabled |
+| `MINING_GITHUB_TOKEN` | secret | GitHub token for API requests; without it requests are anonymous and heavily rate-limited |
+| `MINING_GITHUB_MAX_FILES_PER_REPOSITORY` | variable | Optional file limit per repository (default 100) |
+| `MINING_GITHUB_MAX_BYTES_PER_FILE` | variable | Optional file size limit (default 262144) |
+| `MINING_GITHUB_TIMEOUT_MS` | variable | Optional per-request timeout (default 30000) |
+| `MINING_NIXPKGS_ENABLED` | variable | Set to `true` to also mine bounded nixpkgs package metadata (installs Nix) |
+| `MINING_NIXPKGS_CHANNEL` | variable | Optional nixpkgs branch to resolve (default `nixos-unstable`) |
+| `MINING_NIXPKGS_REVISION` | variable | Optional full 40-character commit SHA; skips branch resolution |
+| `MINING_NIXPKGS_QUERY` | variable | Required when nixpkgs mining is enabled: `nix search` regex (for example `postgresql`) |
+| `MINING_NIXPKGS_LIMIT` | variable | Optional maximum packages processed (default 1000) |
+| `MINING_NIXPKGS_TIMEOUT_MS` | variable | Optional timeout for revision resolution and search (default 900000) |
+
+```bash
+gh variable set MINING_ENABLED --body true
+gh variable set MINING_GITHUB_REPOSITORIES \
+  --body '[{"owner":"NixOS","repo":"nixpkgs","paths":["README.md"]}]'
+gh secret set MINING_GITHUB_TOKEN
+# Optional nixpkgs metadata mining:
+gh variable set MINING_NIXPKGS_ENABLED --body true
+gh variable set MINING_NIXPKGS_QUERY --body postgresql
+```
 
 ## Architecture
 
@@ -164,7 +211,7 @@ Without a `mining` section no mining jobs are registered. Mining writes normaliz
 │  │  - Embeddings: nomic-embed-text-v1 (on demand)      │           │
 │  │  - Vector: atomic JSON persistence              │           │
 │  │  - Graph: embedded SQLite (node:sqlite)           │           │
-│  │  - Sources: docs/wiki index; other prototypes   │           │
+│  │  - Sources: docs/wiki index; opt-in mining      │           │
 │  └──────┬───────────────────────────────────────────┘           │
 │         │                                                        │
 │  ┌──────▼──────────────┐  ┌──────────────────────┐              │
@@ -209,7 +256,9 @@ Without a `mining` section no mining jobs are registered. Mining writes normaliz
 |------|-------------|
 | `query` | In-memory semantic search over indexed knowledge |
 | `graph` | Bounded graph expansion from an indexed node or knowledge-item ID |
-| `example` | Requires indexed examples; no persistent updater is connected yet |
+| `example` | Find mined code examples explicitly linked to a package (`EXAMPLE_OF`); requires declared package metadata and a matching `Package` node |
+
+Vector search returns at most `k` items ordered by descending cosine similarity. A hit is kept only when its score is **strictly greater** than `knowledgeGraph.minScore` (default `0.1`, the historical fixed cutoff; valid range `-1..1`). Set `minScore: -1` to always return the top k, or raise it to keep only strong matches. Items without a usable embedding score `0`, so a positive cutoff excludes them. The same default applies when `VectorStore` is constructed directly without `minScore`.
 
 ### Pipelines (`tools.nix.pipeline.*`)
 | Tool | Description |
@@ -252,14 +301,16 @@ knowledgeGraph:
   vectorDb: "sqlite-vec" # Reserved; current backend is atomic JSON
   graphDb: "sqlite" # Embedded graph backend; "kuzu" is retained only for config compatibility
   dataDir: "~/.cache/nix-super-skill"
+  topK: 10 # Default result limit for knowledge queries
+  graphDepth: 2 # Default graph expansion depth for knowledge queries (capped at 4)
+  minScore: 0.1 # Vector-search similarity cutoff (-1..1); hits must score strictly above it
 
 updater:
   autoUpdate: true
   updateInterval: "24h"
-  nixpkgsChannels: ["nixos-unstable", "nixos-24.11"]
 ```
 
-Configuration precedence is defaults → YAML → environment. Use `NIX_SUPER_SKILL_CONFIG` for a custom file. Common overrides include `NIX_SUPER_SKILL_NIX_BINARY`, `NIX_SUPER_SKILL_DATA_DIR`, `NIX_SUPER_SKILL_SANDBOX`, `NIX_SUPER_SKILL_MAX_BUILD_TIME`, `NIX_SUPER_SKILL_LOG_LEVEL`, and `NIX_SUPER_SKILL_GITHUB_TOKEN` (or `GITHUB_TOKEN`).
+Configuration precedence is defaults → YAML → environment. Use `NIX_SUPER_SKILL_CONFIG` for a custom file. Common overrides include `NIX_SUPER_SKILL_NIX_BINARY`, `NIX_SUPER_SKILL_DATA_DIR`, `NIX_SUPER_SKILL_SANDBOX`, `NIX_SUPER_SKILL_MAX_BUILD_TIME`, `NIX_SUPER_SKILL_MIN_SCORE`, `NIX_SUPER_SKILL_LOG_LEVEL`, and `NIX_SUPER_SKILL_GITHUB_TOKEN` (or `GITHUB_TOKEN`).
 
 ## Development
 

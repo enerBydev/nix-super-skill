@@ -1,0 +1,169 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  createNixosHardwareTool,
+  createNixosModuleGenTool,
+  createNixosOptionTool,
+  createNixosRebuildTool,
+  createNixosTestTool,
+} from "../../../src/skills/nix-nixos/tools/index.js";
+
+describe("nix-nixos tool execution", () => {
+  let workDirs: string[] = [];
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await Promise.all(workDirs.map((dir) => rm(dir, { recursive: true, force: true })));
+    workDirs = [];
+  });
+
+  async function workspace(): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), "nixos-tools-"));
+    workDirs.push(dir);
+    return dir;
+  }
+
+  async function installBinary(name: string, body: string): Promise<string> {
+    const dir = await workspace();
+    const argsFile = join(dir, `${name}-args.txt`);
+    await writeFile(
+      join(dir, name),
+      `#!/bin/sh\nprintf '%s\\n' "$@" > "${argsFile}"\n${body}\n`,
+    );
+    await chmod(join(dir, name), 0o755);
+    vi.stubEnv("PATH", `${dir}:${process.env["PATH"] ?? ""}`);
+    return argsFile;
+  }
+
+  it("runs VM tests through nixos-rebuild build-vm", async () => {
+    const argsFile = await installBinary("nixos-rebuild", 'echo "vm built"');
+    const result = await createNixosTestTool().execute({ config: "/etc/nixos/configuration.nix", vm: true });
+
+    expect(result).toMatchObject({ success: true, data: { action: "build-vm", stdout: "vm built\n", success: true } });
+    expect((await readFile(argsFile, "utf8")).trim().split("\n")).toEqual([
+      "build-vm", "-I", "nixos-config=/etc/nixos/configuration.nix",
+    ]);
+  });
+
+  it("runs non-VM tests through nixos-rebuild test", async () => {
+    const argsFile = await installBinary("nixos-rebuild", 'echo "tested"');
+    const result = await createNixosTestTool().execute({ config: "/etc/nixos/configuration.nix", vm: false });
+
+    expect(result).toMatchObject({ success: true, data: { action: "test", stdout: "tested\n", success: true } });
+    expect((await readFile(argsFile, "utf8")).trim().split("\n")).toEqual([
+      "test", "-I", "nixos-config=/etc/nixos/configuration.nix",
+    ]);
+  });
+
+  it("returns NixOS test failures with their inputs", async () => {
+    await installBinary("nixos-rebuild", 'echo "vm exploded" >&2\nexit 7');
+    const result = await createNixosTestTool().execute({ config: "/tmp/config.nix", vm: true });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain("vm exploded");
+      expect(result.metadata).toEqual({ config: "/tmp/config.nix", vm: true });
+    }
+  });
+
+  it("writes generated hardware configuration to the requested path", async () => {
+    const dir = await workspace();
+    const outputPath = join(dir, "hardware-configuration.nix");
+    await installBinary("nixos-generate-config", 'echo "{ boot.loader.grub.enable = true; }"');
+
+    const result = await createNixosHardwareTool().execute({ outputPath });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data).toMatchObject({ outputPath, message: "Hardware configuration generated" });
+      expect(result.data.content).toContain("boot.loader.grub.enable");
+    }
+    expect(await readFile(outputPath, "utf8")).toContain("boot.loader.grub.enable");
+  });
+
+  it("returns hardware generation failures", async () => {
+    const outputPath = join(await workspace(), "hardware.nix");
+    await installBinary("nixos-generate-config", 'echo "no hardware" >&2\nexit 1');
+    const result = await createNixosHardwareTool().execute({ outputPath });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain("no hardware");
+      expect(result.metadata).toEqual({ outputPath });
+    }
+  });
+
+  it("trims nixos-option output and reports lookup failures", async () => {
+    await installBinary("nixos-option", 'echo "  { enable = true; }  "');
+    expect(await createNixosOptionTool().execute({ pattern: "services.nginx.enable" })).toMatchObject({
+      success: true,
+      data: "{ enable = true; }",
+    });
+
+    await installBinary("nixos-option", 'echo "unknown option" >&2\nexit 1');
+    const failed = await createNixosOptionTool().execute({ pattern: "missing.option" });
+    expect(failed.success).toBe(false);
+    if (!failed.success) {
+      expect(failed.error).toContain("unknown option");
+      expect(failed.metadata).toEqual({ pattern: "missing.option" });
+    }
+  });
+
+  it("validates rebuild maxTime boundaries before invoking the CLI", async () => {
+    const argsFile = await installBinary("nixos-rebuild", 'echo "rebuilt"');
+    const tool = createNixosRebuildTool();
+
+    for (const maxTime of [999, 3600001, 1.5]) {
+      expect((await tool.execute({ action: "switch", maxTime })).success).toBe(false);
+    }
+
+    expect((await tool.execute({ action: "switch", maxTime: 1000, flake: ".#host" })).success).toBe(true);
+    expect((await readFile(argsFile, "utf8")).trim().split("\n")).toEqual(["switch", "--flake", ".#host"]);
+    expect((await tool.execute({ action: "boot", maxTime: 3600000 })).success).toBe(true);
+  });
+
+  it("returns rebuild failures with the exit code", async () => {
+    await installBinary("nixos-rebuild", 'echo "switch failed" >&2\nexit 5');
+    const result = await createNixosRebuildTool().execute({ action: "switch" });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain("switch failed");
+      expect(result.metadata).toMatchObject({ action: "switch", exitCode: 5 });
+    }
+  });
+
+  it("generates module skeletons with and without an enable option", async () => {
+    const dir = await workspace();
+    const tool = createNixosModuleGenTool();
+
+    const withOption = await tool.execute({ moduleName: "my-service", outputDir: dir });
+    expect(withOption.success).toBe(true);
+    if (withOption.success) {
+      expect(withOption.data.content).toContain("lib.mkEnableOption");
+      expect(withOption.data.content).toContain("options.my-service");
+    }
+
+    const withoutOption = await tool.execute({ moduleName: "plain", outputDir: dir, enableOption: false });
+    expect(withoutOption.success).toBe(true);
+    if (withoutOption.success) {
+      expect(withoutOption.data.content).toContain("lib.mkAttrs {}");
+      expect(withoutOption.data.content).not.toContain("mkEnableOption");
+    }
+    expect(await readFile(join(dir, "plain.nix"), "utf8")).toContain("plain");
+  });
+
+  it("returns module generation errors when the output directory is a file", async () => {
+    const dir = await workspace();
+    const blocker = join(dir, "blocker");
+    await writeFile(blocker, "file");
+
+    const result = await createNixosModuleGenTool().execute({ moduleName: "broken", outputDir: blocker });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toBeTruthy();
+      expect(result.metadata).toEqual({ moduleName: "broken", outputDir: blocker });
+    }
+  });
+});

@@ -1,7 +1,7 @@
 // Hybrid RAG: Vector search + Graph expansion + Ranking
 
 import { VectorStore } from "./vector-store.js";
-import { GraphDB, GraphNode } from "./graph-db.js";
+import { GraphDB, GraphNode, MAX_GRAPH_DEPTH } from "./graph-db.js";
 import { reciprocalRankFusion } from "./hybrid-ranking.js";
 import { getEmbedder, embedKnowledgeItems, EmbeddingConfig } from "./embedding-pipeline.js";
 import { KnowledgeItem, KnowledgeResult, KnowledgeQueryOptions, KnowledgeGraphOptions, ToolResult, successResult, errorResult } from "./types.js";
@@ -11,15 +11,42 @@ import { knowledgeQueryDuration } from "./metrics.js";
 
 const logger = getLogger();
 
+const DEFAULT_TOP_K = 10;
+const DEFAULT_GRAPH_DEPTH = 2;
+
+function stringValue(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function stringArray(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0)
+    : [];
+}
+
+export interface KnowledgeGraphQueryDefaults {
+  topK?: number;
+  graphDepth?: number;
+}
+
 export class KnowledgeGraph {
   private vectorStore: VectorStore;
   private graphDb: GraphDB;
   private embeddingConfig: EmbeddingConfig;
+  private topK: number;
+  private graphDepth: number;
 
-  constructor(vectorStore: VectorStore, graphDb: GraphDB, embeddingConfig: EmbeddingConfig) {
+  constructor(
+    vectorStore: VectorStore,
+    graphDb: GraphDB,
+    embeddingConfig: EmbeddingConfig,
+    queryDefaults: KnowledgeGraphQueryDefaults = {}
+  ) {
     this.vectorStore = vectorStore;
     this.graphDb = graphDb;
     this.embeddingConfig = embeddingConfig;
+    this.topK = queryDefaults.topK ?? DEFAULT_TOP_K;
+    this.graphDepth = Math.max(1, Math.min(queryDefaults.graphDepth ?? DEFAULT_GRAPH_DEPTH, MAX_GRAPH_DEPTH));
   }
 
   async query(options: KnowledgeQueryOptions): Promise<ToolResult<KnowledgeResult>> {
@@ -33,8 +60,9 @@ export class KnowledgeGraph {
         const queryEmbedding = Array.from(output.data) as number[];
 
         // 2. Vector search
+        const limit = options.limit ?? this.topK;
         const vectorResults = await this.vectorStore.search(queryEmbedding, {
-          k: options.limit ?? 10,
+          k: limit,
           filter: { type: options.type },
         });
 
@@ -44,13 +72,13 @@ export class KnowledgeGraph {
 
         if (nodeIds.length > 0) {
           graphContext = await this.graphDb.expand(nodeIds, {
-            depth: 2,
+            depth: this.graphDepth,
             relations: ["CONFIGURES", "DEPENDS_ON", "EXAMPLE_OF", "OVERRIDES"],
           });
         }
 
         // 4. Fuse vector and graph candidates with reciprocal rank fusion.
-        const ranked = reciprocalRankFusion(vectorResults, graphContext, { limit: options.limit ?? 10 });
+        const ranked = reciprocalRankFusion(vectorResults, graphContext, { limit });
         const degradedReason = !this.graphDb.isAvailable()
           ? "graph_unavailable"
           : graphContext.length === 0 ? "no_graph_matches" : undefined;
@@ -101,9 +129,16 @@ export class KnowledgeGraph {
           type: "example" as const,
           title: `Example: ${example.description}`,
           content: example.code,
-          source: example.repo_url,
+          source: example.source_url ?? example.repo_url,
           score: 1.0,
-          metadata: { stars: example.stars, language: example.language, framework: example.framework },
+          metadata: {
+            stars: example.stars,
+            language: example.language,
+            framework: example.framework,
+            ...(example.revision ? { revision: example.revision } : {}),
+            ...(example.path ? { path: example.path } : {}),
+            ...(example.source_url ? { sourceUrl: example.source_url } : {}),
+          },
         }));
 
         return successResult(examples);
@@ -189,10 +224,14 @@ export class KnowledgeGraph {
           itemId: item.id,
           code: item.content,
           description: item.title,
-          repo_url: item.source,
-          stars: item.metadata["stars"] as number,
-          language: item.metadata["language"] as string,
-          framework: item.metadata["framework"] as string,
+          repo_url: stringValue(item.metadata["repoUrl"]) ?? item.source,
+          source_url: stringValue(item.metadata["sourceUrl"]) ?? item.source,
+          revision: stringValue(item.metadata["revision"]),
+          path: stringValue(item.metadata["path"]),
+          stars: typeof item.metadata["stars"] === "number" ? item.metadata["stars"] : 0,
+          language: stringValue(item.metadata["language"]),
+          framework: stringValue(item.metadata["framework"]),
+          packages: stringArray(item.metadata["packages"]),
         });
         break;
     }
@@ -211,7 +250,7 @@ export class KnowledgeGraph {
         break;
 
       case "example":
-        for (const pkg of (item.metadata["packages"] as string[]) ?? []) {
+        for (const pkg of stringArray(item.metadata["packages"])) {
           await this.graphDb.upsertRelationship(
             "Example", "id", item.id,
             "EXAMPLE_OF",

@@ -3,15 +3,19 @@
 // Kuzu's npm package is deprecated and unmaintained, so this backend implements
 // the graph contract with SQLite tables, indexes, recursive CTEs, and bounded
 // traversal. Raw Cypher is intentionally not emulated; callers use typed methods.
+// The legacy query() entry point is deprecated and throws instead of returning [].
 
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { GraphQueryUnsupportedError } from "./errors.js";
 import { getLogger } from "./logger.js";
 import { withSpan } from "./tracing.js";
 
 const logger = getLogger();
 const identifier = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+export const MAX_GRAPH_DEPTH = 4;
 
 export interface GraphDBConfig {
   dataDir: string;
@@ -32,6 +36,9 @@ export interface GraphExample {
   stars: number;
   language?: string;
   framework?: string;
+  revision?: string;
+  path?: string;
+  source_url?: string;
 }
 
 export interface GraphOptionTrace {
@@ -136,14 +143,15 @@ export class GraphDB {
     return row?.id ?? null;
   }
 
-  async query(_cypher: string, _params: Record<string, unknown> = {}): Promise<unknown[]> {
+  /**
+   * @deprecated Raw Cypher is not supported by the SQLite graph backend.
+   * Use `expand`, `findExamples`, or `traceOption` instead. This method will
+   * be removed in a future release.
+   * @throws {GraphQueryUnsupportedError} Always; raw Cypher is never executed.
+   */
+  async query(_cypher: string, _params: Record<string, unknown> = {}): Promise<never> {
     return withSpan("graph.query", async (_span) => {
-      if (!this.isAvailable()) {
-        logger.warn("Graph DB not initialized");
-        return [];
-      }
-      logger.warn("Raw Cypher is not supported by the SQLite graph backend; use typed graph methods");
-      return [];
+      throw new GraphQueryUnsupportedError();
     });
   }
 
@@ -199,7 +207,7 @@ export class GraphDB {
       const ids = nodeIds.filter((id) => typeof id === "string" && id.length > 0).slice(0, 100);
       if (ids.length === 0) return [];
 
-      const depth = Math.max(1, Math.min(options.depth ?? 2, 4));
+      const depth = Math.max(1, Math.min(options.depth ?? 2, MAX_GRAPH_DEPTH));
       const relations = (options.relations ?? []).filter((relation) => identifier.test(relation)).slice(0, 20);
       const placeholders = ids.map(() => "?").join(", ");
       const relationClause = relations.length > 0
@@ -265,7 +273,7 @@ export class GraphDB {
         WHERE e.type = 'EXAMPLE_OF' AND p.label = 'Package'
           AND json_extract(p.properties, '$.name') = ?
           ${filters.length > 0 ? `AND ${filters.join(" AND ")}` : ""}
-        ORDER BY json_extract(ex.properties, '$.stars') DESC
+        ORDER BY json_extract(ex.properties, '$.stars') DESC, ex.id
         LIMIT ?
       `).all(...params) as Array<{ properties: string }>;
 
@@ -277,8 +285,11 @@ export class GraphDB {
           code: String(properties["code"] ?? ""),
           repo_url: String(properties["repo_url"] ?? ""),
           stars: Number(properties["stars"] ?? 0),
-          language: typeof properties["language"] === "string" ? properties["language"] : undefined,
-          framework: typeof properties["framework"] === "string" ? properties["framework"] : undefined,
+          ...(typeof properties["language"] === "string" ? { language: properties["language"] } : {}),
+          ...(typeof properties["framework"] === "string" ? { framework: properties["framework"] } : {}),
+          ...(typeof properties["revision"] === "string" ? { revision: properties["revision"] } : {}),
+          ...(typeof properties["path"] === "string" ? { path: properties["path"] } : {}),
+          ...(typeof properties["source_url"] === "string" ? { source_url: properties["source_url"] } : {}),
         };
       });
     } catch (error) {

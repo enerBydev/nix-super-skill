@@ -48,6 +48,15 @@ export class KnowledgeGraphError extends Error {
   }
 }
 
+export class GraphQueryUnsupportedError extends Error {
+  constructor() {
+    super(
+      "GraphDB.query() does not support raw Cypher: the SQLite graph backend exposes typed methods (expand, findExamples, traceOption) instead"
+    );
+    this.name = "GraphQueryUnsupportedError";
+  }
+}
+
 export class PipelineError extends Error {
   constructor(message: string, public readonly stepId: string, public readonly pipeline: string) {
     super(message);

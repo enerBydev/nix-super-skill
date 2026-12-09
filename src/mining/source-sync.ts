@@ -25,6 +25,11 @@ export async function saveSourceSync(path: string, state: SourceSyncState): Prom
   await rename(temporary, path);
 }
 
+/**
+ * State is keyed by the stable source identity (`IncomingSyncItem.id`), never by
+ * the revision. `contentHash` alone decides unchanged vs updated; `revision` is
+ * provenance metadata that is refreshed in place.
+ */
 export function diffSourceSync(previous: SourceSyncState | null, incoming: IncomingSyncItem[]): SyncDiff {
   const diff: SyncDiff = { added: [], updated: [], unchanged: [], removed: [] };
   const incomingById = new Map(incoming.map((item) => [item.id, item]));
@@ -32,7 +37,7 @@ export function diffSourceSync(previous: SourceSyncState | null, incoming: Incom
   for (const item of incomingById.values()) {
     const existing = previous?.items[item.id];
     if (!existing || existing.removedAt) diff.added.push(item.id);
-    else if (existing.contentHash !== item.contentHash || existing.revision !== item.revision) diff.updated.push(item.id);
+    else if (existing.contentHash !== item.contentHash) diff.updated.push(item.id);
     else diff.unchanged.push(item.id);
   }
 
@@ -47,7 +52,15 @@ export function diffSourceSync(previous: SourceSyncState | null, incoming: Incom
 export function applySourceSync(
   previous: SourceSyncState | null,
   incoming: IncomingSyncItem[],
-  metadata: { source: string; revision?: string; cursor?: string; etag?: string; now?: string }
+  metadata: {
+    source: string;
+    revision?: string;
+    cursor?: string;
+    etag?: string;
+    now?: string;
+    /** Tombstone previous items missing from incoming. Set false when enumeration was incomplete. */
+    allowRemovals?: boolean;
+  }
 ): SourceSyncState {
   const now = metadata.now ?? new Date().toISOString();
   const items: SourceSyncState["items"] = { ...(previous?.items ?? {}) };
@@ -59,13 +72,15 @@ export function applySourceSync(
       id: item.id,
       contentHash: item.contentHash,
       revision: item.revision,
-      updatedAt: existing && !existing.removedAt && existing.contentHash === item.contentHash && existing.revision === item.revision
+      updatedAt: existing && !existing.removedAt && existing.contentHash === item.contentHash
         ? existing.updatedAt
         : now,
     };
   }
-  for (const [id, existing] of Object.entries(items)) {
-    if (!incomingById.has(id) && !existing.removedAt) items[id] = { ...existing, removedAt: now };
+  if (metadata.allowRemovals ?? true) {
+    for (const [id, existing] of Object.entries(items)) {
+      if (!incomingById.has(id) && !existing.removedAt) items[id] = { ...existing, removedAt: now };
+    }
   }
 
   return {

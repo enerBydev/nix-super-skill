@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -61,5 +61,31 @@ describe("withFileLock", () => {
   it("removes its own lock after completion", async () => {
     await withFileLock(lockPath, async () => undefined);
     await expect(readFile(lockPath, "utf8")).rejects.toThrow();
+  });
+
+  it("recovers an old empty lock left by a crashed process", async () => {
+    await writeFile(lockPath, "");
+    const old = new Date(Date.now() - 1_000_000);
+    await utimes(lockPath, old, old);
+
+    await expect(withFileLock(lockPath, async () => "recovered", { retryMs: 5 })).resolves.toBe("recovered");
+    await expect(readFile(lockPath, "utf8")).rejects.toThrow();
+  });
+
+  it("recovers an old truncated lock left by a crashed process", async () => {
+    await writeFile(lockPath, '{"token":"trunc');
+    const old = new Date(Date.now() - 1_000_000);
+    await utimes(lockPath, old, old);
+
+    await expect(withFileLock(lockPath, async () => "recovered", { retryMs: 5 })).resolves.toBe("recovered");
+    await expect(readFile(lockPath, "utf8")).rejects.toThrow();
+  });
+
+  it("times out without deleting a recent empty lock", async () => {
+    await writeFile(lockPath, "");
+
+    await expect(withFileLock(lockPath, async () => undefined, { timeoutMs: 100, retryMs: 10 }))
+      .rejects.toThrow("Timed out waiting for lock");
+    expect(await readFile(lockPath, "utf8")).toBe("");
   });
 });

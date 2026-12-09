@@ -18,6 +18,9 @@ export interface NixSuperSkillConfig {
     vectorDb: "sqlite-vec" | "chroma" | "qdrant";
     graphDb: "kuzu" | "sqlite";
     dataDir: string;
+    topK?: number;
+    graphDepth?: number;
+    minScore?: number;
   };
   logging: {
     level: "trace" | "debug" | "info" | "warn" | "error";
@@ -26,7 +29,6 @@ export interface NixSuperSkillConfig {
   updater: {
     autoUpdate: boolean;
     updateInterval: string;
-    nixpkgsChannels: string[];
   };
 }
 
@@ -52,6 +54,7 @@ export async function createNixSuperSkill(config: NixSuperSkillConfig): Promise<
   const vectorStore = new VectorStore({
     dataDir: config.knowledgeGraph.dataDir,
     dimension: 768,
+    minScore: config.knowledgeGraph.minScore,
   });
   const graphDb = new GraphDB({ dataDir: config.knowledgeGraph.dataDir });
   const knowledgeGraph = new KnowledgeGraph(vectorStore, graphDb, {
@@ -59,6 +62,9 @@ export async function createNixSuperSkill(config: NixSuperSkillConfig): Promise<
     chunkSize: 512,
     chunkOverlap: 50,
     batchSize: 32,
+  }, {
+    topK: config.knowledgeGraph.topK,
+    graphDepth: config.knowledgeGraph.graphDepth,
   });
   const pipelineEngine = new PipelineEngine(undefined, []);
   await pipelineEngine.loadPipelines();

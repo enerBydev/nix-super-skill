@@ -8,6 +8,7 @@ This manifest is an inventory, not an argument schema. Use MCP `tools/list` for 
 - Mutating operations (`nix.nixos.*`, `nix.hm.switch`, `nix.devenv.up`, `nix.build`, `nix.run`) require explicit user intent and a concrete target configuration. Never run them speculatively or against an unspecified host.
 - Generated projects and files are written under the requested `projectDir`. Read the artifact back and validate it instead of trusting the tool's success flag.
 - `nix.knowledge.graph` uses the embedded SQLite graph backend with bounded traversal. Knowledge queries use reciprocal rank fusion when graph candidates contribute; otherwise they report `mode: "vector"` with a `degradedReason`. Do not present vector-only results as hybrid.
+- `nix.knowledge.example` returns only mined code examples with an explicit `EXAMPLE_OF` edge to the requested package. An empty result means no example declared that package; do not substitute an unrelated example or claim a link that metadata does not contain.
 
 ## Pipelines
 
@@ -45,6 +46,12 @@ Parameter validation reports missing, unknown, or invalid values; correct every 
 - Claude Code project registration is validated, but an untrusted directory leaves the server at `Pending approval`, so MCP health and tool execution remain unverified.
 - Gemini was not tested (CLI not installed), and host-specific hooks/slash commands are not verified. Do not claim universal native support.
 - Run `npm run check:hosts` for the deterministic checks (no LLM calls); see the host support and execution matrix in the repository documentation for per-layer status.
+
+## Knowledge updating and mining
+
+- Mining is not an MCP tool. It runs through the `nix-super-skill update` CLI (opt-in `updater.mining` configuration) or the repository's GitHub Actions workflow.
+- The scheduled workflow publishes only the documentation/wiki knowledge index. Its `mine-sources` job runs bounded GitHub mining when `MINING_GITHUB_REPOSITORIES` is configured and bounded nixpkgs mining when `MINING_NIXPKGS_ENABLED` is `true`; it fails fast if neither is configured. It publishes no package or index but retains a two-day `mining-cache` artifact (documents and source-sync state only, never the token), and fails on empty or partial evidence.
+- The same job also mines bounded nixpkgs package metadata when `MINING_NIXPKGS_ENABLED` is `true`: it installs upstream Nix, resolves the channel branch to an immutable commit, searches `github:NixOS/nixpkgs/<revision>` with a bounded query/limit/timeout, and records the revision in document provenance. That mining output is not embedded or published automatically; consuming the artifact and rebuilding embeddings from it remain manual.
 
 ## Configuration
 

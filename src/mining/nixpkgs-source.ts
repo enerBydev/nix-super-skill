@@ -61,7 +61,7 @@ function normalizePackage(attributePath: string, raw: unknown): NixpkgsPackageMe
   };
 }
 
-function packageMarkdown(metadata: NixpkgsPackageMetadata, channel: string, revision: string): string {
+function packageMarkdown(metadata: NixpkgsPackageMetadata, channel: string): string {
   return [
     `# ${metadata.attributePath}`,
     `- name: ${metadata.name ?? metadata.attributePath.split(".").pop() ?? metadata.attributePath}`,
@@ -72,7 +72,6 @@ function packageMarkdown(metadata: NixpkgsPackageMetadata, channel: string, revi
     `- platforms: ${metadata.platforms.join(", ") || "(unknown)"}`,
     `- maintainers: ${metadata.maintainers.join(", ") || "(unknown)"}`,
     `- channel: ${channel}`,
-    `- revision: ${revision}`,
     `- position: ${metadata.position ?? "(unknown)"}`,
   ].join("\n");
 }
@@ -112,9 +111,17 @@ export class NixpkgsSourceMiner {
       if (!search.success || !search.data) throw new Error(search.error ?? "nixpkgs search failed");
 
       const incoming: IncomingSyncItem[] = [];
-      for (const [attributePath, raw] of Object.entries(search.data).slice(0, this.config.maxPackages)) {
+      const entries = Object.entries(search.data);
+      const selected = entries.slice(0, this.config.maxPackages);
+      let enumerationComplete = true;
+      if (selected.length < entries.length) {
+        enumerationComplete = false;
+        errors.push(`enumeration truncated: ${entries.length} packages returned, limit is ${this.config.maxPackages}`);
+      }
+      for (const [attributePath, raw] of selected) {
         const normalized = normalizePackage(attributePath, raw);
         if (typeof normalized === "string") {
+          enumerationComplete = false;
           skipped += 1;
           errors.push(normalized);
           continue;
@@ -122,14 +129,22 @@ export class NixpkgsSourceMiner {
 
         const document = createDocument({
           title: `nixpkgs:${attributePath}`,
-          content: packageMarkdown(normalized, this.config.channel, this.config.revision),
+          content: packageMarkdown(normalized, this.config.channel),
           mimeType: "text/markdown",
           provenance: {
             sourceType: "nixpkgs",
             sourceUrl: packageSourceUrl(normalized.position, this.config.revision),
+            sourceIdentity: `nixpkgs:${this.config.channel}/${attributePath}`,
             revision: this.config.revision,
             fetchedAt: (this.config.now?.() ?? new Date()).toISOString(),
             license: normalized.license,
+          },
+          metadata: {
+            // Match the package identity used by the local indexer: the attribute
+            // leaf, not the versioned derivation name.
+            packageName: attributePath.split(".").pop() ?? normalized.name ?? attributePath,
+            attributePath,
+            ...(normalized.version ? { version: normalized.version } : {}),
           },
           maxChars: 2000,
           overlap: 100,
@@ -146,16 +161,17 @@ export class NixpkgsSourceMiner {
         source,
         revision: this.config.revision,
         now: (this.config.now?.() ?? new Date()).toISOString(),
+        allowRemovals: enumerationComplete,
       });
       await saveSourceSync(statePath, state);
 
       return [{
         source,
         success: incoming.length > 0,
-        partial: errors.length > 0,
+        partial: !enumerationComplete,
         packagesIndexed: diff.added.length + diff.updated.length,
         packagesUnchanged: diff.unchanged.length,
-        packagesRemoved: diff.removed.length,
+        packagesRemoved: enumerationComplete ? diff.removed.length : 0,
         skipped,
         errors,
         tookMs: Date.now() - start,
