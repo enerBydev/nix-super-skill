@@ -6,7 +6,6 @@ import { KnowledgeItem } from "../../src/core/types.js";
 import { mkdtemp, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
-const embedderAvailable = true;
 
 describe("KnowledgeGraph Integration", () => {
   let kg: KnowledgeGraph;
@@ -81,7 +80,7 @@ describe("KnowledgeGraph Integration", () => {
     await rm(tempDir, { recursive: true, force: true });
   });
 
-  it.skipIf(!embedderAvailable)("should query knowledge graph successfully", async () => {
+  it("should query knowledge graph successfully", async () => {
     const result = await kg.query({
       question: "How to enable PostgreSQL?",
       type: "option",
@@ -98,7 +97,7 @@ describe("KnowledgeGraph Integration", () => {
     }
   });
 
-  it.skipIf(!embedderAvailable)("should query without type filter", async () => {
+  it("should query without type filter", async () => {
     const result = await kg.query({
       question: "database",
       limit: 10,
