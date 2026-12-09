@@ -60,6 +60,8 @@ knowledgeGraph:
   dataDir: ~/nix-data
   chunkSize: 100
   chunkOverlap: 20
+  topK: 5
+  graphDepth: 3
 updater:
   githubToken: file-token
 logging:
@@ -79,6 +81,8 @@ logging:
     expect(config.nix.maxBuildTime).toBe(2000);
     expect(config.nix.experimentalFeatures).toEqual(["flakes"]);
     expect(config.knowledgeGraph.dataDir).toBe(resolve(homedir(), "nix-data"));
+    expect(config.knowledgeGraph.topK).toBe(5);
+    expect(config.knowledgeGraph.graphDepth).toBe(3);
     expect(config.updater.githubToken).toBe("environment-token");
     expect(config.logging.level).toBe("warn");
   });

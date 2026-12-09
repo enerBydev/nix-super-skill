@@ -18,6 +18,8 @@ export interface NixSuperSkillConfig {
     vectorDb: "sqlite-vec" | "chroma" | "qdrant";
     graphDb: "kuzu" | "sqlite";
     dataDir: string;
+    topK?: number;
+    graphDepth?: number;
   };
   logging: {
     level: "trace" | "debug" | "info" | "warn" | "error";
@@ -59,6 +61,9 @@ export async function createNixSuperSkill(config: NixSuperSkillConfig): Promise<
     chunkSize: 512,
     chunkOverlap: 50,
     batchSize: 32,
+  }, {
+    topK: config.knowledgeGraph.topK,
+    graphDepth: config.knowledgeGraph.graphDepth,
   });
   const pipelineEngine = new PipelineEngine(undefined, []);
   await pipelineEngine.loadPipelines();
