@@ -86,6 +86,30 @@ describe("GitHubSourceMiner against a controlled HTTP service", () => {
     expect(second[0]).toMatchObject({ success: true, documentsIndexed: 0, documentsUnchanged: 2, documentsRemoved: 0 });
   });
 
+  it("carries the source path and explicit package metadata into mined documents", async () => {
+    routes["/repos/o/r/commits/main"] = (_request, response) => json(response, 200, { sha: "revision1" });
+    routes["/repos/o/r/contents/flake.nix?ref=revision1"] = (_request, response) =>
+      json(response, 200, fileBody("flake.nix", "{ outputs = { self }: { }; }"));
+
+    const [result] = await new GitHubSourceMiner({
+      repositories: [{ owner: "o", repo: "r", paths: ["flake.nix"], packages: ["postgresql", "postgresql"] }],
+      cacheDir,
+      apiBaseUrl: baseUrl,
+      now,
+    }).syncAll();
+    expect(result).toMatchObject({ success: true, documentsIndexed: 1 });
+
+    const [file] = await readdir(join(cacheDir, "github", "o", "r", "documents"));
+    const document = JSON.parse(await readFile(join(cacheDir, "github", "o", "r", "documents", file!), "utf8"));
+    expect(document.provenance).toMatchObject({
+      sourceType: "github",
+      path: "flake.nix",
+      revision: "revision1",
+      sourceIdentity: "github:o/r/flake.nix",
+    });
+    expect(document.metadata).toEqual({ packages: ["postgresql"] });
+  });
+
   it("keeps identity stable when the revision changes with identical content", async () => {
     routes["/repos/o/r/commits/main"] = (_request, response) => json(response, 200, { sha: "revision1" });
     routes["/repos/o/r/contents/docs/a.md?ref=revision1"] = (_request, response) =>

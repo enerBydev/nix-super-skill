@@ -144,9 +144,13 @@ updater:
         - owner: NixOS
           repo: nixpkgs
           paths: [README.md]
+        - owner: example
+          repo: postgresql-examples
+          paths: [examples/postgresql.nix]
+          packages: [postgresql]
 ```
 
-Without a `mining` section no mining jobs are registered. Mining writes normalized documents under the data directory, where `EmbeddingRebuild` can ingest them.
+Without a `mining` section no mining jobs are registered. Mining writes normalized documents under the data directory, where `EmbeddingRebuild` can ingest them. GitHub chunks that are code files or contain fenced code become `Example` graph nodes with repository, revision, and path provenance; prose chunks stay searchable as `pattern` items. An `EXAMPLE_OF` edge is written only for package names declared in source metadata (the optional `packages` list above) and only when the matching `Package` node exists; package links are never inferred from document text. Nixpkgs mining creates those `Package` nodes from package metadata.
 
 The legacy `nixpkgs-sync` and `github-examples` prototype jobs were removed: they were registered by default but could never succeed (nixpkgs indexing was not implemented and GitHub examples were not extracted or persisted). The bounded `nixpkgs-mining` and `github-mining` jobs replace them, so `update --list` only shows jobs that can do real work.
 
@@ -235,7 +239,7 @@ The job is bounded by a 30-minute timeout plus the per-request limits. Nixpkgs m
 |------|-------------|
 | `query` | In-memory semantic search over indexed knowledge |
 | `graph` | Bounded graph expansion from an indexed node or knowledge-item ID |
-| `example` | Requires indexed examples linked to packages; source mining persists example documents but does not create those links |
+| `example` | Find mined code examples explicitly linked to a package (`EXAMPLE_OF`); requires declared package metadata and a matching `Package` node |
 
 Vector search returns at most `k` items ordered by descending cosine similarity. A hit is kept only when its score is **strictly greater** than `knowledgeGraph.minScore` (default `0.1`, the historical fixed cutoff; valid range `-1..1`). Set `minScore: -1` to always return the top k, or raise it to keep only strong matches. Items without a usable embedding score `0`, so a positive cutoff excludes them. The same default applies when `VectorStore` is constructed directly without `minScore`.
 

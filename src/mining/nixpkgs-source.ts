@@ -139,6 +139,13 @@ export class NixpkgsSourceMiner {
             fetchedAt: (this.config.now?.() ?? new Date()).toISOString(),
             license: normalized.license,
           },
+          metadata: {
+            // Match the package identity used by the local indexer: the attribute
+            // leaf, not the versioned derivation name.
+            packageName: attributePath.split(".").pop() ?? normalized.name ?? attributePath,
+            attributePath,
+            ...(normalized.version ? { version: normalized.version } : {}),
+          },
           maxChars: 2000,
           overlap: 100,
         });
