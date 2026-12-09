@@ -119,6 +119,57 @@ describe("GitHubSourceMiner against a controlled HTTP service", () => {
     expect(result.errors.join(" ")).toContain("GitHub API 500");
   });
 
+  it("does not tombstone files when a later enumeration is incomplete", async () => {
+    routes["/repos/o/r/commits/main"] = (_request, response) => json(response, 200, { sha: "revision1" });
+    routes["/repos/o/r/contents/docs/a.md?ref=revision1"] = (_request, response) =>
+      json(response, 200, fileBody("docs/a.md", "# A"));
+    routes["/repos/o/r/contents/docs/b.md?ref=revision1"] = (_request, response) =>
+      json(response, 200, fileBody("docs/b.md", "# B"));
+
+    const [first] = await miner(["docs/a.md", "docs/b.md"]).syncAll();
+    expect(first).toMatchObject({ success: true, partial: false, documentsIndexed: 2, documentsRemoved: 0 });
+
+    routes["/repos/o/r/commits/main"] = (_request, response) => json(response, 200, { sha: "revision2" });
+    routes["/repos/o/r/contents/docs/a.md?ref=revision2"] = (_request, response) =>
+      json(response, 200, fileBody("docs/a.md", "# A changed"));
+    routes["/repos/o/r/contents/docs/b.md?ref=revision2"] = (_request, response) =>
+      json(response, 500, { message: "boom" });
+
+    const [second] = await miner(["docs/a.md", "docs/b.md"]).syncAll();
+    expect(second).toMatchObject({ success: true, partial: true, documentsIndexed: 1, documentsRemoved: 0 });
+    expect(second.errors.join(" ")).toContain("GitHub API 500");
+
+    const state = await loadSourceSync(join(cacheDir, "github", "o", "r", "source-sync.json"));
+    const items = Object.values(state?.items ?? {});
+    // The failed path keeps its prior entry, and the successfully updated document gets a new
+    // content-addressed entry without tombstoning the old version during a partial run.
+    expect(items.every((item) => !item.removedAt)).toBe(true);
+    expect(items.filter((item) => item.revision === "revision2")).toHaveLength(1);
+    expect(items.filter((item) => item.revision === "revision1")).toHaveLength(2);
+  });
+
+  it("preserves prior items when every content request fails", async () => {
+    routes["/repos/o/r/commits/main"] = (_request, response) => json(response, 200, { sha: "revision1" });
+    routes["/repos/o/r/contents/docs/a.md?ref=revision1"] = (_request, response) =>
+      json(response, 200, fileBody("docs/a.md", "# A"));
+    routes["/repos/o/r/contents/docs/b.md?ref=revision1"] = (_request, response) =>
+      json(response, 200, fileBody("docs/b.md", "# B"));
+    await miner(["docs/a.md", "docs/b.md"]).syncAll();
+
+    routes["/repos/o/r/commits/main"] = (_request, response) => json(response, 200, { sha: "revision2" });
+    routes["/repos/o/r/contents/docs/a.md?ref=revision2"] = (_request, response) =>
+      json(response, 500, { message: "boom" });
+    routes["/repos/o/r/contents/docs/b.md?ref=revision2"] = (_request, response) =>
+      json(response, 500, { message: "boom" });
+
+    const [second] = await miner(["docs/a.md", "docs/b.md"]).syncAll();
+    expect(second).toMatchObject({ success: false, partial: true, documentsIndexed: 0, documentsRemoved: 0 });
+
+    const state = await loadSourceSync(join(cacheDir, "github", "o", "r", "source-sync.json"));
+    expect(Object.keys(state?.items ?? {})).toHaveLength(2);
+    expect(Object.values(state?.items ?? {}).every((item) => !item.removedAt && item.revision === "revision1")).toBe(true);
+  });
+
   it("records a removed file as a tombstone instead of deleting history", async () => {
     routes["/repos/o/r/commits/main"] = (_request, response) => json(response, 200, { sha: "revision1" });
     routes["/repos/o/r/contents/docs/a.md?ref=revision1"] = (_request, response) =>

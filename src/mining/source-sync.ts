@@ -47,7 +47,15 @@ export function diffSourceSync(previous: SourceSyncState | null, incoming: Incom
 export function applySourceSync(
   previous: SourceSyncState | null,
   incoming: IncomingSyncItem[],
-  metadata: { source: string; revision?: string; cursor?: string; etag?: string; now?: string }
+  metadata: {
+    source: string;
+    revision?: string;
+    cursor?: string;
+    etag?: string;
+    now?: string;
+    /** Tombstone previous items missing from incoming. Set false when enumeration was incomplete. */
+    allowRemovals?: boolean;
+  }
 ): SourceSyncState {
   const now = metadata.now ?? new Date().toISOString();
   const items: SourceSyncState["items"] = { ...(previous?.items ?? {}) };
@@ -64,8 +72,10 @@ export function applySourceSync(
         : now,
     };
   }
-  for (const [id, existing] of Object.entries(items)) {
-    if (!incomingById.has(id) && !existing.removedAt) items[id] = { ...existing, removedAt: now };
+  if (metadata.allowRemovals ?? true) {
+    for (const [id, existing] of Object.entries(items)) {
+      if (!incomingById.has(id) && !existing.removedAt) items[id] = { ...existing, removedAt: now };
+    }
   }
 
   return {
