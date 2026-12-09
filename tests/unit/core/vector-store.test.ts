@@ -1,9 +1,37 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { VectorStore } from "../../../src/core/vector-store.js";
+import { DEFAULT_MIN_SCORE, VectorStore } from "../../../src/core/vector-store.js";
 import { KnowledgeItem } from "../../../src/core/types.js";
 import { mkdtemp, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
+
+const DIMENSION = 768;
+
+function queryEmbedding(): number[] {
+  const query = new Array(DIMENSION).fill(0);
+  query[0] = 1;
+  return query;
+}
+
+// Unit vector whose cosine similarity with queryEmbedding() is `similarity`.
+function embeddingAt(similarity: number): number[] {
+  const embedding = new Array(DIMENSION).fill(0);
+  embedding[0] = similarity;
+  embedding[1] = Math.sqrt(1 - similarity * similarity);
+  return embedding;
+}
+
+function itemWith(id: string, embedding: number[]): KnowledgeItem {
+  return {
+    id,
+    type: "package",
+    title: id,
+    content: id,
+    source: "test",
+    score: 0,
+    metadata: { embedding },
+  };
+}
 
 describe("VectorStore", () => {
   let store: VectorStore;
@@ -13,7 +41,7 @@ describe("VectorStore", () => {
     tempDir = await mkdtemp(join(tmpdir(), "nix-vs-test-"));
     store = new VectorStore({
       dataDir: tempDir,
-      dimension: 768,
+      dimension: DIMENSION,
     });
   });
 
@@ -87,6 +115,73 @@ describe("VectorStore", () => {
     await expect(store.search([1, 2])).rejects.toThrow(RangeError);
     await expect(store.search(new Array(768).fill(Number.NaN))).rejects.toThrow(RangeError);
     await expect(store.search(new Array(768).fill(0.1), { k: 0 })).rejects.toThrow(RangeError);
+  });
+
+  it("keeps the historical 0.1 cutoff as the default", async () => {
+    await store.upsert([itemWith("strong", embeddingAt(0.5)), itemWith("weak", embeddingAt(0.05))]);
+
+    const results = await store.search(queryEmbedding(), { k: 10 });
+
+    expect(DEFAULT_MIN_SCORE).toBe(0.1);
+    expect(results.map((result) => result.id)).toEqual(["strong"]);
+  });
+
+  it("excludes hits at or below a configured minScore and keeps stronger ones", async () => {
+    await store.upsert([
+      itemWith("below", embeddingAt(0.15)),
+      itemWith("above", embeddingAt(0.5)),
+    ]);
+    const configured = new VectorStore({ dataDir: tempDir, dimension: DIMENSION, minScore: 0.2 });
+    try {
+      const results = await configured.search(queryEmbedding(), { k: 10 });
+      expect(results.map((result) => result.id)).toEqual(["above"]);
+    } finally {
+      configured.close();
+    }
+  });
+
+  it("returns the top k without a cutoff when minScore is -1", async () => {
+    await store.upsert([
+      itemWith("strong", embeddingAt(0.5)),
+      itemWith("weak", embeddingAt(0.05)),
+      itemWith("orthogonal", embeddingAt(0)),
+    ]);
+    const uncut = new VectorStore({ dataDir: tempDir, dimension: DIMENSION, minScore: -1 });
+    try {
+      const results = await uncut.search(queryEmbedding(), { k: 2 });
+      expect(results.map((result) => result.id)).toEqual(["strong", "weak"]);
+    } finally {
+      uncut.close();
+    }
+  });
+
+  it("treats minScore as a strict lower bound", async () => {
+    await store.upsert([itemWith("target", embeddingAt(0.25))]);
+    const uncut = new VectorStore({ dataDir: tempDir, dimension: DIMENSION, minScore: -1 });
+    let score: number;
+    try {
+      const [hit] = await uncut.search(queryEmbedding(), { k: 1 });
+      expect(hit?.id).toBe("target");
+      score = hit!.score;
+    } finally {
+      uncut.close();
+    }
+
+    const atCutoff = new VectorStore({ dataDir: tempDir, dimension: DIMENSION, minScore: score });
+    const belowCutoff = new VectorStore({ dataDir: tempDir, dimension: DIMENSION, minScore: score - 1e-9 });
+    try {
+      expect(await atCutoff.search(queryEmbedding(), { k: 1 })).toEqual([]);
+      expect((await belowCutoff.search(queryEmbedding(), { k: 1 })).map((result) => result.id)).toEqual(["target"]);
+    } finally {
+      atCutoff.close();
+      belowCutoff.close();
+    }
+  });
+
+  it("rejects an invalid minScore", () => {
+    for (const minScore of [Number.NaN, Number.POSITIVE_INFINITY, -1.5, 1.5]) {
+      expect(() => new VectorStore({ dataDir: tempDir, dimension: DIMENSION, minScore })).toThrow(RangeError);
+    }
   });
 
   it("should reject invalid item embeddings", async () => {

@@ -104,6 +104,27 @@ logging:
     expect(result.success).toBe(false);
   });
 
+  it("defaults minScore to the historical 0.1 cutoff", () => {
+    expect(KnowledgeGraphConfigSchema.parse({}).minScore).toBe(0.1);
+    expect(loadConfig({ env: {} }).knowledgeGraph.minScore).toBe(0.1);
+  });
+
+  it("accepts minScore in -1..1 and rejects values outside it", () => {
+    for (const minScore of [-1, 0, 0.25, 1]) {
+      expect(KnowledgeGraphConfigSchema.safeParse({ minScore }).success).toBe(true);
+    }
+    for (const minScore of [-1.01, 1.01, Number.NaN]) {
+      expect(KnowledgeGraphConfigSchema.safeParse({ minScore }).success).toBe(false);
+    }
+  });
+
+  it("reads minScore from the environment", async () => {
+    const configPath = join(tempDir, "config.yaml");
+    await writeFile(configPath, "");
+    const config = loadConfig({ configPath, env: { NIX_SUPER_SKILL_MIN_SCORE: "0.25" } });
+    expect(config.knowledgeGraph.minScore).toBe(0.25);
+  });
+
   it("reports invalid YAML with its path", async () => {
     const configPath = join(tempDir, "broken.yaml");
     await writeFile(configPath, "nix: [unterminated");

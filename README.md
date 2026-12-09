@@ -211,6 +211,8 @@ Without a `mining` section no mining jobs are registered. Mining writes normaliz
 | `graph` | Bounded graph expansion from an indexed node or knowledge-item ID |
 | `example` | Requires indexed examples; no persistent updater is connected yet |
 
+Vector search returns at most `k` items ordered by descending cosine similarity. A hit is kept only when its score is **strictly greater** than `knowledgeGraph.minScore` (default `0.1`, the historical fixed cutoff; valid range `-1..1`). Set `minScore: -1` to always return the top k, or raise it to keep only strong matches. Items without a usable embedding score `0`, so a positive cutoff excludes them. The same default applies when `VectorStore` is constructed directly without `minScore`.
+
 ### Pipelines (`tools.nix.pipeline.*`)
 | Tool | Description |
 |------|-------------|
@@ -252,6 +254,7 @@ knowledgeGraph:
   vectorDb: "sqlite-vec" # Reserved; current backend is atomic JSON
   graphDb: "sqlite" # Embedded graph backend; "kuzu" is retained only for config compatibility
   dataDir: "~/.cache/nix-super-skill"
+  minScore: 0.1 # Vector-search similarity cutoff (-1..1); hits must score strictly above it
 
 updater:
   autoUpdate: true
@@ -259,7 +262,7 @@ updater:
   nixpkgsChannels: ["nixos-unstable", "nixos-24.11"]
 ```
 
-Configuration precedence is defaults → YAML → environment. Use `NIX_SUPER_SKILL_CONFIG` for a custom file. Common overrides include `NIX_SUPER_SKILL_NIX_BINARY`, `NIX_SUPER_SKILL_DATA_DIR`, `NIX_SUPER_SKILL_SANDBOX`, `NIX_SUPER_SKILL_MAX_BUILD_TIME`, `NIX_SUPER_SKILL_LOG_LEVEL`, and `NIX_SUPER_SKILL_GITHUB_TOKEN` (or `GITHUB_TOKEN`).
+Configuration precedence is defaults → YAML → environment. Use `NIX_SUPER_SKILL_CONFIG` for a custom file. Common overrides include `NIX_SUPER_SKILL_NIX_BINARY`, `NIX_SUPER_SKILL_DATA_DIR`, `NIX_SUPER_SKILL_SANDBOX`, `NIX_SUPER_SKILL_MAX_BUILD_TIME`, `NIX_SUPER_SKILL_MIN_SCORE`, `NIX_SUPER_SKILL_LOG_LEVEL`, and `NIX_SUPER_SKILL_GITHUB_TOKEN` (or `GITHUB_TOKEN`).
 
 ## Development
 

@@ -41,6 +41,7 @@ export async function createOpenCodeSkill(): Promise<OpenCodeSkillContext> {
   const vectorStore = new VectorStore({
     dataDir: config.knowledgeGraph.dataDir,
     dimension: 768,
+    minScore: config.knowledgeGraph.minScore,
   });
   const graphDb = new GraphDB({ dataDir: config.knowledgeGraph.dataDir });
   const knowledgeGraph = new KnowledgeGraph(vectorStore, graphDb, {
