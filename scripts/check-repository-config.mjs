@@ -3,6 +3,7 @@ import YAML from "yaml";
 import { validateCiTriggerWorkflows } from "./ci-trigger-policy.mjs";
 import { validateInstallScriptPolicy } from "./install-script-policy.mjs";
 import { validateChangelog, validateReleaseWorkflow } from "./release-policy.mjs";
+import { validateScheduledMiningWorkflow } from "./scheduled-mining-policy.mjs";
 import { validateSkillManifest } from "./skill-manifest-policy.mjs";
 import { evaluateTypeScript7Readiness } from "./typescript-toolchain-policy.mjs";
 
@@ -32,6 +33,7 @@ for (const file of readdirSync(".github/workflows").filter((name) => name.endsWi
   if (usesNpmCi && workflow.env?.ONNXRUNTIME_NODE_INSTALL !== "skip") {
     errors.push(`${file}: workflows using npm ci must skip optional ONNX Runtime CUDA downloads`);
   }
+  if (file === "scheduled-updaters.yml") errors.push(...validateScheduledMiningWorkflow(workflow));
   for (const [jobName, job] of Object.entries(workflow.jobs ?? {})) {
     for (const [index, step] of (job.steps ?? []).entries()) {
       if (!step.uses) continue;
