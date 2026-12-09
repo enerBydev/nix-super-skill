@@ -8,7 +8,7 @@ import { withSpan } from "../../../core/tracing.js";
 export function createKnowledgeExamplesTool(knowledgeGraph: KnowledgeGraph): Tool {
   return {
     name: "nix.knowledge.example",
-    description: "Find real-world GitHub examples for a package or pattern",
+    description: "Find mined GitHub code examples explicitly linked to a package",
     parameters: {
       type: "object",
       properties: {

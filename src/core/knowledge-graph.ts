@@ -14,6 +14,16 @@ const logger = getLogger();
 const DEFAULT_TOP_K = 10;
 const DEFAULT_GRAPH_DEPTH = 2;
 
+function stringValue(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function stringArray(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0)
+    : [];
+}
+
 export interface KnowledgeGraphQueryDefaults {
   topK?: number;
   graphDepth?: number;
@@ -119,9 +129,16 @@ export class KnowledgeGraph {
           type: "example" as const,
           title: `Example: ${example.description}`,
           content: example.code,
-          source: example.repo_url,
+          source: example.source_url ?? example.repo_url,
           score: 1.0,
-          metadata: { stars: example.stars, language: example.language, framework: example.framework },
+          metadata: {
+            stars: example.stars,
+            language: example.language,
+            framework: example.framework,
+            ...(example.revision ? { revision: example.revision } : {}),
+            ...(example.path ? { path: example.path } : {}),
+            ...(example.source_url ? { sourceUrl: example.source_url } : {}),
+          },
         }));
 
         return successResult(examples);
@@ -207,10 +224,14 @@ export class KnowledgeGraph {
           itemId: item.id,
           code: item.content,
           description: item.title,
-          repo_url: item.source,
-          stars: item.metadata["stars"] as number,
-          language: item.metadata["language"] as string,
-          framework: item.metadata["framework"] as string,
+          repo_url: stringValue(item.metadata["repoUrl"]) ?? item.source,
+          source_url: stringValue(item.metadata["sourceUrl"]) ?? item.source,
+          revision: stringValue(item.metadata["revision"]),
+          path: stringValue(item.metadata["path"]),
+          stars: typeof item.metadata["stars"] === "number" ? item.metadata["stars"] : 0,
+          language: stringValue(item.metadata["language"]),
+          framework: stringValue(item.metadata["framework"]),
+          packages: stringArray(item.metadata["packages"]),
         });
         break;
     }
@@ -229,7 +250,7 @@ export class KnowledgeGraph {
         break;
 
       case "example":
-        for (const pkg of (item.metadata["packages"] as string[]) ?? []) {
+        for (const pkg of stringArray(item.metadata["packages"])) {
           await this.graphDb.upsertRelationship(
             "Example", "id", item.id,
             "EXAMPLE_OF",

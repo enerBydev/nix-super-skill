@@ -29,10 +29,10 @@ Layers:
 | Generic MCP stdio client | N/A (manual stdio config) | N/A | Validated | Validated | N/A |
 | OpenCode | Validated | Not tested | Validated (agent session) | Validated (agent session) | Not tested |
 | Claude Code | Validated (registration) | Not tested | Blocked (directory trust) | Not tested | Not tested |
-| Codex | Validated | Not tested | Not tested | Not tested | N/A |
+| Codex | Validated | Not tested | Validated | Validated | N/A |
 | Gemini | Not tested | Not tested | Not tested | Not tested | Not tested |
 
-Tested on 2026-12-08 with Node.js v24.22.3, Nix 2.35.6, OpenCode v2.4.3,
+Tested on 2026-12-09 with Node.js v24.22.3, Nix 2.35.6, OpenCode v2.4.3,
 Claude Code 2.1.337, and codex-cli 0.167.2. The Gemini CLI was not installed.
 Versions matter: host behavior changes between releases.
 
@@ -64,12 +64,25 @@ Version: OpenCode v2.4.3.
   `opencode debug config` resolved the server, including its command array.
 - **Instructions: not tested.** The skill files
   (`.opencode/skill/nix-super-skill/skill.yaml` and `USAGE.md`) are shipped, but
-  loading them through the OpenCode skill installer was not exercised.
+  loading them through the OpenCode skill installer was not exercised. OpenCode
+  v2.4.3 has no `opencode skill` subcommand, so the documented
+  `opencode skill install` path cannot run on this version. The server's
+  `GET /api/skill` endpoint returned an empty list even with a probe `SKILL.md`
+  in the global skills directory, so it provides no evidence that instructions
+  load.
 - **MCP and tools: validated by an agent session.** A real agent executed MCP
   tools from this server. The deterministic script does not repeat this because
-  it would require an LLM call.
+  it would require an LLM call. `GET /api/mcp` in standalone mode also returned
+  an empty list for a project with a resolved MCP entry, so the HTTP API is not
+  authoritative outside a live session either.
 - **Hooks / slash commands: not tested.** OpenCode hooks are declared in
-  `skill.yaml`, but they were not exercised through the host.
+  `skill.yaml`, but they were not exercised through the host. A global plugin
+  module under `~/.config/opencode/plugin/` was executed by an isolated
+  background service (confirmed with a marker file), so the plugin runtime does
+  load local modules. `GET /api/plugin` returned an empty list for it, and the
+  `tool.execute.before` callback did not fire for a successfully executed
+  `session.shell` API call (`echo hook-probe`, exit 0), so hook invocation
+  remains unverified without a model-driven tool call.
 
 `opencode mcp list` is not authoritative for discovery. With the same project
 configuration that `debug config` resolved, it has shown different results across
@@ -90,7 +103,15 @@ Version: codex-cli 0.167.2.
   `config.toml`, and `codex mcp list --json` returned the server with
   `enabled: true` and a `stdio` transport.
 - **Instructions: not tested.** No `AGENTS.md` is shipped by this repository.
-- **MCP and tools: not tested.** No Codex connection or tool call was verified.
+- **MCP: validated.** The deterministic check drives `codex app-server` over
+  stdio JSON-RPC with an isolated `CODEX_HOME`. After `initialize`,
+  `initialized`, and `thread/start`, `mcpServerStatus/list` reported
+  `runtimeStatus: connected` for `nix-super-skill`, with 29 tools and the
+  server's advertised metadata. The app-server protocol is a Codex CLI
+  interface, not a stable public API.
+- **Tools: validated.** Over the same app-server connection,
+  `mcpServer/tool/call` for `nix.pipeline.list` returned the 7 pipelines, and
+  `nix.eval` with `{ "expression": "1 + 1" }` returned the text `2`.
 - **Hooks / slash commands: N/A.** No Codex-specific hooks or slash commands are
   shipped.
 
@@ -105,12 +126,18 @@ Version: Claude Code 2.1.337.
 - **Instructions: not tested.** Slash-command definitions exist in
   `src/integrations/claudecode/slash-commands/`, but installing and loading them
   in Claude Code was not verified.
-- **MCP: blocked.** In a directory that Claude Code has not trusted, the server
-  stays at `⏸ Pending approval (run claude to approve)` and is not
-  health-checked. `claude mcp list` also reports other user-scope servers as
-  `Not checked (folder not trusted)`.
+- **MCP: blocked by directory trust.** In a directory that Claude Code has not
+  trusted, the server stays at `⏸ Pending approval (run claude to approve)` and
+  is not health-checked. `claude mcp list` also reports other user-scope servers
+  as `Not checked (folder not trusted)`. Approval happens through the
+  interactive workspace trust dialog; this CLI version documents no
+  non-interactive command or flag that grants trust. Non-interactive `-p` mode
+  skips the trust dialog, but it runs a model turn, so it is outside this
+  no-LLM matrix. The check does not bypass the permission prompt.
 - **Tools: not tested.** Agent runs were blocked by provider model errors.
-- **Hooks / slash commands: not tested.**
+- **Hooks / slash commands: not tested.** Slash-command files exist in
+  `src/integrations/claudecode/slash-commands/`, but loading them in the host
+  was not verified.
 
 ### Gemini
 
@@ -129,7 +156,9 @@ deterministic, no-LLM checks:
   and the 7 pipelines;
 - resolves an OpenCode project MCP entry with `opencode debug config` and records
   the `opencode mcp list` status as information only;
-- registers and discovers a Codex stdio server in an isolated `CODEX_HOME`;
+- registers and discovers a Codex stdio server in an isolated `CODEX_HOME`,
+  then drives `codex app-server` JSON-RPC to connect to it, verify the tool
+  list, and call `nix.pipeline.list` and (when Nix is available) `nix.eval`;
 - registers a Claude Code project server in an isolated `HOME` and
   `CLAUDE_CONFIG_DIR`, then records the health-check status;
 - skips host CLIs that are not installed;
@@ -141,14 +170,14 @@ npm run build
 npm run check:hosts
 ```
 
-On the tested machine the summary was `8 passed, 0 failed, 1 skipped` (Gemini
+On the tested machine the summary was `11 passed, 0 failed, 1 skipped` (Gemini
 skipped). The script exits non-zero only when an executed deterministic check
 fails.
 
 ## Not claimed
 
 - Universal native support in any host.
-- Codex tool execution.
+- Codex instruction loading (no `AGENTS.md` is shipped).
 - Claude Code MCP health or tool execution.
 - Gemini discovery, MCP, tools, or hooks.
-- OpenCode skill loading, hooks, or slash commands.
+- OpenCode skill installation, hook execution, or slash commands.

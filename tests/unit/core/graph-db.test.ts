@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { GraphDB } from "../../../src/core/graph-db.js";
+import { GraphQueryUnsupportedError } from "../../../src/core/errors.js";
 
 let dataDir: string;
 let graph: GraphDB;
@@ -78,6 +79,9 @@ describe("GraphDB SQLite backend", () => {
       description: "PostgreSQL with flakes",
       code: "{ services.postgresql.enable = true; }",
       repo_url: "https://github.com/example/repo",
+      source_url: "https://github.com/example/repo/blob/rev1/examples/postgresql.nix",
+      revision: "rev1",
+      path: "examples/postgresql.nix",
       stars: 42,
       language: "Nix",
       framework: "flake",
@@ -97,13 +101,22 @@ describe("GraphDB SQLite backend", () => {
         stars: 42,
         language: "Nix",
         framework: "flake",
+        revision: "rev1",
+        path: "examples/postgresql.nix",
+        source_url: "https://github.com/example/repo/blob/rev1/examples/postgresql.nix",
       },
     ]);
     expect(await graph.findExamples("postgresql", { language: "Rust" })).toEqual([]);
   });
 
-  it("degrades raw Cypher explicitly instead of faking it", async () => {
-    expect(await graph.query("MATCH (n) RETURN n")).toEqual([]);
+  it("rejects raw Cypher explicitly instead of returning an empty array", async () => {
+    await expect(graph.query("MATCH (n) RETURN n")).rejects.toBeInstanceOf(GraphQueryUnsupportedError);
+    await expect(graph.query("MATCH (n) RETURN n")).rejects.toThrow(/does not support raw Cypher/i);
+  });
+
+  it("rejects raw Cypher even when the graph backend is unavailable", async () => {
+    graph.close();
+    await expect(graph.query("MATCH (n) RETURN n")).rejects.toBeInstanceOf(GraphQueryUnsupportedError);
   });
 
   it("ignores nodes without a stable key and closes idempotently", async () => {

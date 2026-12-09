@@ -86,9 +86,10 @@ describe("EmbeddingRebuild", () => {
         revision: "rev",
         fetchedAt: "2026-01-01T00:00:00.000Z",
       },
+      metadata: { packages: ["postgresql"] },
       chunks: [
-        { id: "c1", ordinal: 0, text: "first mined chunk", contentHash: "hash-1" },
-        { id: "c2", ordinal: 1, text: "second mined chunk", contentHash: "hash-2" },
+        { id: "c1", ordinal: 0, text: "```nix\n{ services.postgresql.enable = true; }\n```", contentHash: "hash-1" },
+        { id: "c2", ordinal: 1, text: "prose without code", contentHash: "hash-2" },
       ],
     }));
     await writeFile(join(nixpkgsDir, "doc2.json"), JSON.stringify({
@@ -100,6 +101,7 @@ describe("EmbeddingRebuild", () => {
         revision: "rev",
         fetchedAt: "2026-01-01T00:00:00.000Z",
       },
+      metadata: { packageName: "postgresql", attributePath: "postgresql" },
       chunks: [{ id: "c3", ordinal: 0, text: "package metadata", contentHash: "hash-3" }],
     }));
     await writeFile(
@@ -118,8 +120,17 @@ describe("EmbeddingRebuild", () => {
     expect(items.map((item) => item.id)).toEqual(["doc1#chunk-0", "doc1#chunk-1", "doc2#chunk-0"]);
     expect(items[0]?.source).toBe("https://github.com/o/r/blob/rev/a.md");
     expect(items[0]?.type).toBe("example");
+    expect(items[1]?.type).toBe("pattern");
     expect(items[2]?.type).toBe("package");
-    expect(items[0]?.metadata["revision"]).toBe("rev");
+    expect(items[0]?.metadata).toMatchObject({
+      revision: "rev",
+      path: "a.md",
+      language: "Markdown",
+      repoUrl: "https://github.com/o/r",
+      packages: ["postgresql"],
+      sourceUrl: "https://github.com/o/r/blob/rev/a.md",
+    });
+    expect(items[2]?.metadata["packageName"]).toBe("postgresql");
   });
 
   it("deduplicates canonical mining chunks against previously indexed text", async () => {

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { loadConfig, FullConfigSchema, KnowledgeGraphConfigSchema } from "../../../src/core/config.js";
+import { loadConfig, FullConfigSchema, KnowledgeGraphConfigSchema, MiningConfigSchema } from "../../../src/core/config.js";
 
 describe("Config", () => {
   let tempDir: string;
@@ -101,6 +101,12 @@ logging:
     expect(config.nix.nixBinary).toBe(resolve(homedir(), "bin/nix"));
     expect(config.nix.experimentalFeatures).toEqual(["flakes", "nix-command"]);
     expect(config.knowledgeGraph.dataDir).toBe(resolve(homedir(), "custom-data"));
+  });
+
+  it("accepts explicit package metadata on mining repositories", () => {
+    const repository = { owner: "o", repo: "r", paths: ["flake.nix"], packages: ["postgresql"] };
+    expect(MiningConfigSchema.safeParse({ github: { repositories: [repository] } }).success).toBe(true);
+    expect(MiningConfigSchema.safeParse({ github: { repositories: [{ ...repository, packages: [""] }] } }).success).toBe(false);
   });
 
   it("rejects chunk overlap greater than or equal to chunk size", () => {

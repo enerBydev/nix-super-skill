@@ -37,10 +37,21 @@ export function createCoreHealthChecks(components: {
       components.graphDb.isAvailable() ? "ok" : "warning",
       components.graphDb.isAvailable() ? "" : "Graph backend is not initialized"
     ),
-    indexer: async () => component(
-      components.indexer.isIndexed() ? "ok" : "warning",
-      components.indexer.isIndexed() ? "" : "Nixpkgs index has not been built"
-    ),
+    indexer: async () => {
+      if (!components.indexer.isIndexed()) {
+        return component("warning", "Nixpkgs index has not been built");
+      }
+      const modules = components.indexer.getModuleIndexStatus();
+      if (modules.state === "indexed") {
+        return component(
+          "ok",
+          modules.truncated
+            ? `NixOS modules indexed from ${modules.path} (truncated at the configured file limit)`
+            : `NixOS modules indexed from ${modules.path}`
+        );
+      }
+      return component("warning", modules.reason ?? `NixOS module index is ${modules.state}`);
+    },
     embeddings: async () => component(
       isEmbedderLoaded() ? "ok" : "warning",
       isEmbedderLoaded() ? "" : "Embedding model is loaded on demand"
