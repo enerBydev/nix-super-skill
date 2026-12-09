@@ -1,4 +1,4 @@
-import { open, readFile, unlink } from "node:fs/promises";
+import { open, readFile, stat, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 
 export interface FileLockOptions {
@@ -14,18 +14,33 @@ interface LockRecord {
 }
 
 async function isStale(lockPath: string, staleMs: number): Promise<boolean> {
+  let record: Partial<LockRecord> | undefined;
   try {
-    const record = JSON.parse(await readFile(lockPath, "utf8")) as Partial<LockRecord>;
-    if (typeof record.createdAt === "number" && Date.now() - record.createdAt > staleMs) return true;
-    if (typeof record.pid === "number") {
-      try {
-        process.kill(record.pid, 0);
-        return false;
-      } catch (error) {
-        return (error as NodeJS.ErrnoException).code === "ESRCH";
-      }
+    const parsed: unknown = JSON.parse(await readFile(lockPath, "utf8"));
+    if (typeof parsed === "object" && parsed !== null) record = parsed as Partial<LockRecord>;
+  } catch {
+    // Unreadable or invalid content: a crashed writer may have left an empty or
+    // truncated file. Fall back to the file's mtime to decide whether it is stale.
+  }
+
+  if (record && typeof record.pid === "number") {
+    try {
+      process.kill(record.pid, 0);
+      return false;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") return true;
+      // EPERM: the process exists but cannot be signalled; treat it as alive.
+      return false;
     }
-    return false;
+  }
+
+  if (record && typeof record.createdAt === "number" && Date.now() - record.createdAt > staleMs) {
+    return true;
+  }
+
+  try {
+    const info = await stat(lockPath);
+    return Date.now() - info.mtimeMs > staleMs;
   } catch {
     return false;
   }
