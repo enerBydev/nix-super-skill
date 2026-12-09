@@ -1,8 +1,12 @@
 export const MINING_JOB_NAME = "mine-sources";
 export const MINING_GATE = "vars.MINING_ENABLED == 'true'";
 export const MINING_SCRIPT = "scripts/run-scheduled-mining.mjs";
+export const MINING_ARTIFACT_NAME = "mining-cache";
+export const MINING_ARTIFACT_PATH = "${{ runner.temp }}/mining-cache";
+export const MINING_ARTIFACT_RETENTION_DAYS = 2;
 
 const forbiddenPublicationCommands = ["npm publish", "gh release", "git push", "docker push"];
+const pinnedUploadArtifact = /^actions\/upload-artifact@[0-9a-f]{40}$/;
 
 function isReadOnlyPermissions(permissions) {
   return Object.values(permissions ?? {}).every((value) => value === "read" || value === "none");
@@ -29,15 +33,42 @@ export function validateScheduledMiningWorkflow(workflow) {
 
   const steps = job.steps ?? [];
   const runText = steps.map((step) => step.run ?? "").join("\n");
-  if (!runText.includes(MINING_SCRIPT)) {
+  const miningIndex = steps.findIndex((step) => (step.run ?? "").includes(MINING_SCRIPT));
+  if (miningIndex < 0) {
     errors.push(`${MINING_JOB_NAME} must run ${MINING_SCRIPT}`);
-  }
-  if (steps.some((step) => typeof step.uses === "string" && step.uses.startsWith("actions/upload-artifact@"))) {
-    errors.push(`${MINING_JOB_NAME} must not publish artifacts`);
   }
   for (const command of forbiddenPublicationCommands) {
     if (runText.includes(command)) errors.push(`${MINING_JOB_NAME} must not run "${command}"`);
   }
+
+  const artifactSteps = steps.filter(
+    (step) => typeof step.uses === "string" && step.uses.startsWith("actions/upload-artifact@")
+  );
+  if (artifactSteps.length !== 1) {
+    errors.push(`${MINING_JOB_NAME} must upload exactly one ${MINING_ARTIFACT_NAME} artifact`);
+  }
+  const artifact = artifactSteps[0];
+  if (artifact) {
+    if (!pinnedUploadArtifact.test(artifact.uses)) {
+      errors.push(`${MINING_JOB_NAME} upload-artifact must be pinned to a full commit SHA`);
+    }
+    if (artifact.with?.name !== MINING_ARTIFACT_NAME) {
+      errors.push(`${MINING_JOB_NAME} artifact must be named ${MINING_ARTIFACT_NAME}`);
+    }
+    if (artifact.with?.path !== MINING_ARTIFACT_PATH) {
+      errors.push(`${MINING_JOB_NAME} artifact must upload ${MINING_ARTIFACT_PATH}`);
+    }
+    if (artifact.with?.["if-no-files-found"] !== "error") {
+      errors.push(`${MINING_JOB_NAME} artifact must set if-no-files-found: error`);
+    }
+    if (artifact.with?.["retention-days"] !== MINING_ARTIFACT_RETENTION_DAYS) {
+      errors.push(`${MINING_JOB_NAME} artifact must retain for ${MINING_ARTIFACT_RETENTION_DAYS} days`);
+    }
+    if (steps.indexOf(artifact) < miningIndex) {
+      errors.push(`${MINING_JOB_NAME} artifact must be uploaded after mining`);
+    }
+  }
+
   for (const [index, step] of steps.entries()) {
     if (typeof step.run === "string" && step.run.includes("secrets.")) {
       errors.push(`${MINING_JOB_NAME}.steps[${index}] must pass secrets through env, never into a run script`);
@@ -49,13 +80,16 @@ export function validateScheduledMiningWorkflow(workflow) {
     }
   }
 
-  const miningStep = steps.find((step) => (step.run ?? "").includes(MINING_SCRIPT));
+  const miningStep = steps[miningIndex];
   const env = miningStep?.env ?? {};
   if (!String(env.MINING_GITHUB_REPOSITORIES ?? "").includes("vars.MINING_GITHUB_REPOSITORIES")) {
     errors.push(`${MINING_JOB_NAME} must read MINING_GITHUB_REPOSITORIES from repository variables`);
   }
   if (!String(env.MINING_GITHUB_TOKEN ?? "").includes("secrets.MINING_GITHUB_TOKEN")) {
     errors.push(`${MINING_JOB_NAME} must read MINING_GITHUB_TOKEN from repository secrets`);
+  }
+  if (env.NIX_SUPER_SKILL_DATA_DIR !== MINING_ARTIFACT_PATH) {
+    errors.push(`${MINING_JOB_NAME} must write the mining cache to ${MINING_ARTIFACT_PATH}`);
   }
   if (workflow.env?.ONNXRUNTIME_NODE_INSTALL !== "skip") {
     errors.push("scheduled-updaters.yml must skip optional ONNX Runtime CUDA downloads");

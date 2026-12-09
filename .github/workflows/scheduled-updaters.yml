@@ -192,3 +192,11 @@ jobs:
           MINING_GITHUB_TOKEN: ${{ secrets.MINING_GITHUB_TOKEN }}
           NIX_SUPER_SKILL_DATA_DIR: ${{ runner.temp }}/mining-cache
         run: node scripts/run-scheduled-mining.mjs
+
+      - name: Upload mining cache
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mining-cache
+          path: ${{ runner.temp }}/mining-cache
+          if-no-files-found: error
+          retention-days: 2

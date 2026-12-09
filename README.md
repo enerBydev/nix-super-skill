@@ -16,7 +16,7 @@
 - **Knowledge Search (MVP)**: Atomic JSON-persistent vector search plus an embedded SQLite graph backend with bounded traversal
 - **Pipelines**: Seven validated YAML workflows with typed parameters, dependency checks, and interpolation
 - **Multi-Agent**: OpenCode tools and MCP integration modules; see the implementation status below
-- **Knowledge Updaters**: Documentation/wiki sync, embedding rebuild, and opt-in bounded nixpkgs/GitHub source mining; scheduled GitHub mining is gated by `MINING_ENABLED`
+- **Knowledge Updaters**: Documentation/wiki sync, embedding rebuild, and opt-in bounded nixpkgs/GitHub source mining; scheduled GitHub mining is gated by `MINING_ENABLED` and retains a short-lived cache artifact
 - **Observability**: OpenTelemetry traces, Prometheus metrics, structured JSON logs, health endpoint
 
 ## Implementation Status
@@ -31,7 +31,7 @@
 | YAML pipelines | Seven files loaded, validated, packaged, and exercised with mock tools |
 | Programmatic fallback pipelines | `new-project`, `migrate-shell`, `debug-build` for legacy callers |
 | Documentation/wiki index updater | Scheduled workflow publishes `vector-store.json` as an artifact |
-| nixpkgs/GitHub source mining | Bounded miners wired into the updater scheduler and `update` CLI; legacy prototype jobs were removed. Scheduled GitHub mining is opt-in via `MINING_ENABLED` and publishes nothing, while nixpkgs mining needs a local Nix environment |
+| nixpkgs/GitHub source mining | Bounded miners wired into the updater scheduler and `update` CLI; legacy prototype jobs were removed. Scheduled GitHub mining is opt-in via `MINING_ENABLED` and retains a two-day `mining-cache` artifact, while nixpkgs mining needs a local Nix environment |
 | npm package and CLI | ESM package, exports, CLI, and clean-tarball smoke test in CI |
 | REST API | Loopback by default; bearer token required for non-loopback hosts |
 | Production readiness | Not claimed; broader source coverage and scale evaluation are pending |
@@ -152,7 +152,7 @@ The legacy `nixpkgs-sync` and `github-examples` prototype jobs were removed: the
 
 ### Scheduled mining (opt-in)
 
-The `Knowledge Index Updaters` workflow publishes only the documentation/wiki index. Its separate `mine-sources` job runs bounded GitHub source mining and is skipped unless the repository variable `MINING_ENABLED` is `true`. It never publishes mined documents or an index artifact: counts are written to the job summary, and the job fails when a source is empty, failed, or partial.
+The `Knowledge Index Updaters` workflow publishes only the documentation/wiki index. Its separate `mine-sources` job runs bounded GitHub source mining and is skipped unless the repository variable `MINING_ENABLED` is `true`. It does not publish an npm package or a knowledge index; it retains the mined documents and `source-sync` state as a `mining-cache` artifact for 2 days for downstream use, and writes counts to the job summary. The cache contains documents and sync state only, never the GitHub token. The job fails when a source is empty, failed, or partial.
 
 Configure it with repository variables and a secret:
 

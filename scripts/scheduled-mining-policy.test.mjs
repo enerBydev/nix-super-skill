@@ -22,6 +22,16 @@ function validWorkflow() {
             env: {
               MINING_GITHUB_REPOSITORIES: "${{ vars.MINING_GITHUB_REPOSITORIES }}",
               MINING_GITHUB_TOKEN: "${{ secrets.MINING_GITHUB_TOKEN }}",
+              NIX_SUPER_SKILL_DATA_DIR: "${{ runner.temp }}/mining-cache",
+            },
+          },
+          {
+            uses: `actions/upload-artifact@${sha}`,
+            with: {
+              name: "mining-cache",
+              path: "${{ runner.temp }}/mining-cache",
+              "if-no-files-found": "error",
+              "retention-days": 2,
             },
           },
         ],
@@ -30,7 +40,11 @@ function validWorkflow() {
   };
 }
 
-test("accepts the bounded, gated, non-publishing mining job", () => {
+function artifactStep(workflow) {
+  return workflow.jobs["mine-sources"].steps.find((step) => step.uses?.startsWith("actions/upload-artifact@"));
+}
+
+test("accepts the bounded, gated mining job with a retained cache artifact", () => {
   assert.deepEqual(validateScheduledMiningWorkflow(validWorkflow()), []);
 });
 
@@ -58,13 +72,51 @@ test("requires a bounded timeout and read-only permissions", () => {
   assert.ok(errors.some((error) => error.includes("write permissions")));
 });
 
-test("rejects publication through artifacts or release commands", () => {
+test("requires exactly one pinned mining-cache artifact", () => {
+  const missing = validWorkflow();
+  missing.jobs["mine-sources"].steps = missing.jobs["mine-sources"].steps.filter(
+    (step) => !step.uses?.startsWith("actions/upload-artifact@")
+  );
+  assert.ok(validateScheduledMiningWorkflow(missing).some((error) => error.includes("exactly one mining-cache")));
+
+  const duplicate = validWorkflow();
+  duplicate.jobs["mine-sources"].steps.push({ uses: `actions/upload-artifact@${sha}`, with: { name: "other" } });
+  assert.ok(validateScheduledMiningWorkflow(duplicate).some((error) => error.includes("exactly one mining-cache")));
+
+  const unpinned = validWorkflow();
+  artifactStep(unpinned).uses = "actions/upload-artifact@v7";
+  assert.ok(validateScheduledMiningWorkflow(unpinned).some((error) => error.includes("pinned to a full commit SHA")));
+});
+
+test("requires the cache name, path, error-on-empty, and short retention", () => {
+  for (const [key, value, expected] of [
+    ["name", "other-cache", "named mining-cache"],
+    ["path", "${{ runner.temp }}/other", "upload ${{ runner.temp }}/mining-cache"],
+    ["if-no-files-found", "warn", "if-no-files-found: error"],
+    ["retention-days", 30, "retain for 2 days"],
+  ]) {
+    const workflow = validWorkflow();
+    artifactStep(workflow).with[key] = value;
+    assert.ok(validateScheduledMiningWorkflow(workflow).some((error) => error.includes(expected)), key);
+  }
+});
+
+test("requires the artifact to be uploaded after mining from the configured data directory", () => {
   const workflow = validWorkflow();
-  workflow.jobs["mine-sources"].steps.push({ uses: `actions/upload-artifact@${sha}` });
-  workflow.jobs["mine-sources"].steps.push({ run: "npm publish" });
+  const job = workflow.jobs["mine-sources"];
+  const artifact = artifactStep(workflow);
+  job.steps = [artifact, ...job.steps.filter((step) => step !== artifact)];
+  const mining = job.steps.find((step) => step.run?.includes("run-scheduled-mining"));
+  mining.env.NIX_SUPER_SKILL_DATA_DIR = "/tmp/elsewhere";
   const errors = validateScheduledMiningWorkflow(workflow);
-  assert.ok(errors.some((error) => error.includes("publish artifacts")));
-  assert.ok(errors.some((error) => error.includes("npm publish")));
+  assert.ok(errors.some((error) => error.includes("uploaded after mining")));
+  assert.ok(errors.some((error) => error.includes("write the mining cache")));
+});
+
+test("rejects release commands", () => {
+  const workflow = validWorkflow();
+  workflow.jobs["mine-sources"].steps.push({ run: "npm publish" });
+  assert.ok(validateScheduledMiningWorkflow(workflow).some((error) => error.includes("npm publish")));
 });
 
 test("rejects secrets interpolated into run scripts or action inputs", () => {
