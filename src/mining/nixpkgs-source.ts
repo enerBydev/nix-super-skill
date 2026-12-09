@@ -61,7 +61,7 @@ function normalizePackage(attributePath: string, raw: unknown): NixpkgsPackageMe
   };
 }
 
-function packageMarkdown(metadata: NixpkgsPackageMetadata, channel: string, revision: string): string {
+function packageMarkdown(metadata: NixpkgsPackageMetadata, channel: string): string {
   return [
     `# ${metadata.attributePath}`,
     `- name: ${metadata.name ?? metadata.attributePath.split(".").pop() ?? metadata.attributePath}`,
@@ -72,7 +72,6 @@ function packageMarkdown(metadata: NixpkgsPackageMetadata, channel: string, revi
     `- platforms: ${metadata.platforms.join(", ") || "(unknown)"}`,
     `- maintainers: ${metadata.maintainers.join(", ") || "(unknown)"}`,
     `- channel: ${channel}`,
-    `- revision: ${revision}`,
     `- position: ${metadata.position ?? "(unknown)"}`,
   ].join("\n");
 }
@@ -130,11 +129,12 @@ export class NixpkgsSourceMiner {
 
         const document = createDocument({
           title: `nixpkgs:${attributePath}`,
-          content: packageMarkdown(normalized, this.config.channel, this.config.revision),
+          content: packageMarkdown(normalized, this.config.channel),
           mimeType: "text/markdown",
           provenance: {
             sourceType: "nixpkgs",
             sourceUrl: packageSourceUrl(normalized.position, this.config.revision),
+            sourceIdentity: `nixpkgs:${this.config.channel}/${attributePath}`,
             revision: this.config.revision,
             fetchedAt: (this.config.now?.() ?? new Date()).toISOString(),
             license: normalized.license,

@@ -71,6 +71,23 @@ describe("source sync diff and apply", () => {
     });
   });
 
+  it("treats a new revision with identical content as unchanged", () => {
+    const diff = diffSourceSync(previousState(), [
+      { id: "unchanged", contentHash: "h1", revision: "r1-new" },
+    ]);
+    expect(diff.unchanged).toEqual(["unchanged"]);
+    expect(diff.updated).toEqual([]);
+    expect(diff.added).toEqual([]);
+  });
+
+  it("treats the same identity with different content as updated", () => {
+    const diff = diffSourceSync(previousState(), [
+      { id: "unchanged", contentHash: "h1-changed", revision: "r1" },
+    ]);
+    expect(diff.updated).toEqual(["unchanged"]);
+    expect(diff.unchanged).toEqual([]);
+  });
+
   it("treats a reappearing removed item as added", () => {
     const state = previousState();
     state.items.removed = { ...state.items.removed!, removedAt: "2026-01-02T00:00:00.000Z" };
@@ -104,5 +121,14 @@ describe("source sync diff and apply", () => {
     expect(next.items.updated?.contentHash).toBe("h2-new");
     expect(next.items.removed?.removedAt).toBe(now);
     expect(next.items.removed?.contentHash).toBe("h3");
+  });
+
+  it("keeps the item timestamp when only the revision changes", () => {
+    const now = "2026-02-01T00:00:00.000Z";
+    const next = applySourceSync(previousState(), [
+      { id: "unchanged", contentHash: "h1", revision: "r1-new" },
+    ], { source: "github:example/repo", revision: "new", now });
+    expect(next.items.unchanged?.revision).toBe("r1-new");
+    expect(next.items.unchanged?.updatedAt).toBe("2026-01-01T00:00:00.000Z");
   });
 });

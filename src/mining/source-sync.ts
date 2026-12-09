@@ -25,6 +25,11 @@ export async function saveSourceSync(path: string, state: SourceSyncState): Prom
   await rename(temporary, path);
 }
 
+/**
+ * State is keyed by the stable source identity (`IncomingSyncItem.id`), never by
+ * the revision. `contentHash` alone decides unchanged vs updated; `revision` is
+ * provenance metadata that is refreshed in place.
+ */
 export function diffSourceSync(previous: SourceSyncState | null, incoming: IncomingSyncItem[]): SyncDiff {
   const diff: SyncDiff = { added: [], updated: [], unchanged: [], removed: [] };
   const incomingById = new Map(incoming.map((item) => [item.id, item]));
@@ -32,7 +37,7 @@ export function diffSourceSync(previous: SourceSyncState | null, incoming: Incom
   for (const item of incomingById.values()) {
     const existing = previous?.items[item.id];
     if (!existing || existing.removedAt) diff.added.push(item.id);
-    else if (existing.contentHash !== item.contentHash || existing.revision !== item.revision) diff.updated.push(item.id);
+    else if (existing.contentHash !== item.contentHash) diff.updated.push(item.id);
     else diff.unchanged.push(item.id);
   }
 
@@ -67,7 +72,7 @@ export function applySourceSync(
       id: item.id,
       contentHash: item.contentHash,
       revision: item.revision,
-      updatedAt: existing && !existing.removedAt && existing.contentHash === item.contentHash && existing.revision === item.revision
+      updatedAt: existing && !existing.removedAt && existing.contentHash === item.contentHash
         ? existing.updatedAt
         : now,
     };

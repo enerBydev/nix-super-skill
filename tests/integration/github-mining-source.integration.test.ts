@@ -86,6 +86,49 @@ describe("GitHubSourceMiner against a controlled HTTP service", () => {
     expect(second[0]).toMatchObject({ success: true, documentsIndexed: 0, documentsUnchanged: 2, documentsRemoved: 0 });
   });
 
+  it("keeps identity stable when the revision changes with identical content", async () => {
+    routes["/repos/o/r/commits/main"] = (_request, response) => json(response, 200, { sha: "revision1" });
+    routes["/repos/o/r/contents/docs/a.md?ref=revision1"] = (_request, response) =>
+      json(response, 200, fileBody("docs/a.md", "# Guide"));
+
+    const first = await miner(["docs/a.md"]).syncAll();
+    expect(first[0]).toMatchObject({ success: true, documentsIndexed: 1, documentsUnchanged: 0 });
+
+    routes["/repos/o/r/commits/main"] = (_request, response) => json(response, 200, { sha: "revision2" });
+    routes["/repos/o/r/contents/docs/a.md?ref=revision2"] = (_request, response) =>
+      json(response, 200, fileBody("docs/a.md", "# Guide"));
+
+    const second = await miner(["docs/a.md"]).syncAll();
+    expect(second[0]).toMatchObject({ success: true, documentsIndexed: 0, documentsUnchanged: 1, documentsRemoved: 0 });
+
+    const state = await loadSourceSync(join(cacheDir, "github", "o", "r", "source-sync.json"));
+    expect(state?.revision).toBe("revision2");
+    expect(Object.keys(state?.items ?? {})).toHaveLength(1);
+    expect(Object.values(state?.items ?? {})[0]?.revision).toBe("revision2");
+    expect(Object.values(state?.items ?? {}).some((item) => item.removedAt)).toBe(false);
+    expect(await readdir(join(cacheDir, "github", "o", "r", "documents"))).toHaveLength(1);
+  });
+
+  it("marks the same path as updated when its content changes", async () => {
+    routes["/repos/o/r/commits/main"] = (_request, response) => json(response, 200, { sha: "revision1" });
+    routes["/repos/o/r/contents/docs/a.md?ref=revision1"] = (_request, response) =>
+      json(response, 200, fileBody("docs/a.md", "# Guide v1"));
+
+    await miner(["docs/a.md"]).syncAll();
+
+    routes["/repos/o/r/commits/main"] = (_request, response) => json(response, 200, { sha: "revision2" });
+    routes["/repos/o/r/contents/docs/a.md?ref=revision2"] = (_request, response) =>
+      json(response, 200, fileBody("docs/a.md", "# Guide v2"));
+
+    const [second] = await miner(["docs/a.md"]).syncAll();
+    expect(second).toMatchObject({ success: true, documentsIndexed: 1, documentsUnchanged: 0, documentsRemoved: 0 });
+
+    const state = await loadSourceSync(join(cacheDir, "github", "o", "r", "source-sync.json"));
+    expect(Object.keys(state?.items ?? {})).toHaveLength(1);
+    expect(Object.values(state?.items ?? {})[0]?.revision).toBe("revision2");
+    expect(await readdir(join(cacheDir, "github", "o", "r", "documents"))).toHaveLength(1);
+  });
+
   it("rejects unsafe paths before making a request", async () => {
     routes["/repos/o/r/commits/main"] = (_request, response) => json(response, 200, { sha: "revision1" });
     routes["/repos/o/r/contents/docs/a.md?ref=revision1"] = (_request, response) =>
