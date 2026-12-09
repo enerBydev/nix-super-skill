@@ -50,8 +50,8 @@ Parameter validation reports missing, unknown, or invalid values; correct every 
 ## Knowledge updating and mining
 
 - Mining is not an MCP tool. It runs through the `nix-super-skill update` CLI (opt-in `updater.mining` configuration) or the repository's GitHub Actions workflow.
-- The scheduled workflow publishes only the documentation/wiki knowledge index. Its `mine-sources` job runs bounded GitHub mining only when the repository variable `MINING_ENABLED` is `true`; it publishes no package or index but retains a two-day `mining-cache` artifact (documents and source-sync state only, never the token), and fails on empty or partial evidence.
-- Nixpkgs mining is manual: it needs a local Nix installation and channel. Do not assume the scheduled workflow has mined nixpkgs data.
+- The scheduled workflow publishes only the documentation/wiki knowledge index. Its `mine-sources` job runs bounded GitHub mining when `MINING_GITHUB_REPOSITORIES` is configured and bounded nixpkgs mining when `MINING_NIXPKGS_ENABLED` is `true`; it fails fast if neither is configured. It publishes no package or index but retains a two-day `mining-cache` artifact (documents and source-sync state only, never the token), and fails on empty or partial evidence.
+- The same job also mines bounded nixpkgs package metadata when `MINING_NIXPKGS_ENABLED` is `true`: it installs upstream Nix, resolves the channel branch to an immutable commit, searches `github:NixOS/nixpkgs/<revision>` with a bounded query/limit/timeout, and records the revision in document provenance. That mining output is not embedded or published automatically; consuming the artifact and rebuilding embeddings from it remain manual.
 
 ## Configuration
 

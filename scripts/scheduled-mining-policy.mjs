@@ -4,9 +4,12 @@ export const MINING_SCRIPT = "scripts/run-scheduled-mining.mjs";
 export const MINING_ARTIFACT_NAME = "mining-cache";
 export const MINING_ARTIFACT_PATH = "${{ runner.temp }}/mining-cache";
 export const MINING_ARTIFACT_RETENTION_DAYS = 2;
+export const NIXPKGS_GATE = "vars.MINING_NIXPKGS_ENABLED == 'true'";
+export const NIX_INSTALLER_ACTION = "DeterminateSystems/nix-installer-action";
 
 const forbiddenPublicationCommands = ["npm publish", "gh release", "git push", "docker push"];
 const pinnedUploadArtifact = /^actions\/upload-artifact@[0-9a-f]{40}$/;
+const pinnedNixInstaller = /^DeterminateSystems\/nix-installer-action@[0-9a-f]{40}$/;
 
 function isReadOnlyPermissions(permissions) {
   return Object.values(permissions ?? {}).every((value) => value === "read" || value === "none");
@@ -67,6 +70,9 @@ export function validateScheduledMiningWorkflow(workflow) {
     if (steps.indexOf(artifact) < miningIndex) {
       errors.push(`${MINING_JOB_NAME} artifact must be uploaded after mining`);
     }
+    if (artifact.if !== undefined) {
+      errors.push(`${MINING_JOB_NAME} artifact upload must not be conditional so nixpkgs-only runs are retained`);
+    }
   }
 
   for (const [index, step] of steps.entries()) {
@@ -91,6 +97,39 @@ export function validateScheduledMiningWorkflow(workflow) {
   if (env.NIX_SUPER_SKILL_DATA_DIR !== MINING_ARTIFACT_PATH) {
     errors.push(`${MINING_JOB_NAME} must write the mining cache to ${MINING_ARTIFACT_PATH}`);
   }
+
+  // Nix is only required when the nixpkgs mining gate is wired into the job.
+  if (String(env.MINING_NIXPKGS_ENABLED ?? "").trim() !== "") {
+    if (String(env.MINING_NIXPKGS_ENABLED).trim() !== "${{ vars.MINING_NIXPKGS_ENABLED }}") {
+      errors.push(`${MINING_JOB_NAME} must read MINING_NIXPKGS_ENABLED from repository variables`);
+    }
+    if (!String(env.MINING_NIXPKGS_TIMEOUT_MS ?? "").includes("vars.MINING_NIXPKGS_TIMEOUT_MS")) {
+      errors.push(`${MINING_JOB_NAME} must read MINING_NIXPKGS_TIMEOUT_MS from repository variables`);
+    }
+
+    const nixInstalls = steps
+      .map((step, index) => ({ step, index }))
+      .filter(({ step }) => typeof step.uses === "string" && step.uses.startsWith(`${NIX_INSTALLER_ACTION}@`));
+    if (nixInstalls.length !== 1) {
+      errors.push(`${MINING_JOB_NAME} must install Nix exactly once when nixpkgs mining is gated`);
+    }
+    const nixInstall = nixInstalls[0];
+    if (nixInstall) {
+      if (!pinnedNixInstaller.test(nixInstall.step.uses)) {
+        errors.push(`${MINING_JOB_NAME} nix-installer-action must be pinned to a full commit SHA`);
+      }
+      if (nixInstall.step.with?.determinate !== false) {
+        errors.push(`${MINING_JOB_NAME} must install upstream Nix with determinate: false`);
+      }
+      if (String(nixInstall.step.if ?? "").trim() !== NIXPKGS_GATE) {
+        errors.push(`${MINING_JOB_NAME} Nix install must be gated exactly by ${NIXPKGS_GATE}`);
+      }
+      if (nixInstall.index > miningIndex) {
+        errors.push(`${MINING_JOB_NAME} must install Nix before mining`);
+      }
+    }
+  }
+
   if (workflow.env?.ONNXRUNTIME_NODE_INSTALL !== "skip") {
     errors.push("scheduled-updaters.yml must skip optional ONNX Runtime CUDA downloads");
   }
