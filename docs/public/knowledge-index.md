@@ -33,4 +33,4 @@ RUN_ID=$(gh run list --workflow "Knowledge Index Updaters" --limit 1 --json data
 gh run watch "$RUN_ID" --repo enerBydev/nix-super-skill --exit-status
 ```
 
-The workflow fails if documentation/wiki fetching returns no pages, if embeddings cannot be generated, or if the persistent index is empty. Nixpkgs and GitHub mining are not part of this automated index yet.
+The workflow fails if documentation/wiki fetching returns no pages, if embeddings cannot be generated, or if the persistent index is empty. Nixpkgs and GitHub mining are not part of this published index. A separate `mine-sources` job in the same workflow runs bounded GitHub mining only when the repository variable `MINING_ENABLED` is `true`; it uploads no artifact and fails when a source is empty, failed, or partial. Nixpkgs mining remains manual because it requires a Nix installation and channel.
