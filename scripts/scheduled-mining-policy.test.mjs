@@ -18,10 +18,18 @@ function validWorkflow() {
           { run: "npm ci" },
           { run: "npm run build" },
           {
+            name: "Install Nix",
+            if: "vars.MINING_NIXPKGS_ENABLED == 'true'",
+            uses: `DeterminateSystems/nix-installer-action@${sha}`,
+            with: { determinate: false },
+          },
+          {
             run: "node scripts/run-scheduled-mining.mjs",
             env: {
               MINING_GITHUB_REPOSITORIES: "${{ vars.MINING_GITHUB_REPOSITORIES }}",
               MINING_GITHUB_TOKEN: "${{ secrets.MINING_GITHUB_TOKEN }}",
+              MINING_NIXPKGS_ENABLED: "${{ vars.MINING_NIXPKGS_ENABLED }}",
+              MINING_NIXPKGS_TIMEOUT_MS: "${{ vars.MINING_NIXPKGS_TIMEOUT_MS }}",
               NIX_SUPER_SKILL_DATA_DIR: "${{ runner.temp }}/mining-cache",
             },
           },
@@ -147,4 +155,56 @@ test("requires CUDA-free dependency installs and read-only workflow permissions"
   const errors = validateScheduledMiningWorkflow(workflow);
   assert.ok(errors.some((error) => error.includes("CUDA")));
   assert.ok(errors.some((error) => error.includes("workflow permissions")));
+});
+
+function nixInstallStep(workflow) {
+  return workflow.jobs["mine-sources"].steps.find(
+    (step) => step.uses?.startsWith("DeterminateSystems/nix-installer-action@")
+  );
+}
+
+test("does not require Nix when the nixpkgs gate is not wired", () => {
+  const workflow = validWorkflow();
+  workflow.jobs["mine-sources"].steps = workflow.jobs["mine-sources"].steps.filter((step) => step !== nixInstallStep(workflow));
+  const mining = workflow.jobs["mine-sources"].steps.find((step) => step.run?.includes("run-scheduled-mining"));
+  delete mining.env.MINING_NIXPKGS_ENABLED;
+  delete mining.env.MINING_NIXPKGS_TIMEOUT_MS;
+  assert.deepEqual(validateScheduledMiningWorkflow(workflow), []);
+});
+
+test("requires a pinned upstream Nix install when the nixpkgs gate is wired", () => {
+  const missing = validWorkflow();
+  const install = nixInstallStep(missing);
+  missing.jobs["mine-sources"].steps = missing.jobs["mine-sources"].steps.filter((step) => step !== install);
+  assert.ok(validateScheduledMiningWorkflow(missing).some((error) => error.includes("install Nix exactly once")));
+
+  const unpinned = validWorkflow();
+  nixInstallStep(unpinned).uses = "DeterminateSystems/nix-installer-action@main";
+  assert.ok(validateScheduledMiningWorkflow(unpinned).some((error) => error.includes("pinned to a full commit SHA")));
+
+  const determinate = validWorkflow();
+  nixInstallStep(determinate).with.determinate = true;
+  assert.ok(validateScheduledMiningWorkflow(determinate).some((error) => error.includes("determinate: false")));
+
+  const ungated = validWorkflow();
+  delete nixInstallStep(ungated).if;
+  assert.ok(validateScheduledMiningWorkflow(ungated).some((error) => error.includes("gated exactly")));
+
+  const late = validWorkflow();
+  const job = late.jobs["mine-sources"];
+  const lateInstall = nixInstallStep(late);
+  job.steps = [...job.steps.filter((step) => step !== lateInstall), lateInstall];
+  assert.ok(validateScheduledMiningWorkflow(late).some((error) => error.includes("install Nix before mining")));
+});
+
+test("requires the nixpkgs gate and its timeout to come from repository variables", () => {
+  const wrongGate = validWorkflow();
+  const mining = wrongGate.jobs["mine-sources"].steps.find((step) => step.run?.includes("run-scheduled-mining"));
+  mining.env.MINING_NIXPKGS_ENABLED = "true";
+  assert.ok(validateScheduledMiningWorkflow(wrongGate).some((error) => error.includes("MINING_NIXPKGS_ENABLED")));
+
+  const missingTimeout = validWorkflow();
+  const step = missingTimeout.jobs["mine-sources"].steps.find((candidate) => candidate.run?.includes("run-scheduled-mining"));
+  delete step.env.MINING_NIXPKGS_TIMEOUT_MS;
+  assert.ok(validateScheduledMiningWorkflow(missingTimeout).some((error) => error.includes("MINING_NIXPKGS_TIMEOUT_MS")));
 });

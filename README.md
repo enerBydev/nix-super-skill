@@ -16,7 +16,7 @@
 - **Knowledge Search (MVP)**: Atomic JSON-persistent vector search plus an embedded SQLite graph backend with bounded traversal
 - **Pipelines**: Seven validated YAML workflows with typed parameters, dependency checks, and interpolation
 - **Multi-Agent**: OpenCode tools and MCP integration modules; see the implementation status below
-- **Knowledge Updaters**: Documentation/wiki sync, embedding rebuild, and opt-in bounded nixpkgs/GitHub source mining through the updater scheduler and `update` CLI (controlled by `updater.mining`); the scheduled GitHub workflow job is separately gated by `MINING_ENABLED` and retains a short-lived cache artifact, while the published knowledge index remains docs/wiki only
+- **Knowledge Updaters**: Documentation/wiki sync, embedding rebuild, and opt-in bounded nixpkgs/GitHub source mining through the updater scheduler and `update` CLI (controlled by `updater.mining`); the scheduled GitHub workflow job is separately gated by `MINING_ENABLED` (and nixpkgs mining by `MINING_NIXPKGS_ENABLED`) and retains a short-lived cache artifact, while the published knowledge index remains docs/wiki only
 - **Observability**: OpenTelemetry traces, Prometheus metrics, structured JSON logs, health endpoint
 
 ## Implementation Status
@@ -31,7 +31,7 @@
 | YAML pipelines | Seven files loaded, validated, packaged, and exercised with mock tools |
 | Programmatic fallback pipelines | `new-project`, `migrate-shell`, `debug-build` for legacy callers |
 | Documentation/wiki index updater | Scheduled workflow publishes `vector-store.json` as an artifact |
-| nixpkgs/GitHub source mining | Bounded miners wired into the updater scheduler and `update` CLI when `updater.mining` is configured; legacy prototype jobs were removed. The scheduled GitHub workflow job is separately opt-in via `MINING_ENABLED` and retains a two-day `mining-cache` artifact; the published index artifact remains docs/wiki only and nixpkgs mining needs a local Nix environment |
+| nixpkgs/GitHub source mining | Bounded miners wired into the updater scheduler and `update` CLI when `updater.mining` is configured; legacy prototype jobs were removed. The scheduled GitHub workflow job is separately opt-in via `MINING_ENABLED`, mines nixpkgs metadata only when `MINING_NIXPKGS_ENABLED` is also `true` (installing upstream Nix at a pinned immutable revision), and retains a two-day `mining-cache` artifact; the published index artifact remains docs/wiki only |
 | npm package and CLI | ESM package, exports, CLI, and clean-tarball smoke test in CI |
 | REST API | Loopback by default; bearer token required for non-loopback hosts |
 | Production readiness | Not claimed; broader source coverage and scale evaluation are pending |
@@ -156,7 +156,15 @@ The legacy `nixpkgs-sync` and `github-examples` prototype jobs were removed: the
 
 ### Scheduled mining (opt-in)
 
-The `Knowledge Index Updaters` workflow publishes only the documentation/wiki index. Its separate `mine-sources` job runs bounded GitHub source mining and is skipped unless the repository variable `MINING_ENABLED` is `true`. It does not publish an npm package or a knowledge index; it retains the mined documents and `source-sync` state as a `mining-cache` artifact for 2 days for downstream use, and writes counts to the job summary. The cache contains documents and sync state only, never the GitHub token. The job fails when a source is empty, failed, or partial.
+The `Knowledge Index Updaters` workflow publishes only the documentation/wiki index. Its separate `mine-sources` job is skipped unless the repository variable `MINING_ENABLED` is `true`, and then:
+
+- **GitHub mining runs automatically** for the configured repositories, bounded by file count, file size, and request timeout.
+- **Nixpkgs metadata mining runs automatically only when `MINING_NIXPKGS_ENABLED` is also `true`.** The job installs upstream Nix (`determinate: false`) from the pinned installer action, resolves the mutable channel branch to one immutable commit SHA (`git ls-remote`, falling back to `nix flake metadata`), and runs one bounded `nix search --json github:NixOS/nixpkgs/<revision>` pass with the configured query and package limit. The resolved revision is recorded in every mined document's provenance and in the job summary.
+- The job uploads the mined documents and `source-sync` state as a two-day `mining-cache` artifact.
+
+**What remains manual:** the published knowledge index is still documentation/wiki only; mining output is never embedded or published automatically. Downloading the `mining-cache` artifact, rebuilding embeddings from it, and running custom `updater.mining` jobs (for example `nix-super-skill update --job nixpkgs-mining` with your own config or a local nixpkgs checkout) are manual. The job publishes no npm package and no knowledge index.
+
+The job fails when a source is empty, failed, or partial. A nixpkgs search truncated by the package limit is partial on purpose, so narrow `MINING_NIXPKGS_QUERY` or raise `MINING_NIXPKGS_LIMIT` instead of ignoring it. The job is bounded by a 45-minute timeout plus the per-command timeouts. The cache contains documents (with provenance) and sync state only, never the GitHub token.
 
 Configure it with repository variables and a secret:
 
@@ -168,15 +176,22 @@ Configure it with repository variables and a secret:
 | `MINING_GITHUB_MAX_FILES_PER_REPOSITORY` | variable | Optional file limit per repository (default 100) |
 | `MINING_GITHUB_MAX_BYTES_PER_FILE` | variable | Optional file size limit (default 262144) |
 | `MINING_GITHUB_TIMEOUT_MS` | variable | Optional per-request timeout (default 30000) |
+| `MINING_NIXPKGS_ENABLED` | variable | Set to `true` to also mine bounded nixpkgs package metadata (installs Nix) |
+| `MINING_NIXPKGS_CHANNEL` | variable | Optional nixpkgs branch to resolve (default `nixos-unstable`) |
+| `MINING_NIXPKGS_REVISION` | variable | Optional full 40-character commit SHA; skips branch resolution |
+| `MINING_NIXPKGS_QUERY` | variable | Required when nixpkgs mining is enabled: `nix search` regex (for example `postgresql`) |
+| `MINING_NIXPKGS_LIMIT` | variable | Optional maximum packages processed (default 1000) |
+| `MINING_NIXPKGS_TIMEOUT_MS` | variable | Optional timeout for revision resolution and search (default 900000) |
 
 ```bash
 gh variable set MINING_ENABLED --body true
 gh variable set MINING_GITHUB_REPOSITORIES \
   --body '[{"owner":"NixOS","repo":"nixpkgs","paths":["README.md"]}]'
 gh secret set MINING_GITHUB_TOKEN
+# Optional nixpkgs metadata mining:
+gh variable set MINING_NIXPKGS_ENABLED --body true
+gh variable set MINING_NIXPKGS_QUERY --body postgresql
 ```
-
-The job is bounded by a 30-minute timeout plus the per-request limits. Nixpkgs mining is not scheduled: it requires a Nix installation and a configured nixpkgs channel, so run it manually with `nix-super-skill update --job nixpkgs-mining`.
 
 ## Architecture
 
