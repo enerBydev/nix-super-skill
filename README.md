@@ -16,7 +16,7 @@
 - **Knowledge Search (MVP)**: Atomic JSON-persistent vector search plus an embedded SQLite graph backend with bounded traversal
 - **Pipelines**: Seven validated YAML workflows with typed parameters, dependency checks, and interpolation
 - **Multi-Agent**: OpenCode tools and MCP integration modules; see the implementation status below
-- **Knowledge Updaters**: Documentation/wiki sync, embedding rebuild, and opt-in bounded nixpkgs/GitHub source mining through the updater scheduler and `update` CLI; scheduled GitHub mining is gated by `MINING_ENABLED` and retains a short-lived cache artifact, while the published knowledge index remains docs/wiki only
+- **Knowledge Updaters**: Documentation/wiki sync, embedding rebuild, and opt-in bounded nixpkgs/GitHub source mining through the updater scheduler and `update` CLI (controlled by `updater.mining`); the scheduled GitHub workflow job is separately gated by `MINING_ENABLED` and retains a short-lived cache artifact, while the published knowledge index remains docs/wiki only
 - **Observability**: OpenTelemetry traces, Prometheus metrics, structured JSON logs, health endpoint
 
 ## Implementation Status
@@ -31,7 +31,7 @@
 | YAML pipelines | Seven files loaded, validated, packaged, and exercised with mock tools |
 | Programmatic fallback pipelines | `new-project`, `migrate-shell`, `debug-build` for legacy callers |
 | Documentation/wiki index updater | Scheduled workflow publishes `vector-store.json` as an artifact |
-| nixpkgs/GitHub source mining | Bounded miners wired into the updater scheduler and `update` CLI when `updater.mining` is configured; legacy prototype jobs were removed. Scheduled GitHub mining is opt-in via `MINING_ENABLED` and retains a two-day `mining-cache` artifact, while the published index artifact remains docs/wiki only and nixpkgs mining needs a local Nix environment |
+| nixpkgs/GitHub source mining | Bounded miners wired into the updater scheduler and `update` CLI when `updater.mining` is configured; legacy prototype jobs were removed. The scheduled GitHub workflow job is separately opt-in via `MINING_ENABLED` and retains a two-day `mining-cache` artifact; the published index artifact remains docs/wiki only and nixpkgs mining needs a local Nix environment |
 | npm package and CLI | ESM package, exports, CLI, and clean-tarball smoke test in CI |
 | REST API | Loopback by default; bearer token required for non-loopback hosts |
 | Production readiness | Not claimed; broader source coverage and scale evaluation are pending |
