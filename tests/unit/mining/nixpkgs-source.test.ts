@@ -81,6 +81,31 @@ describe("NixpkgsSourceMiner", () => {
     expect(result.errors.join(" ")).toContain("nix search failed");
   });
 
+  it("withholds tombstones for malformed entries and removes only after a complete run", async () => {
+    await miner(packages).syncAll();
+
+    const [partial] = await miner({ "pkgs.postgresql": packages["pkgs.postgresql"], "pkgs.redis": null }).syncAll();
+    expect(partial).toMatchObject({ success: true, partial: true, packagesRemoved: 0 });
+    let state = await loadSourceSync(join(cacheDir, "nixpkgs", "nixos-unstable", "source-sync.json"));
+    expect(Object.keys(state?.items ?? {})).toHaveLength(2);
+    expect(Object.values(state?.items ?? {}).some((item) => item.removedAt)).toBe(false);
+
+    const [complete] = await miner({ "pkgs.postgresql": packages["pkgs.postgresql"] }).syncAll();
+    expect(complete).toMatchObject({ success: true, partial: false, packagesRemoved: 1 });
+    state = await loadSourceSync(join(cacheDir, "nixpkgs", "nixos-unstable", "source-sync.json"));
+    expect(Object.values(state?.items ?? {}).filter((item) => item.removedAt)).toHaveLength(1);
+  });
+
+  it("does not tombstone packages beyond the package cap", async () => {
+    await miner(packages).syncAll();
+
+    const [capped] = await miner(packages, "rev1", 1).syncAll();
+    expect(capped).toMatchObject({ partial: true, packagesRemoved: 0 });
+    const state = await loadSourceSync(join(cacheDir, "nixpkgs", "nixos-unstable", "source-sync.json"));
+    expect(Object.keys(state?.items ?? {})).toHaveLength(2);
+    expect(Object.values(state?.items ?? {}).some((item) => item.removedAt)).toBe(false);
+  });
+
   it("records a removed package as a tombstone", async () => {
     await miner(packages).syncAll();
     const [second] = await miner({ "pkgs.postgresql": packages["pkgs.postgresql"] }).syncAll();

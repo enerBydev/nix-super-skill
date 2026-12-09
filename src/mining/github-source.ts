@@ -127,10 +127,19 @@ export class GitHubSourceMiner {
       );
       const revision = commit.sha;
       const incoming: IncomingSyncItem[] = [];
+      let enumerationComplete = true;
+      const paths = repository.paths.slice(0, this.config.maxFilesPerRepository);
+      if (paths.length < repository.paths.length) {
+        enumerationComplete = false;
+        errors.push(
+          `enumeration truncated: ${repository.paths.length} paths configured, limit is ${this.config.maxFilesPerRepository}`
+        );
+      }
 
-      for (const path of repository.paths.slice(0, this.config.maxFilesPerRepository)) {
+      for (const path of paths) {
         const earlyErrors = validateSourcePath(path, 0, this.config.maxBytesPerFile);
         if (earlyErrors.length > 0) {
+          enumerationComplete = false;
           skipped += 1;
           errors.push(...earlyErrors.map((error) => `${path}: ${error}`));
           continue;
@@ -141,11 +150,13 @@ export class GitHubSourceMiner {
         try {
           file = await this.fetchJson<GitHubContent>(url);
         } catch (error) {
+          enumerationComplete = false;
           errors.push(`${path}: ${error instanceof Error ? error.message : String(error)}`);
           continue;
         }
 
         if (file.type !== "file" || file.encoding !== "base64" || file.content === undefined) {
+          enumerationComplete = false;
           skipped += 1;
           errors.push(`${path}: not a base64 text file`);
           continue;
@@ -158,6 +169,7 @@ export class GitHubSourceMiner {
           ...validateSourceFile({ path: file.path, size: file.size, content, maxBytes: this.config.maxBytesPerFile }),
         ];
         if (validation.length > 0) {
+          enumerationComplete = false;
           skipped += 1;
           errors.push(...validation.map((error) => `${path}: ${error}`));
           continue;
@@ -186,18 +198,19 @@ export class GitHubSourceMiner {
       const diff = diffSourceSync(previous, incoming);
       documentsIndexed = diff.added.length + diff.updated.length;
       documentsUnchanged = diff.unchanged.length;
-      documentsRemoved = diff.removed.length;
+      documentsRemoved = enumerationComplete ? diff.removed.length : 0;
       const state = applySourceSync(previous, incoming, {
         source,
         revision,
         now: (this.config.now?.() ?? new Date()).toISOString(),
+        allowRemovals: enumerationComplete,
       });
       await saveSourceSync(statePath, state);
 
       return {
         source,
         success: incoming.length > 0,
-        partial: errors.length > 0,
+        partial: !enumerationComplete,
         documentsIndexed,
         documentsUnchanged,
         documentsRemoved,

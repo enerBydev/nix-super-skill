@@ -77,6 +77,18 @@ describe("source sync diff and apply", () => {
     expect(diffSourceSync(state, [{ id: "removed", contentHash: "h3", revision: "r3" }]).added).toEqual(["removed"]);
   });
 
+  it("can merge incoming items without tombstoning when removals are not allowed", () => {
+    const now = "2026-02-01T00:00:00.000Z";
+    const next = applySourceSync(previousState(), [
+      { id: "updated", contentHash: "h2-new", revision: "r2" },
+    ], { source: "github:example/repo", allowRemovals: false, now });
+
+    expect(next.items.updated?.contentHash).toBe("h2-new");
+    expect(next.items.updated?.updatedAt).toBe(now);
+    expect(next.items.unchanged?.updatedAt).toBe("2026-01-01T00:00:00.000Z");
+    expect(next.items.removed?.removedAt).toBeUndefined();
+  });
+
   it("marks removals without deleting history and preserves unchanged timestamps", () => {
     const now = "2026-02-01T00:00:00.000Z";
     const next = applySourceSync(previousState(), [
