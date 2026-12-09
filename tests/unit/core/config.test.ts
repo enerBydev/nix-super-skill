@@ -28,7 +28,7 @@ describe("Config", () => {
     const validConfig = {
       nix: { nixBinary: "nix", experimentalFeatures: ["flakes"], sandbox: true, maxBuildTime: 300000 },
       knowledgeGraph: { embeddingsModel: "nomic-embed-text-v1", vectorDb: "sqlite-vec", graphDb: "kuzu", dataDir: "~/.cache", chunkSize: 512, chunkOverlap: 50, topK: 10, graphDepth: 2 },
-      updater: { autoUpdate: true, updateInterval: "24h", nixpkgsChannels: ["nixos-unstable"] },
+      updater: { autoUpdate: true, updateInterval: "24h" },
       cache: { ttl: "7d", maxSize: "2GB" },
       logging: { level: "info", prettyPrint: false },
     };
@@ -40,7 +40,7 @@ describe("Config", () => {
     const invalidConfig = {
       nix: { nixBinary: "nix", experimentalFeatures: ["flakes"], sandbox: true, maxBuildTime: -1 },
       knowledgeGraph: { embeddingsModel: "nomic-embed-text-v1", vectorDb: "sqlite-vec", graphDb: "kuzu", dataDir: "~/.cache", chunkSize: 512, chunkOverlap: 50, topK: 10, graphDepth: 2 },
-      updater: { autoUpdate: true, updateInterval: "24h", nixpkgsChannels: ["nixos-unstable"] },
+      updater: { autoUpdate: true, updateInterval: "24h" },
       cache: { ttl: "7d", maxSize: "2GB" },
       logging: { level: "info", prettyPrint: false },
     };

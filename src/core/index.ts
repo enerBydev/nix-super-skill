@@ -26,7 +26,6 @@ export interface NixSuperSkillConfig {
   updater: {
     autoUpdate: boolean;
     updateInterval: string;
-    nixpkgsChannels: string[];
   };
 }
 
