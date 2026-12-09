@@ -5,6 +5,50 @@ All notable changes to the Nix Super Skill will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0](https://github.com/enerBydev/nix-super-skill/compare/v0.3.0...v0.4.0) (2026-12-09)
+
+
+### Features
+
+* **core:** index NixOS modules from a bounded directory ([#114](https://github.com/enerBydev/nix-super-skill/issues/114)) ([4c6e576](https://github.com/enerBydev/nix-super-skill/commit/4c6e576925eb15322912b64d6c7140c068f949e1))
+* **hosts:** validate Codex MCP and tools through app-server ([#111](https://github.com/enerBydev/nix-super-skill/issues/111)) ([1f004ed](https://github.com/enerBydev/nix-super-skill/commit/1f004ed7ea90f04eb402046e444a015b27c4922a))
+* **knowledge:** connect mined GitHub examples to Example nodes ([#102](https://github.com/enerBydev/nix-super-skill/issues/102)) ([#115](https://github.com/enerBydev/nix-super-skill/issues/115)) ([7bde464](https://github.com/enerBydev/nix-super-skill/commit/7bde464f7188626a7f5a22f1522dc9cb9cbdec91))
+* **knowledge:** make vector similarity cutoff configurable ([#109](https://github.com/enerBydev/nix-super-skill/issues/109)) ([5997548](https://github.com/enerBydev/nix-super-skill/commit/59975483679865f043744dea8a4a077181e6802d)), closes [#94](https://github.com/enerBydev/nix-super-skill/issues/94)
+
+
+### Bug Fixes
+
+* **core:** apply topK and graphDepth query configuration ([#108](https://github.com/enerBydev/nix-super-skill/issues/108)) ([e13bcdb](https://github.com/enerBydev/nix-super-skill/commit/e13bcdb077e31e8d1af74b24c473d7ca075b8fca))
+* **core:** recover unreadable lock files left by a crashed process ([#103](https://github.com/enerBydev/nix-super-skill/issues/103)) ([513131b](https://github.com/enerBydev/nix-super-skill/commit/513131b84130b7f698f0fe59a8b3f86c43f2ebfd)), closes [#90](https://github.com/enerBydev/nix-super-skill/issues/90)
+* **core:** reject unsupported GraphDB.query Cypher calls ([#112](https://github.com/enerBydev/nix-super-skill/issues/112)) ([8b18b08](https://github.com/enerBydev/nix-super-skill/commit/8b18b087e433d205d66d4a7164b8a4525fc11ccb))
+* **mining:** keep document identity stable across source revisions ([#105](https://github.com/enerBydev/nix-super-skill/issues/105)) ([206ee26](https://github.com/enerBydev/nix-super-skill/commit/206ee26d79cda996e79cf357ab3dde7cd74682e0))
+* **mining:** withhold tombstones when enumeration is incomplete ([#104](https://github.com/enerBydev/nix-super-skill/issues/104)) ([4b980ee](https://github.com/enerBydev/nix-super-skill/commit/4b980eefa0d88902e8e7045b53cb7271c3738342))
+* **updaters:** remove always-failing legacy nixpkgs and GitHub jobs ([#106](https://github.com/enerBydev/nix-super-skill/issues/106)) ([4a29fd1](https://github.com/enerBydev/nix-super-skill/commit/4a29fd1a140879e3ce4507b312f5ae3d0eb53e12))
+
+
+### Documentation
+
+* **knowledge:** reconcile mining status and drop constant embedder guard ([#113](https://github.com/enerBydev/nix-super-skill/issues/113)) ([bea9275](https://github.com/enerBydev/nix-super-skill/commit/bea92752ae19813e681d29c371b51b6a128c62a4))
+* sync internal documentation after 0.3.0 ([#88](https://github.com/enerBydev/nix-super-skill/issues/88)) ([0cfb96d](https://github.com/enerBydev/nix-super-skill/commit/0cfb96d3f4fef00d8688b797885684feddc5da11))
+
+
+### Tests
+
+* **integrations:** raise behavioral coverage of peripheral tool modules ([#116](https://github.com/enerBydev/nix-super-skill/issues/116)) ([ab90d9b](https://github.com/enerBydev/nix-super-skill/commit/ab90d9b8356364a473227ec14f580f2e36c895ec))
+
+
+### Continuous Integration
+
+* **updaters:** add opt-in scheduled GitHub mining ([#110](https://github.com/enerBydev/nix-super-skill/issues/110)) ([bf56fd4](https://github.com/enerBydev/nix-super-skill/commit/bf56fd44a34d048a947ef8a22002f4160f39ad02))
+* **updaters:** schedule bounded nixpkgs metadata mining ([#117](https://github.com/enerBydev/nix-super-skill/issues/117)) ([e196769](https://github.com/enerBydev/nix-super-skill/commit/e196769ce065535284220863ec09abc466ba2f93))
+
+
+### Maintenance
+
+* merge main into develop after v0.3.0 ([04850ce](https://github.com/enerBydev/nix-super-skill/commit/04850cec9b590def4adebefa904a387484b42042))
+* prepare 0.4.0 release ([b63ecb0](https://github.com/enerBydev/nix-super-skill/commit/b63ecb0b16e55ad566247fa0e58d06ce114024b1))
+* sync main into develop after v0.3.0 ([97ebdb9](https://github.com/enerBydev/nix-super-skill/commit/97ebdb90f46d9687f755acec09eee16196090332))
+
 ## [0.3.0](https://github.com/enerBydev/nix-super-skill/compare/v0.2.3...v0.3.0) (2026-12-08)
 
 
