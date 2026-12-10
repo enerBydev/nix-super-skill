@@ -5,6 +5,30 @@ All notable changes to the Nix Super Skill will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0](https://github.com/enerBydev/nix-super-skill/compare/v0.4.0...v0.5.0) (2026-12-10)
+
+
+### Features
+
+* **vector-store:** add SQLite backend with JSON migration ([#122](https://github.com/enerBydev/nix-super-skill/issues/122)) ([132d78e](https://github.com/enerBydev/nix-super-skill/commit/132d78e716115269d0ef79b34fb04ab76f68d750))
+
+
+### Tests
+
+* raise peripheral coverage for MCP/REST servers, CLI and updater tools ([#123](https://github.com/enerBydev/nix-super-skill/issues/123)) ([fc66ad7](https://github.com/enerBydev/nix-super-skill/commit/fc66ad7949db716ab87b6954ab92659fc0aef3a8))
+
+
+### Continuous Integration
+
+* **updaters:** index the scheduled mining artifact when present ([#121](https://github.com/enerBydev/nix-super-skill/issues/121)) ([6c12354](https://github.com/enerBydev/nix-super-skill/commit/6c123548bd0d5b36bbf09a6c6904df9bbd37a9ae))
+
+
+### Maintenance
+
+* merge main into develop after v0.4.0 ([a75d557](https://github.com/enerBydev/nix-super-skill/commit/a75d55764658e82b151e0ed0be86fcc7a19d6b11))
+* prepare 0.5.0 release ([928a267](https://github.com/enerBydev/nix-super-skill/commit/928a267d64b00cbaac52f39beff5e015b0a76093))
+* sync main into develop after v0.4.0 ([544dc3f](https://github.com/enerBydev/nix-super-skill/commit/544dc3f9624a8aadf2f8c2ef6f807e74c2568870))
+
 ## [0.4.0](https://github.com/enerBydev/nix-super-skill/compare/v0.3.0...v0.4.0) (2026-12-09)
 
 
