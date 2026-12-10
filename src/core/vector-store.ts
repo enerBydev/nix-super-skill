@@ -14,6 +14,7 @@ import { DatabaseSync, StatementSync } from "node:sqlite";
 import { KnowledgeItem } from "./types.js";
 import { getLogger } from "./logger.js";
 import { withFileLock, withFileLockSync, FileLockOptions } from "./file-lock.js";
+import { enableWal } from "./sqlite.js";
 import { withSpan } from "./tracing.js";
 
 const logger = getLogger();
@@ -105,25 +106,6 @@ function decodeEmbedding(blob: Uint8Array): number[] {
   const values = new Float64Array(blob.byteLength / 8);
   new Uint8Array(values.buffer).set(blob);
   return Array.from(values);
-}
-
-/**
- * Switch a database to WAL mode. SQLite does not invoke the busy handler while
- * changing the journal mode, so concurrent first opens of a brand-new database
- * can fail with SQLITE_BUSY; retry with a short backoff instead.
- */
-function enableWal(db: DatabaseSync, busyTimeoutMs: number): void {
-  const deadline = Date.now() + busyTimeoutMs;
-  for (;;) {
-    try {
-      db.exec("PRAGMA journal_mode = WAL");
-      return;
-    } catch (error) {
-      const message = (error as Error).message;
-      if (!message.includes("locked") || Date.now() >= deadline) throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-    }
-  }
 }
 
 function loadJsonIndex(filePath: string, dimension: number): Map<string, KnowledgeItem> {

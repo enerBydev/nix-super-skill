@@ -22,7 +22,10 @@ try {
   ]) {
     if (!packedPaths.includes(required)) throw new Error(`Missing packed file: ${required}`);
   }
-  for (const forbidden of ["coverage/", "dist/esm/", "tests/", "src/"]) {
+  // scripts/ holds development-only checks (host matrix, repository policies);
+  // every script lives under dist/ when the runtime needs it, so a shipped
+  // scripts/ entry means test tooling leaked into the package.
+  for (const forbidden of ["coverage/", "dist/esm/", "tests/", "src/", "scripts/"]) {
     if (packedPaths.some((path) => path.startsWith(forbidden))) {
       throw new Error(`Unexpected development content in package: ${forbidden}`);
     }
