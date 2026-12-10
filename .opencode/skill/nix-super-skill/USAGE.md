@@ -59,7 +59,7 @@ Parameter validation reports **all** errors in one response, for example `Missin
 - Codex is validated for discovery, MCP, and tools: `codex mcp list` discovers the stdio server, and the deterministic check drives `codex app-server` JSON-RPC to connect and call tools (`nix.pipeline.list`, and `nix.eval` when Nix is available). Codex instruction loading is not tested (no `AGENTS.md` is shipped).
 - Claude Code project registration is validated, but an untrusted directory leaves the server at `Pending approval`, so MCP health and tool execution remain unverified.
 - Gemini was not tested (CLI not installed), and host-specific hooks/slash commands are not verified. Do not claim universal native support.
-- Run `npm run check:hosts` for the deterministic checks (no LLM calls); see the host support and execution matrix in the repository documentation for per-layer status.
+- In a repository checkout (not an installed package), run `npm run check:hosts` for the deterministic checks (no LLM calls); see the host support and execution matrix in the repository documentation for per-layer status.
 
 ## Knowledge updating and mining
 

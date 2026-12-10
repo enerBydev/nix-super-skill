@@ -148,12 +148,16 @@ the matrix on a machine where the CLI is available.
 
 ## Repeatable check
 
-`scripts/check-host-matrix.mjs` (run with `npm run check:hosts`) performs the
-deterministic, no-LLM checks:
+`scripts/check-host-matrix.mjs` (run with `npm run check:hosts`) is a
+**development-only** check: it lives under `scripts/`, which is deliberately not
+part of the published npm package (`files` in `package.json` ships only `dist/`,
+the skill files, README and LICENSE). Run it from a checkout after
+`npm ci && npm run build`; it is not available from an installed package. It
+performs the deterministic, no-LLM checks:
 
 - starts the built MCP server over stdio with the official SDK client and checks
-  `tools/list`, `nix.eval` (when Nix is available), the `devenv.yaml` artifact,
-  and the 7 pipelines;
+  `tools/list`, `nix.eval` (when Nix is available), the generated `devenv.yaml`
+  and `devenv.nix` artifacts, and the 7 pipelines;
 - resolves an OpenCode project MCP entry with `opencode debug config` and records
   the `opencode mcp list` status as information only;
 - registers and discovers a Codex stdio server in an isolated `CODEX_HOME`,
