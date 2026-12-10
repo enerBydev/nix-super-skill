@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -49,69 +49,109 @@ describe("nix-devenv tools", () => {
     expect(tool.parameters.required).toContain("projectDir");
   });
 
-  it("should generate devenv.yaml successfully", async () => {
-    const tool = createDevenvGenerateTool();
-    const result = await tool.execute({
-      projectDir: "/tmp/test",
-      language: "rust",
-    });
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.data.path).toBe("/tmp/test/devenv.yaml");
-      expect(result.data.content).toContain("rust");
+  it("should generate devenv.yaml and devenv.nix successfully", async () => {
+    const projectDir = await mkdtemp(join(tmpdir(), "devenv-tool-"));
+    try {
+      const result = await createDevenvGenerateTool().execute({ projectDir, language: "rust" });
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.path).toBe(join(projectDir, "devenv.yaml"));
+        expect(result.data.nixPath).toBe(join(projectDir, "devenv.nix"));
+        expect(result.data.nixContent).toContain("languages.rust.enable = true;");
+      }
+    } finally {
+      await rm(projectDir, { recursive: true, force: true });
     }
   });
 });
 
 describe("nix-devenv executor argument construction", () => {
-  const executor = { run: vi.fn().mockResolvedValue(successResult("ok")) };
+  let projectDir: string | undefined;
 
-  it("builds devenv up arguments for detached service startup", async () => {
+  afterEach(async () => {
+    if (projectDir) await rm(projectDir, { recursive: true, force: true });
+    projectDir = undefined;
+  });
+
+  async function project(withNix = true): Promise<string> {
+    projectDir = await mkdtemp(join(tmpdir(), "devenv-project-"));
+    await writeFile(join(projectDir, "devenv.yaml"), "version: 1\nlanguages:\n  rust: {}\n");
+    if (withNix) await writeFile(join(projectDir, "devenv.nix"), "{ pkgs, ... }: { packages = [ pkgs.git ]; }\n");
+    return projectDir;
+  }
+
+  it("builds devenv up arguments with positional process names", async () => {
+    const executor = { run: vi.fn().mockResolvedValue(successResult("ok")) };
+    const dir = await project();
     const tool = createDevenvUpTool(executor as any);
-    await tool.execute({ projectDir: "/work/project", detached: true, services: ["postgres", "redis"] });
+
+    await tool.execute({ projectDir: dir, detached: true, services: ["postgres", "redis"] });
     expect(executor.run).toHaveBeenLastCalledWith(
       "nixpkgs#devenv",
-      ["up", "--detach", "--service", "postgres", "--service", "redis"],
-      { cwd: "/work/project" },
+      ["up", "--detach", "postgres", "redis"],
+      { cwd: dir },
     );
 
-    await tool.execute({ projectDir: "/work/project" });
-    expect(executor.run).toHaveBeenLastCalledWith("nixpkgs#devenv", ["up"], { cwd: "/work/project" });
+    await tool.execute({ projectDir: dir });
+    expect(executor.run).toHaveBeenLastCalledWith("nixpkgs#devenv", ["up"], { cwd: dir });
   });
 
   it("builds devenv shell arguments with an optional command", async () => {
+    const executor = { run: vi.fn().mockResolvedValue(successResult("ok")) };
+    const dir = await project();
     const tool = createDevenvShellTool(executor as any);
-    await tool.execute({ projectDir: "/work/project", command: ["bash", "-lc", "npm test"] });
+
+    await tool.execute({ projectDir: dir, command: ["bash", "-lc", "npm test"] });
     expect(executor.run).toHaveBeenLastCalledWith(
       "nixpkgs#devenv",
       ["shell", "--", "bash", "-lc", "npm test"],
-      { cwd: "/work/project" },
+      { cwd: dir },
     );
 
-    await tool.execute({ projectDir: "/work/project", command: [] });
-    expect(executor.run).toHaveBeenLastCalledWith("nixpkgs#devenv", ["shell"], { cwd: "/work/project" });
+    await tool.execute({ projectDir: dir, command: [] });
+    expect(executor.run).toHaveBeenLastCalledWith("nixpkgs#devenv", ["shell"], { cwd: dir });
   });
 
-  it("builds devenv export arguments for each format", async () => {
-    const tool = createDevenvExportTool(executor as any);
-    await tool.execute({ projectDir: "/work/project", format: "github-actions", output: "/tmp/ci.yml" });
-    expect(executor.run).toHaveBeenLastCalledWith(
-      "nixpkgs#devenv",
-      ["export", "--format", "github-actions", "--output", "/tmp/ci.yml"],
-      { cwd: "/work/project" },
-    );
+  it("rejects up and shell without devenv.nix", async () => {
+    const dir = await project(false);
+    const executor = { run: vi.fn() };
+    for (const tool of [createDevenvUpTool(executor as any), createDevenvShellTool(executor as any)]) {
+      const result = await tool.execute({ projectDir: dir });
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toContain("devenv.nix not found");
+    }
+    expect(executor.run).not.toHaveBeenCalled();
+  });
 
-    await tool.execute({ projectDir: "/work/project" });
-    expect(executor.run).toHaveBeenLastCalledWith(
-      "nixpkgs#devenv",
-      ["export", "--format", "docker-compose"],
-      { cwd: "/work/project" },
-    );
+  it("exports GitHub Actions and GitLab CI locally and rejects docker-compose", async () => {
+    const dir = await project();
+    const tool = createDevenvExportTool({} as any);
+
+    const github = await tool.execute({ projectDir: dir, format: "github-actions" });
+    expect(github.success).toBe(true);
+    if (github.success) expect(github.data.content).toContain("devenv test");
+
+    const gitlab = await tool.execute({ projectDir: dir, format: "gitlab-ci" });
+    expect(gitlab.success).toBe(true);
+    if (gitlab.success) expect(gitlab.data.content).toContain("devenv test");
+
+    const compose = await tool.execute({ projectDir: dir, format: "docker-compose" });
+    expect(compose.success).toBe(false);
+    if (!compose.success) expect(compose.error).toContain("no Docker Compose export");
+  });
+
+  it("writes the exported CI configuration to the requested output file", async () => {
+    const dir = await project();
+    const output = join(dir, "ci", "devenv.yml");
+    const result = await createDevenvExportTool({} as any).execute({ projectDir: dir, output });
+    expect(result.success).toBe(true);
+    expect(await readFile(output, "utf8")).toContain("devenv test");
   });
 
   it("propagates executor failures unchanged", async () => {
+    const dir = await project();
     const failing = { run: vi.fn().mockResolvedValue({ success: false, error: "devenv missing" }) };
-    expect(await createDevenvUpTool(failing as any).execute({ projectDir: "/work/project" }))
+    expect(await createDevenvUpTool(failing as any).execute({ projectDir: dir }))
       .toEqual({ success: false, error: "devenv missing" });
   });
 });

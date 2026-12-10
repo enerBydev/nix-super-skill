@@ -29,7 +29,7 @@ steps:
   - id: "init_flake"
     tool: "nix.flake.init"
     params:
-      template: "{{#if template}}{{template}}{{else}}github:nix-super-skill/templates#{{#template language}}{{/if}}"
+      template: "{{#if template}}{{template}}{{else}}{{#template language}}{{/if}}"
       targetDir: "{{projectName}}"
     description: "Initialize flake from template"
 

@@ -21,5 +21,9 @@ templates:
   - "haskell-lib"
   - "nixos-module"
   - "devenv-project"
+  - "simple-package"
+  - "fullstack-rust-react"
+  - "fullstack-python-react"
+  - "migrated-project"
 config:
-  templateRegistry: "github:nix-super-skill/templates"
+  templateRegistry: "dist/skills/nix-flakes/templates"

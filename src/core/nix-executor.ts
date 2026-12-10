@@ -2,6 +2,7 @@
 
 import { spawn, SpawnOptions } from "child_process";
 import { mkdir } from "fs/promises";
+import { existsSync } from "fs";
 import { resolve } from "path";
 import { NixConfig, NixEvalOptions, NixBuildOptions, NixSearchOptions, NixOptionOptions, ToolResult, successResult, errorResult } from "./types.js";
 import { NixError, NixTimeoutError, NixNotFoundError } from "./errors.js";
@@ -236,14 +237,18 @@ export class NixExecutor {
 
   async build(options: NixBuildOptions): Promise<ToolResult> {
     return withSpan("nix.build", async (_span) => {
-      const args = ["build", "--json", "--extra-experimental-features", "nix-command"];
+      const args = ["build", "--extra-experimental-features", "nix-command"];
 
-      if (options.noLink) args.push("--no-link");
+      // The server has no user-facing cwd, so a `result` symlink would only
+      // pollute the process working directory. Always build without a link and
+      // return the store paths instead.
+      args.push("--no-link");
       if (options.printOutPaths) args.push("--print-out-paths");
+      else args.push("--json");
 
       const installable = options.path.startsWith("path:")
         ? options.path
-        : options.path.startsWith(".") || options.path.startsWith("/")
+        : options.path.startsWith(".") || options.path.startsWith("/") || existsSync(options.path)
           ? `path:${resolve(options.path)}`
           : options.path;
       if (options.outputs?.length) {
@@ -256,6 +261,9 @@ export class NixExecutor {
 
       try {
         const { stdout } = await this.runCommand(args);
+        if (options.printOutPaths) {
+          return successResult(stdout.split("\n").map((line) => line.trim()).filter(Boolean));
+        }
         const data = JSON.parse(stdout);
         return successResult(data);
       } catch (error) {
@@ -303,7 +311,7 @@ export class NixExecutor {
   async option(options: NixOptionOptions): Promise<ToolResult> {
     return withSpan("nix.option", async (_span) => {
       if (options.showType || options.showDescription || options.showDefault || options.showExample) {
-        return errorResult("nixos-option does not support selective display flags; omit them for full option details");
+        return errorResult("nixos-option always prints type, description, default and example together; selective display flags are not supported (set them to false)");
       }
       const args = [options.pattern];
 
@@ -312,6 +320,12 @@ export class NixExecutor {
         return successResult(stdout.trim());
       } catch (error) {
         logger.error({ error: this.errorForLog(error), command: this.commandName(args) }, "nix option failed");
+        if (error instanceof NixNotFoundError) {
+          return errorResult(
+            `${error.message}; install it with: nix profile install nixpkgs#nixos-option`,
+            { code: error.code, pattern: options.pattern }
+          );
+        }
         return this.toErrorResult(error);
       }
     });
