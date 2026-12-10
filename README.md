@@ -16,7 +16,7 @@
 - **Knowledge Search (MVP)**: Vector search persisted as JSON (default) or SQLite, plus an embedded SQLite graph backend with bounded traversal
 - **Pipelines**: Seven validated YAML workflows with typed parameters, dependency checks, and interpolation
 - **Multi-Agent**: OpenCode tools and MCP integration modules; see the implementation status below
-- **Knowledge Updaters**: Documentation/wiki sync, embedding rebuild, and opt-in bounded nixpkgs/GitHub source mining through the updater scheduler and `update` CLI (controlled by `updater.mining`); the scheduled GitHub workflow job is separately gated by `MINING_ENABLED` (and nixpkgs mining by `MINING_NIXPKGS_ENABLED`) and retains a short-lived cache artifact, while the published knowledge index remains docs/wiki only
+- **Knowledge Updaters**: Documentation/wiki sync, embedding rebuild, and opt-in bounded nixpkgs/GitHub source mining through the updater scheduler and `update` CLI (controlled by `updater.mining`); the scheduled GitHub workflow job is separately gated by `MINING_ENABLED` (and nixpkgs mining by `MINING_NIXPKGS_ENABLED`), retains a short-lived cache artifact, and the rebuild job merges that artifact into the published knowledge index when it exists
 - **Observability**: OpenTelemetry traces, Prometheus metrics, structured JSON logs, health endpoint
 
 ## Implementation Status
@@ -31,7 +31,7 @@
 | YAML pipelines | Seven files loaded, validated, packaged, and exercised with mock tools |
 | Programmatic fallback pipelines | `new-project`, `migrate-shell`, `debug-build` for legacy callers |
 | Documentation/wiki index updater | Scheduled workflow publishes `vector-store.json` as an artifact |
-| nixpkgs/GitHub source mining | Bounded miners wired into the updater scheduler and `update` CLI when `updater.mining` is configured; legacy prototype jobs were removed. The scheduled GitHub workflow job is separately opt-in via `MINING_ENABLED`, mines nixpkgs metadata only when `MINING_NIXPKGS_ENABLED` is also `true` (installing upstream Nix at a pinned immutable revision), and retains a two-day `mining-cache` artifact; the published index artifact remains docs/wiki only |
+| nixpkgs/GitHub source mining | Bounded miners wired into the updater scheduler and `update` CLI when `updater.mining` is configured; legacy prototype jobs were removed. The scheduled GitHub workflow job is separately opt-in via `MINING_ENABLED`, mines nixpkgs metadata only when `MINING_NIXPKGS_ENABLED` is also `true` (installing upstream Nix at a pinned immutable revision), and retains a two-day `mining-cache` artifact; the rebuild job indexes that artifact when it exists and always still publishes the docs/wiki index |
 | npm package and CLI | ESM package, exports, CLI, and clean-tarball smoke test in CI |
 | REST API | Loopback by default; bearer token required for non-loopback hosts |
 | Production readiness | Not claimed; broader source coverage and scale evaluation are pending |
@@ -164,7 +164,9 @@ The `Knowledge Index Updaters` workflow publishes only the documentation/wiki in
 
 Either source can run alone; the job fails fast with a clear error when neither `MINING_GITHUB_REPOSITORIES` nor `MINING_NIXPKGS_ENABLED=true` is configured.
 
-**What remains manual:** the published knowledge index is still documentation/wiki only; mining output is never embedded or published automatically. Downloading the `mining-cache` artifact, rebuilding embeddings from it, and running custom `updater.mining` jobs (for example `nix-super-skill update --job nixpkgs-mining` with your own config or a local nixpkgs checkout) are manual. The job publishes no npm package and no knowledge index.
+**How mining reaches the index:** the `rebuild-embeddings` job waits for mining to settle but treats it as optional: it runs only when `update-docs` and `update-wiki` succeeded (`!cancelled() && needs.update-docs.result == 'success' && needs.update-wiki.result == 'success'`), so a docs/wiki failure stays the visible failure instead of a downstream artifact error. It queries this run's artifacts through `gh api` (authenticated with the workflow's own `github.token`; the job needs `actions: read`), and only when a non-expired `mining-cache` artifact exists does it download it with the SHA-pinned `actions/download-artifact` action and merge `github/` and `nixpkgs/` documents into `/tmp/knowledge-cache` before `EmbeddingRebuild` runs. When mining was skipped or produced nothing, the job logs a "no mining artifact" notice and indexes documentation/wiki only. A detected artifact that fails to download, is empty, or contains no document JSON fails the job loudly instead of silently dropping mined content. The job summary records total documents/chunks plus the mined documents/chunks included. The index artifact contains no token or source-sync secrets.
+
+**What remains manual:** running custom `updater.mining` jobs (for example `nix-super-skill update --job nixpkgs-mining` with your own config or a local nixpkgs checkout). The job publishes no npm package; when mining is enabled the knowledge-index artifact includes mined documents, and it is always published for docs/wiki.
 
 The job fails when a source is empty, failed, or partial. A nixpkgs search truncated by the package limit is partial on purpose, so narrow `MINING_NIXPKGS_QUERY` or raise `MINING_NIXPKGS_LIMIT` instead of ignoring it. The job is bounded by a 45-minute timeout plus the per-command timeouts. The cache contains documents (with provenance) and sync state only, never the GitHub token.
 
