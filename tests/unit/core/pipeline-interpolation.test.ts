@@ -106,6 +106,24 @@ steps:
 `)).rejects.toThrow(/interpolates \{\{buildPath\}\} directly into Nix source.*use \{\{#nix buildPath\}\}/);
   });
 
+  it("rejects interpolation into nix.eval strict, which controls impure evaluation", async () => {
+    await expect(engineFrom(`
+name: unsafe-strict
+description: Unsafe strict
+version: "1.0.0"
+params:
+  - name: strict
+    type: boolean
+    required: true
+steps:
+  - id: step
+    tool: nix.eval
+    params:
+      expression: "1 + 1"
+      strict: "{{strict}}"
+`)).rejects.toThrow(/interpolates into strict.*literal boolean.*impure evaluation/);
+  });
+
   it("rejects {{#json}} in nix.eval expressions", async () => {
     await expect(engineFrom(`
 name: unsafe-json

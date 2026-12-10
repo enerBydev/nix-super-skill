@@ -44,6 +44,9 @@ function nixLiteral(value: unknown): string {
 // plain {{name}} substitution would paste attacker-controlled text into code.
 const NIX_SOURCE_TOOLS = new Set(["nix.eval"]);
 const NIX_SOURCE_FIELDS = ["expression", "file"];
+// `strict: false` enables impure evaluation (--impure), so it must never be
+// controlled by interpolation; only a literal boolean is accepted.
+const NIX_EVAL_BOOLEAN_FIELDS = ["strict"];
 
 const PipelineFileSchema = z.object({
   name: z.string().min(1),
@@ -206,6 +209,14 @@ export class PipelineEngine {
     source: string
   ): void {
     if (!NIX_SOURCE_TOOLS.has(step.tool)) return;
+    for (const field of NIX_EVAL_BOOLEAN_FIELDS) {
+      const value = step.params[field];
+      if (typeof value === "string" && /\{\{[^}]+\}\}/.test(value)) {
+        throw new Error(
+          `${source}: step ${step.id} interpolates into ${field}; use a literal boolean because it controls impure evaluation`
+        );
+      }
+    }
     for (const field of NIX_SOURCE_FIELDS) {
       const value = step.params[field];
       if (typeof value !== "string") continue;
