@@ -135,6 +135,26 @@ logging:
     expect(config.knowledgeGraph.minScore).toBe(0.25);
   });
 
+  it("defaults vectorBackend to the legacy JSON file", () => {
+    expect(KnowledgeGraphConfigSchema.parse({}).vectorBackend).toBe("json");
+    expect(loadConfig({ env: {} }).knowledgeGraph.vectorBackend).toBe("json");
+  });
+
+  it("accepts vectorBackend from YAML and the environment, and rejects unknown values", async () => {
+    const configPath = join(tempDir, "config.yaml");
+    await writeFile(configPath, "knowledgeGraph:\n  vectorBackend: sqlite\n");
+    expect(loadConfig({ configPath, env: {} }).knowledgeGraph.vectorBackend).toBe("sqlite");
+
+    await writeFile(configPath, "");
+    const fromEnv = loadConfig({ configPath, env: { NIX_SUPER_SKILL_VECTOR_BACKEND: "sqlite" } });
+    expect(fromEnv.knowledgeGraph.vectorBackend).toBe("sqlite");
+
+    expect(KnowledgeGraphConfigSchema.safeParse({ vectorBackend: "sqlite-vec" }).success).toBe(false);
+    expect(() =>
+      loadConfig({ configPath, env: { NIX_SUPER_SKILL_VECTOR_BACKEND: "nope" } })
+    ).toThrow("Invalid configuration");
+  });
+
   it("reports invalid YAML with its path", async () => {
     const configPath = join(tempDir, "broken.yaml");
     await writeFile(configPath, "nix: [unterminated");

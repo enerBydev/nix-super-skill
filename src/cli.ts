@@ -112,7 +112,7 @@ async function runUpdateCommand(args: string[]): Promise<void> {
 
   const config = loadConfig();
   const cacheDir = config.knowledgeGraph.dataDir;
-  const vectorStore = new VectorStore({ dataDir: cacheDir, dimension: 768, minScore: config.knowledgeGraph.minScore });
+  const vectorStore = new VectorStore({ dataDir: cacheDir, dimension: 768, minScore: config.knowledgeGraph.minScore, backend: config.knowledgeGraph.vectorBackend });
   const graphDb = new GraphDB({ dataDir: cacheDir });
   const knowledgeGraph = new KnowledgeGraph(vectorStore, graphDb, {
     model: config.knowledgeGraph.embeddingsModel,
