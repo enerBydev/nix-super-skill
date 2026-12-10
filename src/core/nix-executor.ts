@@ -211,7 +211,7 @@ export class NixExecutor {
         return errorResult("Exactly one of expression or file must be provided");
       }
 
-      const args = ["--extra-experimental-features", "nix-command", "eval"];
+      const args = ["--extra-experimental-features", "nix-command", "eval", "--no-write-lock-file"];
       if (options.json !== false) args.push("--json");
       if (options.strict === false) args.push("--impure");
       if (hasExpression) {
@@ -351,7 +351,7 @@ export class NixExecutor {
 
   async flakeShow(flake: string): Promise<ToolResult> {
     return withSpan("nix.flake.show", async (_span) => {
-      const args = ["--extra-experimental-features", "nix-command flakes", "flake", "show", "--json", flake];
+      const args = ["--extra-experimental-features", "nix-command flakes", "flake", "show", "--json", "--no-write-lock-file", flake];
       try {
         const { stdout } = await this.runCommand(args);
         const data = JSON.parse(stdout);
@@ -365,7 +365,7 @@ export class NixExecutor {
 
   async flakeCheck(flake: string, allSystems = true): Promise<ToolResult> {
     return withSpan("nix.flake.check", async (_span) => {
-      const args = ["--extra-experimental-features", "nix-command flakes", "flake", "check"];
+      const args = ["--extra-experimental-features", "nix-command flakes", "flake", "check", "--no-write-lock-file"];
       if (allSystems) args.push("--all-systems");
       args.push(flake);
 

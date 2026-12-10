@@ -16,20 +16,20 @@ steps:
   - id: "parse_error"
     tool: "nix.eval"
     params:
-      expression: "''{{errorLog}}''"
+      expression: '{{#nix errorLog}}'
     description: "Parse error log for key patterns"
 
   - id: "check_deps"
     tool: "nix.eval"
     params:
-      expression: "(import {{buildPath}}/flake.nix).inputs"
+      expression: '(import ({{#nix-path buildPath}} + "/flake.nix")).inputs'
       strict: false
     description: "Check flake inputs for version conflicts"
 
   - id: "check_nixpkgs_version"
     tool: "nix.eval"
     params:
-      expression: "(import {{buildPath}}/flake.nix).inputs.nixpkgs"
+      expression: '(import ({{#nix-path buildPath}} + "/flake.nix")).inputs.nixpkgs'
       strict: false
     description: "Check nixpkgs version in use"
 

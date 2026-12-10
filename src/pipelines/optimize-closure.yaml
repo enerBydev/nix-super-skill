@@ -16,14 +16,14 @@ steps:
   - id: "analyze_closure"
     tool: "nix.eval"
     params:
-      expression: "builtins.toJSON (import {{flakePath}}/pkgs/closure-size.nix)"
+      expression: 'builtins.toJSON (import ({{#nix-path flakePath}} + "/pkgs/closure-size.nix"))'
       strict: false
     description: "Analyze current closure size and composition"
 
   - id: "find_large_packages"
     tool: "nix.eval"
     params:
-      expression: "let pkgs = import {{flakePath}}/pkgs; in builtins.filter (p: p.size > 50000000) (builtins.attrValues pkgs)"
+      expression: 'let pkgs = import ({{#nix-path flakePath}} + "/pkgs"); in builtins.filter (p: p.size > 50000000) (builtins.attrValues pkgs)'
       strict: false
     description: "Find packages larger than 50MB"
 
@@ -40,8 +40,8 @@ steps:
     params:
       expression: |
         let
-          large = (import {{flakePath}}/pkgs/large-packages.nix);
-          alternatives = (import {{flakePath}}/pkgs/alternatives.nix);
+          large = (import ({{#nix-path flakePath}} + "/pkgs/large-packages.nix"));
+          alternatives = (import ({{#nix-path flakePath}} + "/pkgs/alternatives.nix"));
         in {
           totalSize = builtins.foldl' (acc: p: acc + p.size) 0 large;
           packageCount = builtins.length large;

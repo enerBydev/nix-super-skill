@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { NixExecutor } from "../../src/core/nix-executor.js";
 import { spawnSync } from "child_process";
 import { existsSync } from "fs";
-import { mkdtemp, rm, writeFile } from "fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -69,6 +69,28 @@ describe("NixExecutor Integration", () => {
       expect(check.success).toBe(true);
     } finally {
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(!nixAvailable)("does not write flake.lock from read-only flake commands", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "nix-lock-"));
+    const dep = await mkdtemp(join(tmpdir(), "nix-lock-dep-"));
+    try {
+      await writeFile(join(dep, "flake.nix"), "{ outputs = { self }: { value = 1; }; }");
+      await writeFile(join(dir, "flake.nix"), `{
+  inputs.dep.url = "path:${dep}";
+  outputs = { self, dep }: { value = dep.value; };
+}`);
+      const show = await executor.flakeShow(dir);
+      expect(show.success, show.success ? undefined : show.error).toBe(true);
+      expect(await readdir(dir)).not.toContain("flake.lock");
+
+      const check = await executor.flakeCheck(dir, false);
+      expect(check.success, check.success ? undefined : check.error).toBe(true);
+      expect(await readdir(dir)).not.toContain("flake.lock");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+      await rm(dep, { recursive: true, force: true });
     }
   });
 
