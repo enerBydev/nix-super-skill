@@ -6,14 +6,14 @@
 // concurrent writers rely on WAL plus busy_timeout instead of the file lock.
 // Both backends keep the same public VectorStore interface and search results.
 
-import { existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join, dirname } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync, StatementSync } from "node:sqlite";
 import { KnowledgeItem } from "./types.js";
 import { getLogger } from "./logger.js";
-import { withFileLock, FileLockOptions } from "./file-lock.js";
+import { withFileLock, withFileLockSync, FileLockOptions } from "./file-lock.js";
 import { withSpan } from "./tracing.js";
 
 const logger = getLogger();
@@ -22,6 +22,10 @@ const SQLITE_SCHEMA_VERSION = 1;
 const JSON_FILE = "vector-store.json";
 const SQLITE_FILE = "vector-store.sqlite";
 const MIGRATED_JSON_FILE = `${JSON_FILE}.migrated`;
+// Dedicated lock for the JSON -> SQLite import. It is separate from the JSON
+// backend's vector-store.lock so a process that opens both backends on the same
+// directory can never deadlock on itself.
+const MIGRATION_LOCK_FILE = "vector-store.migration.lock";
 
 /**
  * Historical similarity cutoff, kept as the default so existing callers keep
@@ -49,6 +53,13 @@ export interface VectorStoreConfig {
   backend?: VectorBackendKind;
   /** SQLite busy timeout in milliseconds. Defaults to 5000. */
   busyTimeoutMs?: number;
+  /**
+   * Allow opening a zero-byte vector-store.sqlite as a brand-new store. A
+   * zero-byte file is normally the residue of a crash or a failed copy, and
+   * SQLite would silently initialize it empty, so it is rejected by default.
+   * Only set this after verifying that the file really contains no data.
+   */
+  allowEmptyDatabase?: boolean;
   lockTimeoutMs?: number;
   lockStaleMs?: number;
   lockRetryMs?: number;
@@ -220,49 +231,105 @@ class SqliteVectorBackend implements PersistenceBackend {
   private dimension: number;
   private dbPath: string;
   private jsonPath: string;
+  private lockPath: string;
+  private lockOptions: FileLockOptions;
   private dataVersion = 0;
   private mutationQueue: Promise<void> = Promise.resolve();
   private upsertStatement!: StatementSync;
   private deleteStatement!: StatementSync;
 
-  constructor(dataDir: string, dimension: number, busyTimeoutMs: number) {
+  constructor(
+    dataDir: string,
+    dimension: number,
+    busyTimeoutMs: number,
+    options: { allowEmptyDatabase?: boolean; lock?: FileLockOptions } = {}
+  ) {
     this.dimension = dimension;
     this.dbPath = join(dataDir, SQLITE_FILE);
     this.jsonPath = join(dataDir, JSON_FILE);
+    this.lockPath = join(dataDir, MIGRATION_LOCK_FILE);
+    this.lockOptions = options.lock ?? {};
     mkdirSync(dataDir, { recursive: true });
     try {
-      this.db = new DatabaseSync(this.dbPath);
-      // Set busy_timeout first: switching to WAL needs a lock and may wait on
-      // another process opening the same fresh database.
-      this.db.exec(`PRAGMA busy_timeout = ${Math.max(0, Math.trunc(busyTimeoutMs))}`);
-      enableWal(this.db, Math.max(0, busyTimeoutMs));
-      this.db.exec("PRAGMA synchronous = NORMAL");
-      this.migrateSchema();
-      this.checkDimension();
-      this.reload();
-      this.importJsonIndex();
-      this.dataVersion = this.readDataVersion();
-      this.upsertStatement = this.requireDb().prepare(`
-        INSERT INTO items (id, document, embedding, updated_at) VALUES (?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-          document = excluded.document,
-          embedding = excluded.embedding,
-          updated_at = excluded.updated_at
-      `);
-      this.deleteStatement = this.requireDb().prepare("DELETE FROM items WHERE id = ?");
+      // Serialize database initialization across processes. Besides making the
+      // JSON import single-writer, this also keeps concurrent first opens from
+      // observing each other's transiently zero-byte database (SQLite creates
+      // the file empty, then writes the header) and misreading it as corrupt.
+      withFileLockSync(
+        this.lockPath,
+        () => {
+          this.rejectEmptyDatabase(options.allowEmptyDatabase ?? false);
+          this.initializeDatabase(busyTimeoutMs);
+        },
+        this.lockOptions
+      );
     } catch (error) {
       this.close();
       const message = (error as Error).message;
-      if (message.startsWith("Incompatible vector store") || message.startsWith("Unable to load vector store")) {
+      if (
+        message.startsWith("Incompatible vector store") ||
+        message.startsWith("Unable to load vector store") ||
+        message.startsWith("Unable to migrate") ||
+        message.startsWith("Refusing to initialize")
+      ) {
         throw error;
       }
       throw new Error(`Unable to load vector store ${this.dbPath}: ${message}`, { cause: error });
     }
   }
 
+  private initializeDatabase(busyTimeoutMs: number): void {
+    this.db = new DatabaseSync(this.dbPath);
+    // Set busy_timeout first: switching to WAL needs a lock and may wait on
+    // another process opening the same fresh database.
+    this.db.exec(`PRAGMA busy_timeout = ${Math.max(0, Math.trunc(busyTimeoutMs))}`);
+    enableWal(this.db, Math.max(0, busyTimeoutMs));
+    this.db.exec("PRAGMA synchronous = NORMAL");
+    this.migrateSchema();
+    this.checkDimension();
+    this.reload();
+    this.importJsonIndex();
+    this.dataVersion = this.readDataVersion();
+    this.upsertStatement = this.requireDb().prepare(`
+      INSERT INTO items (id, document, embedding, updated_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        document = excluded.document,
+        embedding = excluded.embedding,
+        updated_at = excluded.updated_at
+    `);
+    this.deleteStatement = this.requireDb().prepare("DELETE FROM items WHERE id = ?");
+  }
+
   private requireDb(): DatabaseSync {
     if (!this.db) throw new Error("Vector store is closed");
     return this.db;
+  }
+
+  /**
+   * SQLite treats a zero-byte database file as a brand-new database and
+   * initializes it empty, silently discarding whatever the user believes is
+   * stored there. A zero-byte file is almost always a crash or copy residue, and
+   * when a -wal file survives next to it the committed data lives only in that
+   * WAL, so refuse it unless the caller explicitly opted into a fresh
+   * initialization.
+   */
+  private rejectEmptyDatabase(allowEmptyDatabase: boolean): void {
+    let size: number;
+    try {
+      size = statSync(this.dbPath).size;
+    } catch {
+      return; // No database yet: a fresh store is legitimate.
+    }
+    if (size === 0 && !allowEmptyDatabase) {
+      const wal = `${this.dbPath}-wal`;
+      const walHint = existsSync(wal)
+        ? ` A ${wal} file exists next to it and may hold the real data: back up both files before deleting anything.`
+        : "";
+      throw new Error(
+        `Refusing to initialize ${this.dbPath}: the file exists but is empty (0 bytes).${walHint} ` +
+          `Delete it to start a fresh store, or set allowEmptyDatabase to confirm.`
+      );
+    }
   }
 
   private migrateSchema(): void {
@@ -368,36 +435,84 @@ class SqliteVectorBackend implements PersistenceBackend {
     return { ...item, metadata };
   }
 
+  /**
+   * Import a legacy JSON index into SQLite exactly once.
+   *
+   * Concurrent first opens used to race here: every opener saw an empty table
+   * and inserted the same rows, so losers failed with UNIQUE constraint errors
+   * or committed a partial index. The import is therefore single-writer (the
+   * constructor holds a dedicated cross-process file lock), transactional
+   * (BEGIN IMMEDIATE, so the emptiness check and the inserts are one atomic
+   * step), and verified (row count and per-item content hash must match the
+   * JSON source) before the JSON file is renamed to .migrated. Waiters that
+   * lose the lock re-check the table and find it already populated.
+   */
   private importJsonIndex(): void {
+    if (!existsSync(this.jsonPath)) return;
     if (this.items.size > 0) {
-      if (existsSync(this.jsonPath)) {
-        logger.warn(
-          { json: this.jsonPath, sqlite: this.dbPath },
-          "SQLite vector store already has items; ignoring the JSON index"
-        );
-      }
+      this.warnIgnoredJsonIndex();
       return;
     }
-    if (!existsSync(this.jsonPath)) return;
+    this.migrateJsonIndexLocked();
+    this.reload();
+  }
 
+  private warnIgnoredJsonIndex(): void {
+    if (this.items.size > 0 && existsSync(this.jsonPath)) {
+      logger.warn(
+        { json: this.jsonPath, sqlite: this.dbPath },
+        "SQLite vector store already has items; ignoring the JSON index"
+      );
+    }
+  }
+
+  /** Runs while holding the migration lock. */
+  private migrateJsonIndexLocked(): void {
     let imported: Map<string, KnowledgeItem>;
     try {
       imported = loadJsonIndex(this.jsonPath, this.dimension);
     } catch (error) {
-      throw new Error(
-        `Unable to migrate ${this.jsonPath} to ${this.dbPath}: ${(error as Error).message}`
-      );
+      throw new Error(`Unable to migrate ${this.jsonPath} to ${this.dbPath}: ${(error as Error).message}`);
     }
 
     const db = this.requireDb();
-    const insert = db.prepare(
-      "INSERT INTO items (id, document, embedding, updated_at) VALUES (?, ?, ?, ?)"
-    );
+    const expected = new Map<string, string>();
+    for (const item of imported.values()) expected.set(item.id, fingerprintItem(item));
+
+    // BEGIN IMMEDIATE takes the write lock up front, so the emptiness check
+    // below and the inserts are one atomic step even against other processes.
     db.exec("BEGIN IMMEDIATE");
     try {
+      const existingCount = db.prepare("SELECT COUNT(*) AS count FROM items").get() as { count?: number };
+      if ((existingCount.count ?? 0) > 0) {
+        // Someone populated the store after our initial read (for example a
+        // process that crashed right after committing but before renaming).
+        // The transaction imported nothing, so the JSON file stays in place.
+        db.exec("ROLLBACK");
+        logger.warn(
+          { json: this.jsonPath, sqlite: this.dbPath, items: existingCount.count },
+          "SQLite vector store already has items; ignoring the JSON index"
+        );
+        return;
+      }
+
+      const insert = db.prepare("INSERT INTO items (id, document, embedding, updated_at) VALUES (?, ?, ?, ?)");
+      const now = new Date().toISOString();
       for (const item of imported.values()) {
         const { document, embedding } = serializeItem(item);
-        insert.run(item.id, document, embedding, new Date().toISOString());
+        insert.run(item.id, document, embedding, now);
+      }
+
+      const rows = db.prepare("SELECT id, document, embedding FROM items").all() as Array<{
+        id: string;
+        document: string;
+        embedding: Uint8Array | null;
+      }>;
+      const actual = new Map<string, string>();
+      for (const row of rows) actual.set(row.id, fingerprintRow(row.id, row.document, row.embedding));
+      const mismatch = verifyImport(expected, actual);
+      if (mismatch) {
+        throw new Error(`import verification failed: ${mismatch}`);
       }
       db.exec("COMMIT");
     } catch (error) {
@@ -409,6 +524,9 @@ class SqliteVectorBackend implements PersistenceBackend {
       throw new Error(`Unable to migrate ${this.jsonPath} to ${this.dbPath}: ${(error as Error).message}`);
     }
 
+    // The data is committed and verified; only now retire the JSON source. If
+    // this fails the next open sees a populated table and keeps the JSON file
+    // untouched with a warning, so nothing is ever lost.
     try {
       renameSync(this.jsonPath, join(dirname(this.dbPath), MIGRATED_JSON_FILE));
     } catch (error) {
@@ -513,6 +631,38 @@ function serializeItem(item: KnowledgeItem): { document: string; embedding: Uint
   };
 }
 
+/**
+ * Stable content hash used to verify a JSON -> SQLite import. It covers the
+ * exact document and embedding bytes that round-trip through the database.
+ */
+function fingerprintRow(id: string, document: string, embedding: Uint8Array | null): string {
+  const hash = createHash("sha256");
+  hash.update(id);
+  hash.update("\0");
+  hash.update(document);
+  hash.update("\0");
+  if (embedding) hash.update(Buffer.from(embedding.buffer, embedding.byteOffset, embedding.byteLength));
+  return hash.digest("hex");
+}
+
+function fingerprintItem(item: KnowledgeItem): string {
+  const { document, embedding } = serializeItem(item);
+  return fingerprintRow(item.id, document, embedding);
+}
+
+/** Returns a human-readable mismatch description, or null when both sides agree. */
+function verifyImport(expected: Map<string, string>, actual: Map<string, string>): string | null {
+  if (expected.size !== actual.size) {
+    return `expected ${expected.size} items but the database has ${actual.size}`;
+  }
+  for (const [id, hash] of expected) {
+    const stored = actual.get(id);
+    if (stored === undefined) return `item ${id} is missing from the database`;
+    if (stored !== hash) return `item ${id} does not match the JSON source`;
+  }
+  return null;
+}
+
 export class VectorStore {
   private backend: PersistenceBackend;
   private dimension: number;
@@ -530,7 +680,14 @@ export class VectorStore {
 
     const backend = config.backend ?? "json";
     if (backend === "sqlite") {
-      this.backend = new SqliteVectorBackend(config.dataDir, config.dimension, config.busyTimeoutMs ?? 5000);
+      this.backend = new SqliteVectorBackend(config.dataDir, config.dimension, config.busyTimeoutMs ?? 5000, {
+        allowEmptyDatabase: config.allowEmptyDatabase,
+        lock: {
+          timeoutMs: config.lockTimeoutMs,
+          staleMs: config.lockStaleMs,
+          retryMs: config.lockRetryMs,
+        },
+      });
     } else if (backend === "json") {
       this.backend = new JsonFileBackend(config.dataDir, config.dimension, {
         timeoutMs: config.lockTimeoutMs,

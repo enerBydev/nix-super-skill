@@ -10,8 +10,11 @@ the default.
 persists the index as one file. Search is a brute-force cosine scan in JavaScript.
 The historical JSON backend writes the whole index to `vector-store.json`: every
 mutation takes a cross-process file lock (`src/core/file-lock.ts`), reloads the file
-inside the lock, and rewrites it with an atomic rename. Both load time and write cost
-grow with the full index size.
+inside the lock, and rewrites it with an atomic rename. Stale-lock recovery is
+ownership-safe: takeover is serialized by a `.claim` file and the lock's
+identity (inode/size/mtime/token) is re-checked immediately before it is
+unlinked, so a waiter can never delete a lock that was recreated after
+inspection. Both load time and write cost grow with the full index size.
 
 The SQLite backend stores the index in `vector-store.sqlite` using the `node:sqlite`
 runtime already used by the graph backend (`src/core/graph-db.ts`). Each item is a
@@ -28,12 +31,21 @@ The default is `"json"` so existing deployments keep their current behavior and
 file. Selecting `"sqlite"`:
 
 - creates `vector-store.sqlite` in `knowledgeGraph.dataDir`;
-- imports an existing `vector-store.json` on first open, in one transaction, and
-  renames the JSON file to `vector-store.json.migrated` afterwards (kept for
-  rollback; delete it to reclaim space);
+- imports an existing `vector-store.json` on first open under a dedicated
+  cross-process lock (`vector-store.migration.lock`), in one `BEGIN IMMEDIATE`
+  transaction whose row count and per-item content hashes are verified against
+  the JSON source before commit; the JSON file is renamed to
+  `vector-store.json.migrated` only after that verified commit. Concurrent
+  openers wait for the lock and then find the index already imported, so no
+  opener can fail with a `UNIQUE` constraint violation or leave a partial index;
 - refuses to start, with an explicit error, on a corrupt JSON file, an
   incompatible JSON version or dimension, a non-finite stored embedding, a
-  corrupt SQLite file, a different stored dimension, or a newer schema version.
+  corrupt SQLite file, a different stored dimension, or a newer schema version;
+- refuses to start when `vector-store.sqlite` exists but is zero bytes, instead
+  of letting SQLite silently reinitialize it empty (which would discard data
+  that may still live in a `-wal` file). Delete the file to start fresh, or set
+  `VectorStoreConfig.allowEmptyDatabase` to confirm. `GraphDB` applies the same
+  zero-byte guard to `graph.sqlite` (`GraphDBConfig.allowEmptyDatabase`).
 
 If the SQLite store already has items, an existing JSON file is ignored with a
 warning: SQLite is authoritative once it is populated.
