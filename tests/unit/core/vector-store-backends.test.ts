@@ -356,6 +356,32 @@ describe("VectorStore backend parity", () => {
     );
   });
 
+  it("refuses to silently reinitialize a zero-byte SQLite index as empty", async () => {
+    await writeFile(join(tempDir, "vector-store.sqlite"), "");
+    expect(() => new VectorStore({ dataDir: tempDir, dimension: DIMENSION, backend: "sqlite" })).toThrow(
+      "exists but is empty (0 bytes)"
+    );
+    // The file is left untouched for inspection or recovery.
+    expect((await readFile(join(tempDir, "vector-store.sqlite"))).byteLength).toBe(0);
+  });
+
+  it("still imports the JSON index when the SQLite file is zero-byte and initialization is explicit", async () => {
+    await writeFile(join(tempDir, "vector-store.sqlite"), "");
+    await writeFile(join(tempDir, "vector-store.json"), jsonDocument([itemWith("rescue", embeddingAt(0.5))]));
+
+    const store = new VectorStore({
+      dataDir: tempDir,
+      dimension: DIMENSION,
+      backend: "sqlite",
+      allowEmptyDatabase: true,
+    });
+    try {
+      expect(await store.count()).toBe(1);
+    } finally {
+      store.close();
+    }
+  });
+
   it("rejects a SQLite index stored with a different dimension", async () => {
     const first = new VectorStore({ dataDir: tempDir, dimension: DIMENSION, backend: "sqlite" });
     await first.upsert([itemWith("one", embeddingAt(0.5))]);
