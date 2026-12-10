@@ -7,7 +7,7 @@ import { NixConfig, NixEvalOptions, NixBuildOptions, NixSearchOptions, NixOption
 import { NixError, NixTimeoutError, NixNotFoundError } from "./errors.js";
 import { withSpan } from "./tracing.js";
 import { toolDuration } from "./metrics.js";
-import { getLogger } from "./logger.js";
+import { getLogger, truncateForLog } from "./logger.js";
 
 const logger = getLogger();
 
@@ -138,10 +138,15 @@ export class NixExecutor {
   }
 
   private toErrorResult(error: unknown): ToolResult {
-    if (!(error instanceof NixError)) return errorResult(redact(String(error)) ?? "Unknown error");
-    const truncate = (value?: string): string | undefined => redact(value)?.slice(0, 64 * 1024);
-    const stderr = redact(error.stderr)?.trim();
-    return errorResult(stderr ? `${error.message}\n${stderr}` : error.message, {
+    const metadataCap = 4096;
+    const messageCap = 1024;
+    if (!(error instanceof NixError)) {
+      return errorResult(truncateForLog(redact(String(error)), metadataCap) ?? "Unknown error");
+    }
+    const truncate = (value?: string): string | undefined => truncateForLog(redact(value), metadataCap);
+    const stderr = truncateForLog(redact(error.stderr)?.trim(), messageCap);
+    const message = truncateForLog(redact(error.message), messageCap) ?? "Nix command failed";
+    return errorResult(stderr ? `${message}\n${stderr}` : message, {
       code: error.code,
       exitCode: error.exitCode,
       stdout: truncate(error.stdout),
@@ -169,13 +174,15 @@ export class NixExecutor {
   }
 
   private errorForLog(error: unknown): unknown {
-    if (!(error instanceof NixError)) return redact(String(error));
+    if (!(error instanceof NixError)) return truncateForLog(redact(String(error)));
+    // Never log the full child output: a single runaway command can produce
+    // megabytes of stdout/stderr, and that would flood the log channel.
     return {
       name: error.name,
       code: error.code,
-      message: redact(error.message),
-      stdout: redact(error.stdout),
-      stderr: redact(error.stderr),
+      message: truncateForLog(redact(error.message)),
+      stdout: truncateForLog(redact(error.stdout)),
+      stderr: truncateForLog(redact(error.stderr)),
       exitCode: error.exitCode,
     };
   }
