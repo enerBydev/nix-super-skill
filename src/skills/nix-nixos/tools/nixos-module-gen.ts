@@ -3,8 +3,37 @@
 import { Tool } from "../../../core/types.js";
 import { ToolResult, successResult, errorResult } from "../../../core/types.js";
 import { withSpan } from "../../../core/tracing.js";
-import { writeFile, mkdir } from "fs/promises";
-import { join } from "path";
+import { nixStringLiteral } from "../../../core/nix-literal.js";
+import { mkdir, writeFile } from "fs/promises";
+import { isAbsolute, relative, resolve } from "path";
+
+// A module name is an attribute path: dot-separated segments made of letters,
+// digits, underscores, apostrophes and hyphens. This rejects path separators,
+// `..`, quotes and every character that could escape the output directory or
+// the generated attribute set. Segments that are not plain Nix identifiers are
+// still quoted in the generated code.
+const MODULE_NAME_SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_'-]*$/;
+const NIX_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_']*$/;
+
+export function parseModuleName(moduleName: string): string[] | null {
+  if (moduleName.length === 0 || isAbsolute(moduleName) || moduleName.includes("\\")) return null;
+  const segments = moduleName.split(".");
+  if (segments.some((segment) => segment === ".." || !MODULE_NAME_SEGMENT.test(segment))) return null;
+  return segments;
+}
+
+function attrSegment(segment: string): string {
+  return NIX_IDENTIFIER.test(segment) ? segment : nixStringLiteral(segment);
+}
+
+/** Resolve `name` under `baseDir`, returning null when it escapes the directory. */
+function resolveWithin(baseDir: string, name: string): string | null {
+  const base = resolve(baseDir);
+  const full = resolve(base, name);
+  const rel = relative(base, full);
+  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return null;
+  return full;
+}
 
 export function createNixosModuleGenTool(): Tool {
   return {
@@ -29,13 +58,28 @@ export function createNixosModuleGenTool(): Tool {
         };
 
         const moduleName = options.moduleName;
-        const enableOption = options.enableOption ?? true;
+        const segments = parseModuleName(moduleName);
+        if (!segments) {
+          return errorResult(
+            "moduleName must be a dot-separated Nix identifier (letters, digits, _, ', -); " +
+            "absolute paths, path separators and '..' are rejected",
+            { moduleName, outputDir: options.outputDir }
+          );
+        }
 
-        const content = generateModuleContent(moduleName, enableOption);
+        const filePath = resolveWithin(options.outputDir, `${moduleName}.nix`);
+        if (!filePath) {
+          return errorResult("moduleName resolves outside outputDir", {
+            moduleName,
+            outputDir: options.outputDir,
+          });
+        }
+
+        const enableOption = options.enableOption ?? true;
+        const content = generateModuleContent(segments, enableOption);
 
         try {
           await mkdir(options.outputDir, { recursive: true });
-          const filePath = join(options.outputDir, `${moduleName}.nix`);
           await writeFile(filePath, content);
 
           return successResult({
@@ -55,47 +99,36 @@ export function createNixosModuleGenTool(): Tool {
   };
 }
 
-const NIX_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_-]*$/;
-
-function nixAttribute(name: string): string {
-  return NIX_IDENTIFIER.test(name) ? name : JSON.stringify(name);
-}
-
-export function generateModuleContent(moduleName: string, enableOption: boolean): string {
-  const attr = nixAttribute(moduleName);
-  const optionPath = `config.${attr}`;
-  const packageDefault = NIX_IDENTIFIER.test(moduleName)
-    ? `      default = pkgs.${moduleName};\n`
-    : "";
+export function generateModuleContent(segments: string[], enableOption: boolean): string {
+  const moduleName = segments.join(".");
+  const attrPath = segments.map(attrSegment).join(".");
+  const name = nixStringLiteral(moduleName);
   const optionsBlock = enableOption
-    ? `    enable = lib.mkEnableOption ${JSON.stringify(moduleName)};
+    ? `  options.${attrPath} = {
+    enable = lib.mkEnableOption ${name};
 
     package = lib.mkOption {
       type = lib.types.package;
-${packageDefault}      description = "Package to use for ${moduleName}";
-    };`
-    : `    # Options for ${moduleName}`;
-
-  return `{ config, lib, pkgs, ... }:
-
-{
-  options.${attr} = {
-${optionsBlock}
-  };
-
-${enableOption
-    ? `  config = lib.mkIf ${optionPath}.enable {
+      description = ${nixStringLiteral(`Package to use for ${moduleName}`)};
+    };
+  };`
+    : `  options.${attrPath} = {};`;
+  const configBlock = enableOption
+    ? `  config = lib.mkIf config.${attrPath}.enable {
     # Add your system configuration here
     # Example:
-    # environment.systemPackages = [ ${optionPath}.package ];
+    # environment.systemPackages = [ config.${attrPath}.package ];
   };`
     : `  config = {
     # Add your system configuration here
-  };`}
+  };`;
+  return `{ config, lib, pkgs, ... }:
 
-  # Meta information for documentation
-  # module: ${moduleName}
-  # description: NixOS module for ${moduleName}
+{
+${optionsBlock}
+
+${configBlock}
+
 }
 `;
 }

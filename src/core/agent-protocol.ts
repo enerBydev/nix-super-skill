@@ -3,6 +3,7 @@
 import { Ajv, ValidateFunction } from "ajv";
 import { Tool, ToolResult, errorResult } from "./types.js";
 import { getLogger, summarizeErrorForLog } from "./logger.js";
+import { ToolAnnotations, toolAnnotations } from "./tool-safety.js";
 
 const logger = getLogger();
 
@@ -15,6 +16,7 @@ export interface MCPTool {
     required: string[];
     additionalProperties: boolean;
   };
+  annotations?: ToolAnnotations;
 }
 
 export interface MCPResource {
@@ -83,6 +85,7 @@ export class AgentProtocol {
       name: tool.name,
       description: tool.description,
       inputSchema: tool.parameters,
+      annotations: toolAnnotations(tool.name),
     }));
   }
 

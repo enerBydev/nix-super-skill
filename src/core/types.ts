@@ -131,6 +131,8 @@ export interface PipelineResult {
   outputs: Record<string, unknown>;
   steps: PipelineStepResult[];
   tookMs: number;
+  /** Present and true when the result is a plan and no tool was executed. */
+  dryRun?: boolean;
 }
 
 export interface PipelineStepResult {
@@ -140,6 +142,8 @@ export interface PipelineStepResult {
   output?: unknown;
   error?: string;
   tookMs: number;
+  /** Present and true when the step was only planned, never executed. */
+  dryRun?: boolean;
 }
 
 export interface Tool {

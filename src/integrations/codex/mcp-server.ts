@@ -44,6 +44,7 @@ export class CodexMCPServer {
           name: t.name,
           description: t.description,
           inputSchema: t.inputSchema,
+          ...(t.annotations ? { annotations: t.annotations } : {}),
         })),
       };
     });

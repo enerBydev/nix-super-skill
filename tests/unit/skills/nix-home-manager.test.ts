@@ -77,6 +77,36 @@ describe("home-manager tool behavior", () => {
     }
   });
 
+  it("escapes user strings in generated Home Manager config", async () => {
+    const outputDir = await temp();
+    const username = 'alice"; evil = true; x = "';
+    const dotfilesDir = '"/tmp/dot"; evil2 = true; y = "';
+    const result = await createHmGenerateTool().execute({ outputDir, username, dotfilesDir });
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      const content = result.data.content as string;
+      expect(content).toContain('home.username = "alice\\"; evil = true; x = \\"";');
+      expect(content).toContain('source = "\\"/tmp/dot\\"; evil2 = true; y = \\"";');
+      expect(content).toContain('programs.git.userEmail = "alice\\"; evil = true; x = \\"@example.com";');
+      expect(content.split("\n").filter((line) => /^\s*evil2?\s*=/.test(line))).toEqual([]);
+    }
+  });
+
+  it("rejects package names that are not Nix attribute paths", async () => {
+    const outputDir = await temp();
+    const result = await createHmGenerateTool().execute({
+      outputDir,
+      username: "bob",
+      packages: ['x"; evil = true; #', ""],
+    });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain("packages must be Nix attribute paths");
+      expect(result.metadata).toEqual({ username: "bob", outputDir });
+    }
+  });
+
   it("returns a structured error when the output path cannot be created", async () => {
     const dir = await temp();
     const blocker = join(dir, "not-a-dir");

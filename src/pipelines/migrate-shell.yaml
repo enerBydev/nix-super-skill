@@ -20,7 +20,7 @@ steps:
   - id: "analyze_shell"
     tool: "nix.eval"
     params:
-      expression: "builtins.fromJSON (builtins.toJSON (import {{shellPath}}))"
+      expression: 'builtins.fromJSON (builtins.toJSON (import {{#nix shellPath}}))'
       strict: false
     description: "Analyze shell.nix to extract dependencies"
 

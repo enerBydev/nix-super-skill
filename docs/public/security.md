@@ -4,8 +4,11 @@
 
 - Nix's build sandbox is not a general sandbox for `nix run`, impure evaluation, or system configuration changes.
 - Child processes have timeouts and output limits. Client-side cancellation cannot guarantee cancellation of work already submitted to the Nix daemon.
-- Home Manager requires an explicit `flake` or `config`; NixOS rebuild requires an explicit action.
+- Home Manager requires an explicit `flake` or `config`. NixOS rebuild requires an explicit `flake` or `config` target for `switch`, `boot` and `test`; implicit activation is rejected. `build-vm` and `dry-activate` do not require a target.
+- Pipeline parameters interpolated into Nix source are encoded as Nix values (`{{#nix name}}`), never pasted as raw text; the loader rejects raw parameter interpolation in `nix.eval` expressions. Generated Nix strings (Home Manager and module generators) are escaped as Nix string literals.
+- Module and file names are validated and the resolved output path must stay under the requested output directory.
 - Flake overwrite is rejected rather than deleting existing content.
+- Every tool is classified as `read-only`, `mutating` or `high-risk` in a single registry, exposed as MCP tool annotations and enforced by REST access modes.
 
 ## REST
 

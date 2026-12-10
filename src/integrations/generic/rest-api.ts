@@ -8,8 +8,9 @@ import Fastify, {
 import { AgentProtocol } from "../../core/agent-protocol.js";
 import { Tool } from "../../core/types.js";
 import { ToolResult } from "../../core/types.js";
+import { isToolAllowed, ToolAccessLevel } from "../../core/tool-safety.js";
 
-export type RestToolAccess = "read-only" | "read-write" | "admin";
+export type RestToolAccess = ToolAccessLevel;
 
 export interface RestAPIConfig {
   port: number;
@@ -21,16 +22,6 @@ export interface RestAPIConfig {
   maxConcurrent?: number;
 }
 
-const READ_ONLY_TOOLS = new Set([
-  "nix.eval", "nix.search", "nix.option", "nix.doctor",
-  "nix.flake.show", "nix.flake.check",
-  "nix.knowledge.query", "nix.knowledge.graph", "nix.knowledge.example",
-  "nix.pipeline.list", "nix.nixos.option", "nix.hm.news",
-]);
-const HIGH_RISK_TOOLS = new Set([
-  "nix.run", "nix.gc", "nix.nixos.rebuild", "nix.hm.switch",
-  "nix.flake.update", "nix.devenv.up", "nix.devenv.shell",
-]);
 
 export class RestAPI {
   private protocol: AgentProtocol;
@@ -187,9 +178,6 @@ export class RestAPI {
   }
 
   private isToolAllowed(name: string): boolean {
-    const access = this.config.toolAccess ?? "read-write";
-    if (access === "admin") return true;
-    if (access === "read-only") return READ_ONLY_TOOLS.has(name);
-    return !HIGH_RISK_TOOLS.has(name);
+    return isToolAllowed(name, this.config.toolAccess ?? "read-write");
   }
 }

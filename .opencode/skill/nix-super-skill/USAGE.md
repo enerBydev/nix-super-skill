@@ -5,9 +5,11 @@ This manifest is an inventory, not an argument schema. Use MCP `tools/list` for 
 ## Safety
 
 - Start read-only: `nix.eval`, `nix.search`, `nix.option`, `nix.flake.show`, `nix.flake.check`, `nix.pipeline.list`.
-- `nix.option` and `nix.nixos.option` require the standalone `nixos-option` executable. Through MCP/REST, also pass `showType`, `showDescription`, `showDefault`, and `showExample` as `false` for `nix.option`: the schema defaults them to `true` and `nixos-option` has no selective display, so the call is otherwise rejected.
-- Mutating operations (`nix.nixos.*`, `nix.hm.switch`, `nix.devenv.up`, `nix.build`, `nix.run`) require explicit user intent and a concrete target configuration. Never run them speculatively or against an unspecified host.
-- Generated projects and files are written under the requested `projectDir`. Read the artifact back and validate it instead of trusting the tool's success flag.
+- Every tool has an explicit classification (`read-only`, `mutating`, `high-risk`) exposed as MCP annotations (`readOnlyHint`, `destructiveHint`) and enforced by REST access modes. Mutating operations (`nix.nixos.*`, `nix.hm.switch`, `nix.devenv.up`, `nix.build`, `nix.run`) require explicit user intent and a concrete target configuration. Never run them speculatively or against an unspecified host.
+- `nix.nixos.rebuild` requires an explicit `flake` or `config` target for `switch`, `boot` and `test`; implicit activation is rejected. `nix.hm.switch` likewise requires `flake` or `config`.
+- `nix.option` and `nix.nixos.option` require the standalone `nixos-option` executable. The selective display flags (`showType`, `showDescription`, `showDefault`, `showExample`) default to `false`; setting any to `true` is rejected because `nixos-option` always prints full details.
+- Generated projects and files are written under the requested `projectDir`/`outputDir`. Module and file names are validated so the resolved path stays inside that directory. Read the artifact back and validate it instead of trusting the tool's success flag.
+- Pipeline parameters that land in Nix source are encoded as Nix values (`{{#nix name}}`), never pasted raw; values are escaped as string literals and arrays/objects are encoded structurally. A pipeline that interpolates a raw parameter into a `nix.eval` expression is rejected at load time.
 - `nix.knowledge.graph` uses the embedded SQLite graph backend with bounded traversal. Knowledge queries use reciprocal rank fusion when graph candidates contribute; otherwise they report `mode: "vector"` with a `degradedReason`. Do not present vector-only results as hybrid.
 - `nix.knowledge.example` returns only mined code examples with an explicit `EXAMPLE_OF` edge to the requested package. An empty result means no example declared that package; do not substitute an unrelated example or claim a link that metadata does not contain.
 
@@ -29,7 +31,7 @@ Run `nix.pipeline.list` for the live names. Always start with `dryRun: true`.
 { "pipeline": "new-project", "params": { "language": "nodejs", "projectName": "demo" }, "dryRun": true }
 ```
 
-A **dry run** validates the name and parameters, interpolates each step, and returns the planned steps with `tookMs: 0`, `success: true`, empty `outputs`, and `metadata: { dryRun: true }`. Nothing executes, so nothing is written, built, or switched. A **real run** (`dryRun` false or omitted) executes the steps, records each step's real `success`, `output`, `error`, and `tookMs`, stops at the first failure with `Step <id> failed: <error>`, and fills `outputs`. A passing dry run does not prove the steps will succeed.
+A **dry run** is a plan, not an execution: the top-level result and every step carry `dryRun: true`, and no tool is called. A planned step has `tookMs: 0` and empty `outputs`; a step that cannot be planned has `success: false` with an `error` (for example a reference to an output that does not exist yet). Nothing is written, built, or switched either way. A **real run** (`dryRun` false or omitted) executes the steps, records each step's real `success`, `output`, `error`, and `tookMs`, stops at the first failure with `Step <id> failed: <error>`, and fills `outputs`. A passing dry run does not prove the steps will succeed.
 
 | Pipeline | Required parameters | Optional parameters |
 |----------|---------------------|---------------------|

@@ -61,7 +61,7 @@ describe("YAML pipeline loading", () => {
     expect(result.success, result.success ? undefined : result.error).toBe(true);
   });
 
-  it("applies array defaults and JSON interpolation", async () => {
+  it("applies array defaults and Nix value encoding", async () => {
     const tools = mockTools();
     const engine = new PipelineEngine(pipelinesDir, tools);
     await engine.loadPipelines();
@@ -69,6 +69,8 @@ describe("YAML pipeline loading", () => {
     expect(result.success).toBe(true);
     const evalTool = tools.find((tool) => tool.name === "nix.eval")!;
     const params = vi.mocked(evalTool.execute).mock.calls[0]![0];
+    expect(params.expression).toContain('projectName = "demo"');
+    expect(params.expression).toContain('language = "rust"');
     expect(params.expression).toContain('systems = [ "x86_64-linux" "aarch64-linux" ]');
   });
 

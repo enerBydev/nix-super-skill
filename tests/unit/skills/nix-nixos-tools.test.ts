@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -116,17 +116,38 @@ describe("nix-nixos tool execution", () => {
     const tool = createNixosRebuildTool();
 
     for (const maxTime of [999, 3600001, 1.5]) {
-      expect((await tool.execute({ action: "switch", maxTime })).success).toBe(false);
+      expect((await tool.execute({ action: "switch", maxTime, flake: ".#host" })).success).toBe(false);
     }
 
     expect((await tool.execute({ action: "switch", maxTime: 1000, flake: ".#host" })).success).toBe(true);
     expect((await readFile(argsFile, "utf8")).trim().split("\n")).toEqual(["switch", "--flake", ".#host"]);
-    expect((await tool.execute({ action: "boot", maxTime: 3600000 })).success).toBe(true);
+    expect((await tool.execute({ action: "boot", maxTime: 3600000, config: "/etc/nixos/configuration.nix" })).success).toBe(true);
+  });
+
+  it("requires an explicit target for activating rebuild actions", async () => {
+    await installBinary("nixos-rebuild", 'echo "rebuilt"');
+    const tool = createNixosRebuildTool();
+
+    for (const action of ["switch", "boot", "test"]) {
+      const result = await tool.execute({ action });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error).toContain("requires an explicit target");
+        expect(result.error).toContain("refusing implicit activation");
+      }
+    }
+
+    expect((await tool.execute({ action: "switch", flake: ".#host", config: "/etc/nixos/configuration.nix" })).success)
+      .toBe(false);
+
+    // Non-activating actions do not require a target.
+    expect((await tool.execute({ action: "build-vm" })).success).toBe(true);
+    expect((await tool.execute({ action: "dry-activate" })).success).toBe(true);
   });
 
   it("returns rebuild failures with the exit code", async () => {
     await installBinary("nixos-rebuild", 'echo "switch failed" >&2\nexit 5');
-    const result = await createNixosRebuildTool().execute({ action: "switch" });
+    const result = await createNixosRebuildTool().execute({ action: "switch", flake: ".#host" });
 
     expect(result.success).toBe(false);
     if (!result.success) {
@@ -143,8 +164,8 @@ describe("nix-nixos tool execution", () => {
     expect(withOption.success).toBe(true);
     if (withOption.success) {
       expect(withOption.data.content).toContain("lib.mkEnableOption");
-      expect(withOption.data.content).toContain("options.my-service");
-      expect(withOption.data.content).toContain("config = lib.mkIf config.my-service.enable");
+      expect(withOption.data.content).toContain('options."my-service"');
+      expect(withOption.data.content).toContain('config = lib.mkIf config."my-service".enable');
     }
 
     const withoutOption = await tool.execute({ moduleName: "plain", outputDir: dir, enableOption: false });
@@ -183,6 +204,43 @@ describe("nix-nixos tool execution", () => {
     if (!result.success) {
       expect(result.error).toBeTruthy();
       expect(result.metadata).toEqual({ moduleName: "broken", outputDir: blocker });
+    }
+  });
+
+  it("confines generated module files to outputDir", async () => {
+    const dir = await workspace();
+    const tool = createNixosModuleGenTool();
+    const rejected = [
+      "../escape",
+      "..",
+      "/etc/passwd",
+      "a/../../b",
+      "a\\b",
+      'x"; evil = true; y = "',
+      "${builtins.readFile /etc/hostname}",
+      "",
+    ];
+    for (const moduleName of rejected) {
+      const result = await tool.execute({ moduleName, outputDir: dir });
+      expect(result.success, moduleName).toBe(false);
+      if (!result.success) {
+        expect(result.error).toContain("moduleName");
+        expect(result.metadata).toEqual({ moduleName, outputDir: dir });
+      }
+    }
+    // Nothing escaped into the parent directory.
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it("writes dotted module names as files inside outputDir", async () => {
+    const dir = await workspace();
+    const result = await createNixosModuleGenTool().execute({ moduleName: "services.demo", outputDir: dir });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.filePath).toBe(join(dir, "services.demo.nix"));
+      expect(result.data.content).toContain("options.services.demo");
+      expect(result.data.content).toContain('enable = lib.mkEnableOption "services.demo"');
+      expect(result.data.content).not.toContain("meta =");
     }
   });
 });

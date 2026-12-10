@@ -7,6 +7,7 @@ import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { Tool, ToolResult, PipelineRunOptions, PipelineResult, PipelineStepResult, successResult, errorResult } from "./types.js";
 import { AgentProtocol } from "./agent-protocol.js";
+import { nixValue } from "./nix-literal.js";
 import { withSpan } from "./tracing.js";
 
 const DEFAULT_PIPELINES_DIR = fileURLToPath(new URL("../pipelines/", import.meta.url));
@@ -37,6 +38,12 @@ function nixLiteral(value: unknown): string {
   if (Array.isArray(value)) return `[ ${value.map((item) => nixLiteral(item)).join(" ")} ]`;
   throw new Error(`Unsupported #nixList item type: ${typeof value}`);
 }
+
+// Tools whose parameters are Nix source. Parameters may only reach them
+// through {{#nix name}} (a Nix value literal) or a previous step output;
+// plain {{name}} substitution would paste attacker-controlled text into code.
+const NIX_SOURCE_TOOLS = new Set(["nix.eval"]);
+const NIX_SOURCE_FIELDS = ["expression", "file"];
 
 const PipelineFileSchema = z.object({
   name: z.string().min(1),
@@ -164,6 +171,7 @@ export class PipelineEngine {
           throw new Error(`${source}: step ${step.id} depends on missing step ${dependency}`);
         }
       }
+      this.validateNixSourceInterpolation(pipeline, steps, step, source);
     }
 
     const visiting = new Set<string>();
@@ -182,6 +190,45 @@ export class PipelineEngine {
       const stepId = reference.split(".")[0];
       if (!stepId || !steps.has(stepId)) {
         throw new Error(`${source}: output ${name} references missing step ${stepId ?? "unknown"}`);
+      }
+    }
+  }
+
+  /**
+   * Nix-source parameters must not receive raw text. Allowed tokens are
+   * {{#nix ref}} (rendered as a Nix value, where ref is a pipeline parameter or
+   * a step output), {{#if}}/{{else}}/{{/if}}.
+   */
+  private validateNixSourceInterpolation(
+    pipeline: Pipeline,
+    steps: Map<string, PipelineStep>,
+    step: PipelineStep,
+    source: string
+  ): void {
+    if (!NIX_SOURCE_TOOLS.has(step.tool)) return;
+    for (const field of NIX_SOURCE_FIELDS) {
+      const value = step.params[field];
+      if (typeof value !== "string") continue;
+      for (const match of value.matchAll(/\{\{(#?)([A-Za-z_]\w*)([^}]*)\}\}/g)) {
+        const [token, hash, name, rest] = match;
+        if (hash === "#" && name === "if") continue;
+        if (hash === "#" && name === "nix") {
+          const reference = rest!.trim();
+          const [head, outputField] = reference.split(".");
+          const known = outputField === undefined
+            ? Object.hasOwn(pipeline.params, head!)
+            : steps.has(head!) && outputField.length > 0;
+          if (!known) {
+            throw new Error(`${source}: step ${step.id} references unknown parameter or step output in ${token}`);
+          }
+          continue;
+        }
+        if (hash === "" && name === "else") continue;
+        const suggestion = rest!.startsWith(".") ? `{{#nix ${name}${rest}}}` : `{{#nix ${name}}}`;
+        throw new Error(
+          `${source}: step ${step.id} interpolates ${token} directly into Nix source (${field}); ` +
+          `use ${suggestion} so the value is encoded as a Nix value`
+        );
       }
     }
   }
@@ -255,7 +302,7 @@ export class PipelineEngine {
           id: "analyze_shell",
           tool: "nix.eval",
           params: {
-            expression: "builtins.fromJSON (builtins.toJSON (import {{shellPath}}))",
+            expression: "builtins.fromJSON (builtins.toJSON (import {{#nix shellPath}}))",
             strict: false,
           },
         },
@@ -293,14 +340,14 @@ export class PipelineEngine {
           id: "parse_error",
           tool: "nix.eval",
           params: {
-            expression: "''{{errorLog}}''",
+            expression: "{{#nix errorLog}}",
           },
         },
         {
           id: "check_deps",
           tool: "nix.eval",
           params: {
-            expression: "(import {{buildPath}}/flake.nix).inputs",
+            expression: "(import ({{#nix buildPath}} + \"/flake.nix\")).inputs",
             strict: false,
           },
         },
@@ -325,17 +372,25 @@ export class PipelineEngine {
       const pipelineParams = resolved.params;
 
       if (options.dryRun) {
-        const plannedSteps = pipeline.steps.map((step) => ({
-          id: step.id,
-          tool: step.tool,
-          success: true,
-          output: {
-            params: this.interpolateParams(step.params, pipelineParams, new Map()),
-          },
-          tookMs: 0,
-        }));
+        const plannedSteps = pipeline.steps.map((step) => {
+          const planned: PipelineStepResult = {
+            id: step.id,
+            tool: step.tool,
+            success: true,
+            dryRun: true,
+            tookMs: 0,
+          };
+          try {
+            planned.output = { params: this.interpolateParams(step.params, pipelineParams, new Map()) };
+          } catch (error) {
+            planned.success = false;
+            planned.error = String(error);
+          }
+          return planned;
+        });
         return successResult({
           success: true,
+          dryRun: true,
           outputs: {},
           steps: plannedSteps,
           tookMs: Date.now() - startTime,
@@ -474,7 +529,9 @@ export class PipelineEngine {
       const [, name, whenTrue, whenFalse] = conditional;
       const selected = pipelineParams[name!] ? whenTrue! : whenFalse!;
       const interpolated = this.interpolateValue(selected, pipelineParams, stepResults);
-      if (typeof interpolated === "string") {
+      // A Nix-encoded value is already a valid literal; re-parsing it as JSON
+      // would strip the escaping and reintroduce injection.
+      if (typeof interpolated === "string" && !selected.includes("{{#nix ")) {
         try {
           return JSON.parse(interpolated);
         } catch {
@@ -506,6 +563,18 @@ export class PipelineEngine {
       const items = pipelineParams[name];
       if (!Array.isArray(items)) throw new Error(`Pipeline parameter ${name} must be an array for #nixList`);
       return `[ ${items.map((item) => nixLiteral(item)).join(" ")} ]`;
+    });
+
+    interpolated = interpolated.replace(/\{\{#nix (\w+)(?:\.(\w+))?\}\}/g, (_match, head: string, field?: string) => {
+      if (field === undefined) {
+        if (!Object.hasOwn(pipelineParams, head)) throw new Error(`Unknown pipeline parameter: ${head}`);
+        return nixValue(pipelineParams[head]);
+      }
+      const result = stepResults.get(head);
+      if (!result?.output || typeof result.output !== "object") {
+        throw new Error(`Step output not available: ${head}.${field}`);
+      }
+      return nixValue((result.output as Record<string, unknown>)[field]);
     });
     interpolated = interpolated.replace(/\{\{(?:#)?json (\w+)\}\}/g, (_match, name: string) => {
       if (!Object.hasOwn(pipelineParams, name)) throw new Error(`Unknown pipeline parameter: ${name}`);

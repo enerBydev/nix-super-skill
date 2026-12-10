@@ -323,27 +323,9 @@ A successful dry run only proves that the pipeline name and parameters are valid
 { "pipeline": "new-project", "params": { "language": "nodejs", "projectName": "demo" }, "dryRun": true }
 ```
 
-The dry run returns a plan like:
+A dry-run is a plan, not an execution: the top-level result and every step carry `dryRun: true` and no tool is called. Pipeline parameters that are embedded in Nix source are encoded as Nix values with `{{#nix name}}`; raw `{{name}}` interpolation into a `nix.eval` expression is rejected when the pipeline is loaded.
 
-```json
-{
-  "success": true,
-  "outputs": {},
-  "steps": [
-    { "id": "init_flake", "tool": "nix.flake.init", "success": true,
-      "output": { "params": { "template": "github:nix-super-skill/templates#nodejs-app", "targetDir": "demo" } }, "tookMs": 0 },
-    { "id": "generate_devenv", "tool": "nix.devenv.generate", "success": true,
-      "output": { "params": { "projectDir": "demo", "language": "nodejs", "services": [] } }, "tookMs": 0 },
-    { "id": "validate", "tool": "nix.devenv.validate", "success": true,
-      "output": { "params": { "projectDir": "demo" } }, "tookMs": 0 },
-    { "id": "first_build", "tool": "nix.build", "success": true,
-      "output": { "params": { "path": "demo" } }, "tookMs": 0 }
-  ],
-  "tookMs": 1
-}
-```
-
-### Required parameters per pipeline
+## Required parameters per pipeline
 
 | Pipeline | Required parameters | Optional parameters | Steps (tools) |
 |----------|---------------------|---------------------|---------------|
