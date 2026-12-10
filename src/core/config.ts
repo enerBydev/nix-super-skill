@@ -26,6 +26,10 @@ export const KnowledgeGraphConfigSchema = z.object({
   // Minimum cosine similarity for vector search hits. Default matches the
   // historical hard-coded 0.1 cutoff; -1 disables the cutoff.
   minScore: z.number().min(-1).max(1).default(0.1),
+  // Vector index persistence. "json" keeps the historical vector-store.json
+  // file; "sqlite" stores the index in vector-store.sqlite (importing an
+  // existing JSON index on first open).
+  vectorBackend: z.enum(["json", "sqlite"]).default("json"),
 }).superRefine((config, context) => {
   if (config.chunkOverlap >= config.chunkSize) {
     context.addIssue({
@@ -163,6 +167,7 @@ function environmentConfig(env: NodeJS.ProcessEnv): RawConfig {
   assign(config.knowledgeGraph, "chunkSize", "NIX_SUPER_SKILL_CHUNK_SIZE", (value) => parseNumber("NIX_SUPER_SKILL_CHUNK_SIZE", value));
   assign(config.knowledgeGraph, "chunkOverlap", "NIX_SUPER_SKILL_CHUNK_OVERLAP", (value) => parseNumber("NIX_SUPER_SKILL_CHUNK_OVERLAP", value));
   assign(config.knowledgeGraph, "minScore", "NIX_SUPER_SKILL_MIN_SCORE", (value) => parseNumber("NIX_SUPER_SKILL_MIN_SCORE", value));
+  assign(config.knowledgeGraph, "vectorBackend", "NIX_SUPER_SKILL_VECTOR_BACKEND");
   assign(config.updater, "autoUpdate", "NIX_SUPER_SKILL_AUTO_UPDATE", (value) => parseBoolean("NIX_SUPER_SKILL_AUTO_UPDATE", value));
   assign(config.updater, "updateInterval", "NIX_SUPER_SKILL_UPDATE_INTERVAL");
   assign(config.updater, "githubToken", "NIX_SUPER_SKILL_GITHUB_TOKEN");
