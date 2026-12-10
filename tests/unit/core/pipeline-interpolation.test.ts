@@ -206,6 +206,127 @@ steps:
     }
   });
 
+  it("uses one grammar for validation and expansion (double spaces, dotted refs)", async () => {
+    const engine = await engineFrom(`
+name: grammar
+description: Grammar
+version: "1.0.0"
+params:
+  - name: value
+    type: string
+    required: true
+steps:
+  - id: step
+    tool: nix.eval
+    params:
+      expression: '{{#nix  value}} + {{#nix value}}'
+`);
+    const result = await engine.run({ pipeline: "grammar", params: { value: "x" } });
+    expect(result.success, result.success ? undefined : result.error).toBe(true);
+    if (result.success) expect(result.data.steps[0]!.output).toBe('"x" + "x"');
+  });
+
+  it("rejects tokens the expander cannot parse instead of leaving them raw", async () => {
+    await expect(engineFrom(`
+name: dotted
+description: Dotted
+version: "1.0.0"
+params:
+  - name: value
+    type: string
+    required: true
+steps:
+  - id: step
+    tool: nix.eval
+    params:
+      expression: "{{a.b.c}}"
+`)).rejects.toThrow(/invalid interpolation token \{\{a\.b\.c\}\}/);
+  });
+
+  it("allows raw interpolation into the argv path of nix.eval file", async () => {
+    const engine = await engineFrom(`
+name: file-path
+description: File path
+version: "1.0.0"
+params:
+  - name: path
+    type: string
+    required: true
+steps:
+  - id: step
+    tool: nix.eval
+    params:
+      file: "{{path}}"
+`, [{
+      name: "nix.eval",
+      description: "Echo params",
+      parameters: { type: "object", properties: {}, required: [], additionalProperties: true },
+      execute: async (params) => successResult(params),
+    }]);
+    const result = await engine.run({ pipeline: "file-path", params: { path: "/tmp/demo.nix" } });
+    expect(result.success, result.success ? undefined : result.error).toBe(true);
+    if (result.success) expect(result.data.steps[0]!.output).toEqual({ file: "/tmp/demo.nix" });
+  });
+
+  it("encodes path references as Nix path values", async () => {
+    const engine = await engineFrom(`
+name: path
+description: Path
+version: "1.0.0"
+params:
+  - name: absolute
+    type: string
+    required: true
+  - name: relative
+    type: string
+    required: true
+steps:
+  - id: step
+    tool: nix.eval
+    params:
+      expression: 'import ({{#nix-path absolute}} + "/flake.nix")'
+  - id: relativeStep
+    tool: nix.eval
+    params:
+      expression: 'import ({{#nix-path relative}} + "/flake.nix")'
+`);
+    const result = await engine.run({ pipeline: "path", params: { absolute: "/tmp/demo", relative: "demo" } });
+    expect(result.success, result.success ? undefined : result.error).toBe(true);
+    if (result.success) {
+      expect(result.data.steps[0]!.output).toBe('import ((/. + "/tmp/demo") + "/flake.nix")');
+      expect(result.data.steps[1]!.output).toBe('import ((./. + "/demo") + "/flake.nix")');
+    }
+  });
+
+  it("does not re-expand inserted values", async () => {
+    const engine = await engineFrom(`
+name: reexpand
+description: Re-expansion
+version: "1.0.0"
+params:
+  - name: p
+    type: string
+    required: true
+  - name: secret
+    type: string
+    required: true
+steps:
+  - id: step
+    tool: test.tool
+    params:
+      value: "{{#nix p}}"
+`);
+    const secret = '"; evil = true; x = "';
+    const result = await engine.run({ pipeline: "reexpand", params: { p: "{{json secret}}", secret } });
+    expect(result.success, result.success ? undefined : result.error).toBe(true);
+    if (result.success) {
+      const rendered = (result.data.steps[0]!.output as { value: string }).value;
+      // The inserted literal is the escaped payload, not the expanded secret.
+      expect(rendered).toBe(nixStringLiteral("{{json secret}}"));
+      expect(rendered).not.toContain("evil = true");
+    }
+  });
+
   it("does not let a parameter close the string it is embedded in", async () => {
     const engine = await engineFrom(`
 name: dollar

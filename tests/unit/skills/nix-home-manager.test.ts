@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -117,6 +117,26 @@ describe("home-manager tool behavior", () => {
     if (!result.success) {
       expect(result.error).toBeTruthy();
       expect(result.metadata).toEqual({ username: "carol", outputDir: blocker });
+    }
+  });
+
+  it("refuses to write home.nix through a symlink", async () => {
+    const outputDir = await temp();
+    const outsideDir = await mkdtemp(join(tmpdir(), "hm-outside-"));
+    const outsideFile = join(outsideDir, "target.nix");
+    await writeFile(outsideFile, "original");
+    await symlink(outsideFile, join(outputDir, "home.nix"));
+
+    try {
+      const result = await createHmGenerateTool().execute({ outputDir, username: "dave" });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error).toContain("symlink");
+        expect(result.metadata).toEqual({ username: "dave", outputDir });
+      }
+      expect(await readFile(outsideFile, "utf8")).toBe("original");
+    } finally {
+      await rm(outsideDir, { recursive: true, force: true });
     }
   });
 

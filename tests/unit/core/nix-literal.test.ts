@@ -58,6 +58,15 @@ describe("nixAttrName", () => {
     expect(nixAttrName('x"; evil = true; y = "')).toBe('"x\\"; evil = true; y = \\""');
     expect(nixAttrName("${x}")).toBe('"\\${x}"');
   });
+
+  it("quotes Nix keywords, which cannot be bare attribute names", () => {
+    for (const keyword of ["if", "then", "else", "assert", "with", "let", "in", "rec", "inherit"]) {
+      expect(nixAttrName(keyword), keyword).toBe(`"${keyword}"`);
+    }
+    // Not keywords.
+    expect(nixAttrName("or")).toBe("or");
+    expect(nixAttrName("true")).toBe("true");
+  });
 });
 
 describe("nixValue", () => {
@@ -69,7 +78,23 @@ describe("nixValue", () => {
     expect(nixValue(["a", 1])).toBe('[ "a" 1 ]');
     expect(nixValue({ name: "demo", "weird key": [1, false] })).toBe('{ name = "demo"; "weird key" = [ 1 false ]; }');
     expect(nixValue({})).toBe("{ }");
-    expect(nixValue([])).toBe("[  ]");
+    expect(nixValue([])).toBe("[ ]");
+  });
+
+  it("emits numbers in a form Nix accepts", () => {
+    expect(nixValue(1e-7)).toBe("1.0e-7");
+    expect(nixValue(1e21)).toBe("1.0e+21");
+    expect(nixValue(1.5e300)).toBe("1.5e+300");
+    expect(nixValue(-1e-7)).toBe("-1.0e-7");
+    expect(nixValue(42)).toBe("42");
+    expect(nixValue(0.5)).toBe("0.5");
+  });
+
+  it("parenthesizes negative numbers inside lists", () => {
+    expect(nixValue([-1, 2])).toBe("[ (-1) 2 ]");
+    expect(nixValue([-1.5])).toBe("[ (-1.5) ]");
+    // Not needed for object values.
+    expect(nixValue({ x: -1 })).toBe("{ x = -1; }");
   });
 
   it("rejects values that have no Nix literal", () => {

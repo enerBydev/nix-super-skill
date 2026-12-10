@@ -4,8 +4,9 @@ import { Tool } from "../../../core/types.js";
 import { ToolResult, successResult, errorResult } from "../../../core/types.js";
 import { withSpan } from "../../../core/tracing.js";
 import { nixStringLiteral } from "../../../core/nix-literal.js";
+import { resolveWritablePath } from "../../../core/safe-path.js";
 import { mkdir, writeFile } from "fs/promises";
-import { isAbsolute, relative, resolve } from "path";
+import { isAbsolute } from "path";
 
 // A module name is an attribute path: dot-separated segments made of letters,
 // digits, underscores, apostrophes and hyphens. This rejects path separators,
@@ -24,15 +25,6 @@ export function parseModuleName(moduleName: string): string[] | null {
 
 function attrSegment(segment: string): string {
   return NIX_IDENTIFIER.test(segment) ? segment : nixStringLiteral(segment);
-}
-
-/** Resolve `name` under `baseDir`, returning null when it escapes the directory. */
-function resolveWithin(baseDir: string, name: string): string | null {
-  const base = resolve(baseDir);
-  const full = resolve(base, name);
-  const rel = relative(base, full);
-  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return null;
-  return full;
 }
 
 export function createNixosModuleGenTool(): Tool {
@@ -67,19 +59,16 @@ export function createNixosModuleGenTool(): Tool {
           );
         }
 
-        const filePath = resolveWithin(options.outputDir, `${moduleName}.nix`);
-        if (!filePath) {
-          return errorResult("moduleName resolves outside outputDir", {
-            moduleName,
-            outputDir: options.outputDir,
-          });
-        }
-
         const enableOption = options.enableOption ?? true;
         const content = generateModuleContent(segments, enableOption);
 
         try {
           await mkdir(options.outputDir, { recursive: true });
+          const confined = await resolveWritablePath(options.outputDir, `${moduleName}.nix`);
+          if ("error" in confined) {
+            return errorResult(confined.error, { moduleName, outputDir: options.outputDir });
+          }
+          const filePath = confined.path;
           await writeFile(filePath, content);
 
           return successResult({

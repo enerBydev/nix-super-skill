@@ -54,6 +54,8 @@ describe("tool safety classification", () => {
     expect(toolSafety("nix.hm.generate").level).toBe("mutating");
     expect(toolSafety("nix.run").level).toBe("high-risk");
     expect(toolSafety("nix.hm.switch").level).toBe("high-risk");
+    // A pipeline can reach any step tool, including system activation.
+    expect(toolSafety("nix.pipeline.run").level).toBe("high-risk");
     expect(toolSafety("nix.nixos.rebuild")).toMatchObject({
       level: "high-risk",
       requiresExplicitTarget: true,
@@ -62,7 +64,7 @@ describe("tool safety classification", () => {
 
   it("treats unknown tools as mutating by default", () => {
     expect(toolSafety("custom.tool")).toMatchObject({ level: "mutating" });
-    expect(toolAnnotations("custom.tool")).toEqual({ readOnlyHint: false, destructiveHint: false });
+    expect(toolAnnotations("custom.tool")).toEqual({ readOnlyHint: false, destructiveHint: true });
   });
 
   it("exposes read-only and destructive hints through MCP tool listings", () => {
@@ -75,7 +77,7 @@ describe("tool safety classification", () => {
     expect(listed.find((tool) => tool.name === "nix.eval")?.annotations)
       .toEqual({ readOnlyHint: true, destructiveHint: false });
     expect(listed.find((tool) => tool.name === "nix.hm.generate")?.annotations)
-      .toEqual({ readOnlyHint: false, destructiveHint: false });
+      .toEqual({ readOnlyHint: false, destructiveHint: true });
     expect(listed.find((tool) => tool.name === "nix.nixos.rebuild")?.annotations)
       .toEqual({ readOnlyHint: false, destructiveHint: true });
   });
@@ -86,6 +88,9 @@ describe("tool safety classification", () => {
     expect(isToolAllowed("nix.build", "read-write")).toBe(true);
     expect(isToolAllowed("nix.nixos.rebuild", "read-write")).toBe(false);
     expect(isToolAllowed("nix.nixos.rebuild", "admin")).toBe(true);
+    expect(isToolAllowed("nix.pipeline.run", "read-only")).toBe(false);
+    expect(isToolAllowed("nix.pipeline.run", "read-write")).toBe(false);
+    expect(isToolAllowed("nix.pipeline.run", "admin")).toBe(true);
   });
 });
 
@@ -98,7 +103,13 @@ describe("REST tool access uses the classification", () => {
 
   async function start(access: "read-only" | "read-write" | "admin"): Promise<string> {
     const server = new RestAPI(
-      [namedTool("nix.eval"), namedTool("nix.build"), namedTool("nix.run"), namedTool("custom.tool")],
+      [
+        namedTool("nix.eval"),
+        namedTool("nix.build"),
+        namedTool("nix.run"),
+        namedTool("nix.pipeline.run"),
+        namedTool("custom.tool"),
+      ],
       { port: 0, toolAccess: access },
     );
     running.push(server);
@@ -114,11 +125,12 @@ describe("REST tool access uses the classification", () => {
     expect(await listed(await start("read-only"))).toEqual(["nix.eval"]);
   });
 
-  it("hides high-risk tools in read-write mode", async () => {
+  it("hides high-risk tools, including composite pipelines, in read-write mode", async () => {
     expect(await listed(await start("read-write"))).toEqual(["nix.eval", "nix.build", "custom.tool"]);
   });
 
   it("lists everything in admin mode", async () => {
-    expect(await listed(await start("admin"))).toEqual(["nix.eval", "nix.build", "nix.run", "custom.tool"]);
+    expect(await listed(await start("admin")))
+      .toEqual(["nix.eval", "nix.build", "nix.run", "nix.pipeline.run", "custom.tool"]);
   });
 });

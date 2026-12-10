@@ -8,7 +8,8 @@
 - Pipeline parameters interpolated into Nix source are encoded as Nix values (`{{#nix name}}`), never pasted as raw text; the loader rejects raw parameter interpolation in `nix.eval` expressions. `nix.eval`'s `strict` flag, which enables impure evaluation when false, must be a literal boolean and cannot be interpolated from a pipeline parameter. Generated Nix strings (Home Manager and module generators) are escaped as Nix string literals.
 - Module and file names are validated and the resolved output path must stay under the requested output directory.
 - Flake overwrite is rejected rather than deleting existing content.
-- Every tool is classified as `read-only`, `mutating` or `high-risk` in a single registry, exposed as MCP tool annotations and enforced by REST access modes.
+- Every tool is classified as `read-only`, `mutating` or `high-risk` in a single registry, exposed as MCP tool annotations and enforced by REST access modes. MCP `destructiveHint` is only false for read-only tools: MCP defines false as additive-only updates, which cannot be guaranteed for tools that overwrite files or system state.
+- `nix.pipeline.run` is a composite and is classified `high-risk`: it executes the tools named by the pipeline, so a REST client that can call it could reach any step tool (including `nix.nixos.rebuild`) regardless of the step's own classification. REST access is enforced at the tool boundary, not per pipeline step; do not expose `nix.pipeline.run` to untrusted clients. Inspect a pipeline with `dryRun: true` (no tools execute) before running it.
 
 ## REST
 

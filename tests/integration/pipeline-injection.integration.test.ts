@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { PipelineEngine } from "../../src/core/pipeline-engine.js";
 import { NixExecutor } from "../../src/core/nix-executor.js";
 import { createNixEvalTool } from "../../src/skills/nix-core/tools/nix-eval.js";
@@ -70,6 +70,43 @@ describe("pipeline parameters cannot escape into Nix source", () => {
     expect(text).not.toContain(expected);
     if (result.success) {
       expect(result.data.steps[0]!.output).toBe(payload);
+    }
+  });
+
+  it.skipIf(!nixAvailable)("resolves relative and absolute buildPath parameters", async () => {
+    dir = await mkdtemp(join(tmpdir(), "pipeline-injection-"));
+    await writeFile(join(dir, "flake.nix"), "{ inputs = { nixpkgs = null; }; outputs = { self }: {}; }");
+    const relativePath = relative(process.cwd(), dir);
+    expect(relativePath.startsWith("..")).toBe(true);
+
+    const result = await (await engine()).run({
+      pipeline: "debug-build",
+      params: { buildPath: relativePath, errorLog: "x" },
+    });
+    expect(result.success, result.success ? undefined : result.error).toBe(true);
+    if (result.success) {
+      expect(result.data.steps[1]!.output).toEqual({ nixpkgs: null });
+    }
+
+    const absolute = await (await engine()).run({
+      pipeline: "debug-build",
+      params: { buildPath: dir, errorLog: "x" },
+    });
+    expect(absolute.success, absolute.success ? undefined : absolute.error).toBe(true);
+  });
+
+  it.skipIf(!nixAvailable)("does not re-expand a value inserted by an earlier token", async () => {
+    dir = await mkdtemp(join(tmpdir(), "pipeline-injection-"));
+    await writeFile(join(dir, "flake.nix"), "{ inputs = { nixpkgs = null; }; outputs = { self }: {}; }");
+    const result = await (await engine()).run({
+      pipeline: "debug-build",
+      params: { buildPath: dir, errorLog: "{{json buildPath}}" },
+    });
+
+    expect(result.success, result.success ? undefined : result.error).toBe(true);
+    if (result.success) {
+      // The inserted literal is not rescanned by the json expansion pass.
+      expect(result.data.steps[0]!.output).toBe("{{json buildPath}}");
     }
   });
 

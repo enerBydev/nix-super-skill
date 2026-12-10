@@ -42,4 +42,17 @@ describe("Nix literal encoding against the real Nix parser", () => {
     expect(result.success, result.success ? undefined : result.error).toBe(true);
     if (result.success) expect(result.data).toEqual(value);
   });
+
+  it.skipIf(!nixAvailable)("round-trips reserved attribute names and numeric edge cases", async () => {
+    const value = {
+      if: 1,
+      then: "x",
+      inherit: [true],
+      rec: { in: null },
+      numbers: [-1, 1e-7, 1e21, 0.5],
+    };
+    const result = await executor.eval({ expression: nixValue(value) });
+    expect(result.success, result.success ? undefined : result.error).toBe(true);
+    if (result.success) expect(result.data).toEqual(value);
+  });
 });

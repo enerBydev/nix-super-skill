@@ -55,7 +55,10 @@ export const TOOL_SAFETY: Readonly<Record<string, ToolSafety>> = Object.freeze({
   "nix.knowledge.query": { level: "read-only", summary: "Queries the knowledge index" },
   "nix.knowledge.graph": { level: "read-only", summary: "Traverses the knowledge graph" },
   "nix.knowledge.example": { level: "read-only", summary: "Finds mined examples" },
-  "nix.pipeline.run": { level: "mutating", summary: "Runs composed pipeline steps, including their side effects" },
+  "nix.pipeline.run": {
+    level: "high-risk",
+    summary: "Runs composed pipeline steps, which may include system activation; the REST gate cannot inspect steps",
+  },
   "nix.pipeline.list": { level: "read-only", summary: "Lists pipelines" },
   "nix.gc": { level: "high-risk", summary: "Deletes store paths during garbage collection" },
 });
@@ -76,9 +79,13 @@ export interface ToolAnnotations {
 
 export function toolAnnotations(name: string): ToolAnnotations {
   const safety = toolSafety(name);
+  // MCP defines destructiveHint: false as "additive updates only". Every
+  // non-read-only tool here can overwrite files or system state (and a
+  // composite like pipeline.run can reach anything), so only read-only tools
+  // are annotated as non-destructive.
   return {
     readOnlyHint: safety.level === "read-only",
-    destructiveHint: safety.level === "high-risk",
+    destructiveHint: safety.level !== "read-only",
   };
 }
 

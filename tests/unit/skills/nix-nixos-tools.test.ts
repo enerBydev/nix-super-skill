@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -230,6 +230,22 @@ describe("nix-nixos tool execution", () => {
     }
     // Nothing escaped into the parent directory.
     expect(await readdir(dir)).toEqual([]);
+  });
+
+  it("refuses to write a module through a symlink", async () => {
+    const dir = await workspace();
+    const outsideDir = await workspace();
+    const outsideFile = join(outsideDir, "target.nix");
+    await writeFile(outsideFile, "original");
+    await symlink(outsideFile, join(dir, "demo.nix"));
+
+    const result = await createNixosModuleGenTool().execute({ moduleName: "demo", outputDir: dir });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain("symlink");
+      expect(result.metadata).toEqual({ moduleName: "demo", outputDir: dir });
+    }
+    expect(await readFile(outsideFile, "utf8")).toBe("original");
   });
 
   it("writes dotted module names as files inside outputDir", async () => {

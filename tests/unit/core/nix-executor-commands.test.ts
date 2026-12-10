@@ -117,6 +117,21 @@ describe("NixExecutor command contracts", () => {
     expect(args.at(-1)).toBe("/tmp/flake");
   });
 
+  it("never writes lock files for read-only commands", async () => {
+    commandOutput.stdout = "1";
+    await executor.eval({ expression: "1" });
+    commandOutput.stdout = "{}";
+    await executor.flakeShow("/tmp/flake");
+    commandOutput.stdout = "";
+    await executor.flakeCheck("/tmp/flake", false);
+
+    expect(commandCalls().length).toBe(3);
+    for (const [command, args] of commandCalls()) {
+      expect(command).toBe("nix");
+      expect(args).toContain("--no-write-lock-file");
+    }
+  });
+
   it("passes flake update inputs positionally", async () => {
     commandOutput.stderr = "updated\n";
     const result = await executor.flakeUpdate("/tmp/flake", ["nixpkgs", "devenv"]);

@@ -4,8 +4,8 @@ import { Tool } from "../../../core/types.js";
 import { ToolResult, successResult, errorResult } from "../../../core/types.js";
 import { withSpan } from "../../../core/tracing.js";
 import { nixStringLiteral } from "../../../core/nix-literal.js";
+import { resolveWritablePath } from "../../../core/safe-path.js";
 import { mkdir, writeFile } from "fs/promises";
-import { isAbsolute, relative, resolve } from "path";
 
 const PACKAGE_SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_'-]*$/;
 const NIX_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_']*$/;
@@ -17,15 +17,6 @@ function isValidPackagePath(name: string): boolean {
 function packageExpression(name: string): string {
   const path = name.split(".").map((segment) => (NIX_IDENTIFIER.test(segment) ? segment : nixStringLiteral(segment)));
   return `pkgs.${path.join(".")}`;
-}
-
-/** Resolve `name` under `baseDir`, returning null when it escapes the directory. */
-function resolveWithin(baseDir: string, name: string): string | null {
-  const base = resolve(baseDir);
-  const full = resolve(base, name);
-  const rel = relative(base, full);
-  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return null;
-  return full;
 }
 
 export function createHmGenerateTool(): Tool {
@@ -60,18 +51,15 @@ export function createHmGenerateTool(): Tool {
           );
         }
 
-        const filePath = resolveWithin(options.outputDir, "home.nix");
-        if (!filePath) {
-          return errorResult("home.nix resolves outside outputDir", {
-            username: options.username,
-            outputDir: options.outputDir,
-          });
-        }
-
         const content = generateHomeConfig(options);
 
         try {
           await mkdir(options.outputDir, { recursive: true });
+          const confined = await resolveWritablePath(options.outputDir, "home.nix");
+          if ("error" in confined) {
+            return errorResult(confined.error, { username: options.username, outputDir: options.outputDir });
+          }
+          const filePath = confined.path;
           await writeFile(filePath, content);
 
           return successResult({

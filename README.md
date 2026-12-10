@@ -323,7 +323,7 @@ A successful dry run only proves that the pipeline name and parameters are valid
 { "pipeline": "new-project", "params": { "language": "nodejs", "projectName": "demo" }, "dryRun": true }
 ```
 
-A dry-run is a plan, not an execution: the top-level result and every step carry `dryRun: true` and no tool is called. Pipeline parameters that are embedded in Nix source are encoded as Nix values with `{{#nix name}}`; raw `{{name}}` interpolation into a `nix.eval` expression is rejected when the pipeline is loaded.
+A dry-run is a plan, not an execution: the top-level result and every step carry `dryRun: true` and no tool is called. Pipeline parameters that are embedded in Nix source are encoded as Nix values with `{{#nix name}}` (paths use `{{#nix-path name}}`); raw `{{name}}` interpolation into a `nix.eval` expression is rejected when the pipeline is loaded. `nix.pipeline.run` itself is classified `high-risk` because it can execute any step tool.
 
 ## Required parameters per pipeline
 

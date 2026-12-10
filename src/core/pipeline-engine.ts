@@ -2,12 +2,12 @@
 
 import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { Tool, ToolResult, PipelineRunOptions, PipelineResult, PipelineStepResult, successResult, errorResult } from "./types.js";
 import { AgentProtocol } from "./agent-protocol.js";
-import { nixValue } from "./nix-literal.js";
+import { nixStringLiteral, nixValue } from "./nix-literal.js";
 import { withSpan } from "./tracing.js";
 
 const DEFAULT_PIPELINES_DIR = fileURLToPath(new URL("../pipelines/", import.meta.url));
@@ -29,21 +29,62 @@ function matchesPipelineType(value: unknown, type: string): boolean {
     : false;
 }
 
-// Renders a parameter as a Nix literal for #nixList interpolation.
-function nixLiteral(value: unknown): string {
-  if (typeof value === "string") return JSON.stringify(value);
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  if (typeof value === "boolean") return String(value);
-  if (value === null) return "null";
-  if (Array.isArray(value)) return `[ ${value.map((item) => nixLiteral(item)).join(" ")} ]`;
-  throw new Error(`Unsupported #nixList item type: ${typeof value}`);
+// One token grammar shared by load-time validation and runtime expansion, so
+// a token the validator accepts can never be silently left unexpanded (or the
+// other way around).
+type InterpolationToken =
+  | { kind: "param"; name: string }
+  | { kind: "step"; name: string; field: string }
+  | { kind: "nix"; name: string; field?: string }
+  | { kind: "nix-path"; name: string; field?: string }
+  | { kind: "nixList"; name: string }
+  | { kind: "json"; name: string }
+  | { kind: "template"; name: string }
+  | { kind: "if"; name: string }
+  | { kind: "else" }
+  | { kind: "endif" };
+
+const TOKEN_PATTERN = /\{\{([^{}]*)\}\}/g;
+const CONDITIONAL_PATTERN = /^\{\{#if\s+([A-Za-z_][\w-]*)\}\}([\s\S]*)\{\{else\}\}([\s\S]*)\{\{\/if\}\}$/;
+const NAME = "[A-Za-z_][\\w-]*";
+
+function parseInterpolationToken(inner: string): InterpolationToken | null {
+  if (inner === "else") return { kind: "else" };
+  if (inner === "/if") return { kind: "endif" };
+  const match = inner.match(new RegExp(`^(#?)(${NAME})(?:\\.(${NAME}))?(?:\\s+(${NAME})(?:\\.(${NAME}))?)?$`));
+  if (!match) return null;
+  const [, hash, name, field, rest, restField] = match;
+  if (rest !== undefined) {
+    if (name === "json") return { kind: "json", name: rest };
+    if (!hash) return null;
+    if (name === "nix") return { kind: "nix", name: rest, field: restField };
+    if (name === "nix-path") return { kind: "nix-path", name: rest, field: restField };
+    if (name === "nixList") return { kind: "nixList", name: rest };
+    if (name === "template") return { kind: "template", name: rest };
+    if (name === "if") return { kind: "if", name: rest };
+    return null;
+  }
+  if (hash) return null;
+  if (field) return { kind: "step", name: name!, field };
+  return { kind: "param", name: name! };
 }
 
-// Tools whose parameters are Nix source. Parameters may only reach them
-// through {{#nix name}} (a Nix value literal) or a previous step output;
-// plain {{name}} substitution would paste attacker-controlled text into code.
+// Encode a path parameter as a Nix *path* value instead of a string:
+// absolute paths use `/. + "..."`, relative paths stay relative to the
+// current working directory through `./. + "/..."`. A plain Nix string cannot
+// be imported ("doesn't represent an absolute path") and relative path
+// literals resolve against the expression's directory.
+function nixPathValue(value: string): string {
+  return isAbsolute(value)
+    ? `(/. + ${nixStringLiteral(value)})`
+    : `(./. + ${nixStringLiteral(`/${value}`)})`;
+}
+
+// Tools whose parameters are Nix source. `expression` is code and may only
+// receive {{#nix ...}} values; `file` is passed as an argv path to --file and
+// is therefore not interpolated into source (paths are validated by Nix).
 const NIX_SOURCE_TOOLS = new Set(["nix.eval"]);
-const NIX_SOURCE_FIELDS = ["expression", "file"];
+const NIX_SOURCE_FIELDS = ["expression"];
 // `strict: false` enables impure evaluation (--impure), so it must never be
 // controlled by interpolation; only a literal boolean is accepted.
 const NIX_EVAL_BOOLEAN_FIELDS = ["strict"];
@@ -199,8 +240,9 @@ export class PipelineEngine {
 
   /**
    * Nix-source parameters must not receive raw text. Allowed tokens are
-   * {{#nix ref}} (rendered as a Nix value, where ref is a pipeline parameter or
-   * a step output), {{#if}}/{{else}}/{{/if}}.
+   * {{#nix ref}} / {{#nix-path ref}} / {{#nixList name}} (rendered as Nix
+   * values, where ref is a pipeline parameter or a step output) and
+   * {{#if}}/{{else}}/{{/if}}.
    */
   private validateNixSourceInterpolation(
     pipeline: Pipeline,
@@ -220,22 +262,33 @@ export class PipelineEngine {
     for (const field of NIX_SOURCE_FIELDS) {
       const value = step.params[field];
       if (typeof value !== "string") continue;
-      for (const match of value.matchAll(/\{\{(#?)([A-Za-z_]\w*)([^}]*)\}\}/g)) {
-        const [token, hash, name, rest] = match;
-        if (hash === "#" && name === "if") continue;
-        if (hash === "#" && name === "nix") {
-          const reference = rest!.trim();
-          const [head, outputField] = reference.split(".");
-          const known = outputField === undefined
-            ? Object.hasOwn(pipeline.params, head!)
-            : steps.has(head!) && outputField.length > 0;
+      for (const match of value.matchAll(TOKEN_PATTERN)) {
+        const [token, inner] = match;
+        const parsed = parseInterpolationToken(inner!);
+        if (!parsed) {
+          throw new Error(
+            `${source}: step ${step.id} has an invalid interpolation token ${token} in Nix source (${field})`
+          );
+        }
+        if (parsed.kind === "if" || parsed.kind === "else" || parsed.kind === "endif") continue;
+        if (parsed.kind === "nix" || parsed.kind === "nix-path") {
+          const known = parsed.field === undefined
+            ? Object.hasOwn(pipeline.params, parsed.name)
+            : steps.has(parsed.name);
           if (!known) {
             throw new Error(`${source}: step ${step.id} references unknown parameter or step output in ${token}`);
           }
           continue;
         }
-        if (hash === "" && name === "else") continue;
-        const suggestion = rest!.startsWith(".") ? `{{#nix ${name}${rest}}}` : `{{#nix ${name}}}`;
+        if (parsed.kind === "nixList") {
+          if (!Object.hasOwn(pipeline.params, parsed.name)) {
+            throw new Error(`${source}: step ${step.id} references unknown parameter in ${token}`);
+          }
+          continue;
+        }
+        const suggestion = parsed.kind === "step"
+          ? `{{#nix ${parsed.name}.${parsed.field}}}`
+          : `{{#nix ${parsed.name}}}`;
         throw new Error(
           `${source}: step ${step.id} interpolates ${token} directly into Nix source (${field}); ` +
           `use ${suggestion} so the value is encoded as a Nix value`
@@ -313,7 +366,7 @@ export class PipelineEngine {
           id: "analyze_shell",
           tool: "nix.eval",
           params: {
-            expression: "builtins.fromJSON (builtins.toJSON (import {{#nix shellPath}}))",
+            expression: "builtins.fromJSON (builtins.toJSON (import {{#nix-path shellPath}}))",
             strict: false,
           },
         },
@@ -358,7 +411,7 @@ export class PipelineEngine {
           id: "check_deps",
           tool: "nix.eval",
           params: {
-            expression: "(import ({{#nix buildPath}} + \"/flake.nix\")).inputs",
+            expression: "(import ({{#nix-path buildPath}} + \"/flake.nix\")).inputs",
             strict: false,
           },
         },
@@ -535,14 +588,14 @@ export class PipelineEngine {
     }
     if (typeof value !== "string") return value;
 
-    const conditional = value.match(/^\{\{#if (\w+)\}\}([\s\S]*)\{\{else\}\}([\s\S]*)\{\{\/if\}\}$/);
+    const conditional = value.match(CONDITIONAL_PATTERN);
     if (conditional) {
       const [, name, whenTrue, whenFalse] = conditional;
       const selected = pipelineParams[name!] ? whenTrue! : whenFalse!;
       const interpolated = this.interpolateValue(selected, pipelineParams, stepResults);
       // A Nix-encoded value is already a valid literal; re-parsing it as JSON
       // would strip the escaping and reintroduce injection.
-      if (typeof interpolated === "string" && !selected.includes("{{#nix ")) {
+      if (typeof interpolated === "string" && !/\{\{(?:#nix|#nix-path|#nixList) /.test(selected)) {
         try {
           return JSON.parse(interpolated);
         } catch {
@@ -552,55 +605,79 @@ export class PipelineEngine {
       return interpolated;
     }
 
-    const exactParam = value.match(/^\{\{(\w+)\}\}$/);
-    if (exactParam) return pipelineParams[exactParam[1]!];
-
-    const exactStep = value.match(/^\{\{(\w+)\.(\w+)\}\}$/);
-    if (exactStep) {
-      const result = stepResults.get(exactStep[1]!);
-      if (!result?.output || typeof result.output !== "object") {
-        throw new Error(`Step output not available: ${exactStep[1]}.${exactStep[2]}`);
+    // Keep whole-value references typed: {{param}} and {{step.field}} may
+    // return arrays/objects unchanged instead of being stringified.
+    const exact = value.match(/^\{\{([^{}]*)\}\}$/);
+    if (exact) {
+      const token = parseInterpolationToken(exact[1]!);
+      if (token?.kind === "param") return pipelineParams[token.name];
+      if (token?.kind === "step") {
+        return this.resolveReference(token.name, token.field, pipelineParams, stepResults);
       }
-      return (result.output as Record<string, unknown>)[exactStep[2]!];
     }
 
-    let interpolated = value.replace(/\{\{#template (\w+)\}\}/g, (_match, language: string) => {
-      const template = PROJECT_TEMPLATES[String(pipelineParams[language])];
-      if (!template) throw new Error(`Unsupported project language: ${language}`);
-      return template;
-    });
-    interpolated = interpolated.replace(/\{\{#nixList (\w+)\}\}/g, (_match, name: string) => {
-      if (!Object.hasOwn(pipelineParams, name)) throw new Error(`Unknown pipeline parameter: ${name}`);
-      const items = pipelineParams[name];
-      if (!Array.isArray(items)) throw new Error(`Pipeline parameter ${name} must be an array for #nixList`);
-      return `[ ${items.map((item) => nixLiteral(item)).join(" ")} ]`;
-    });
+    // Single pass: text inserted by one token is never re-scanned as a token,
+    // so an encoded value cannot be expanded a second time.
+    return value.replace(TOKEN_PATTERN, (_match, inner: string) =>
+      this.expandToken(inner, pipelineParams, stepResults));
+  }
 
-    interpolated = interpolated.replace(/\{\{#nix (\w+)(?:\.(\w+))?\}\}/g, (_match, head: string, field?: string) => {
-      if (field === undefined) {
-        if (!Object.hasOwn(pipelineParams, head)) throw new Error(`Unknown pipeline parameter: ${head}`);
-        return nixValue(pipelineParams[head]);
-      }
-      const result = stepResults.get(head);
-      if (!result?.output || typeof result.output !== "object") {
-        throw new Error(`Step output not available: ${head}.${field}`);
-      }
-      return nixValue((result.output as Record<string, unknown>)[field]);
-    });
-    interpolated = interpolated.replace(/\{\{(?:#)?json (\w+)\}\}/g, (_match, name: string) => {
+  private resolveReference(
+    name: string,
+    field: string | undefined,
+    pipelineParams: Record<string, unknown>,
+    stepResults: Map<string, PipelineStepResult>
+  ): unknown {
+    if (field === undefined) {
       if (!Object.hasOwn(pipelineParams, name)) throw new Error(`Unknown pipeline parameter: ${name}`);
-      return JSON.stringify(pipelineParams[name]);
-    });
-    interpolated = interpolated.replace(/\{\{(\w+)\.(\w+)\}\}/g, (_match, stepId: string, field: string) => {
-      const result = stepResults.get(stepId);
-      if (!result?.output || typeof result.output !== "object") {
-        throw new Error(`Step output not available: ${stepId}.${field}`);
+      return pipelineParams[name];
+    }
+    const result = stepResults.get(name);
+    if (!result?.output || typeof result.output !== "object") {
+      throw new Error(`Step output not available: ${name}.${field}`);
+    }
+    return (result.output as Record<string, unknown>)[field];
+  }
+
+  private expandToken(
+    inner: string,
+    pipelineParams: Record<string, unknown>,
+    stepResults: Map<string, PipelineStepResult>
+  ): string {
+    const token = parseInterpolationToken(inner);
+    if (!token) throw new Error(`Invalid interpolation token: {{${inner}}}`);
+    switch (token.kind) {
+      case "param":
+        return String(pipelineParams[token.name] ?? "");
+      case "step":
+        return String(this.resolveReference(token.name, token.field, pipelineParams, stepResults) ?? "");
+      case "nix":
+        return nixValue(this.resolveReference(token.name, token.field, pipelineParams, stepResults));
+      case "nix-path": {
+        const value = this.resolveReference(token.name, token.field, pipelineParams, stepResults);
+        if (typeof value !== "string") {
+          throw new Error(`Path reference ${token.name}${token.field ? `.${token.field}` : ""} must be a string`);
+        }
+        return nixPathValue(value);
       }
-      return String((result.output as Record<string, unknown>)[field] ?? "");
-    });
-    return interpolated.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => {
-      return String(pipelineParams[name] ?? "");
-    });
+      case "nixList": {
+        const items = pipelineParams[token.name];
+        if (!Array.isArray(items)) throw new Error(`Pipeline parameter ${token.name} must be an array for #nixList`);
+        return nixValue(items);
+      }
+      case "json":
+        if (!Object.hasOwn(pipelineParams, token.name)) throw new Error(`Unknown pipeline parameter: ${token.name}`);
+        return JSON.stringify(pipelineParams[token.name]);
+      case "template": {
+        const template = PROJECT_TEMPLATES[String(pipelineParams[token.name])];
+        if (!template) throw new Error(`Unsupported project language: ${token.name}`);
+        return template;
+      }
+      case "if":
+      case "else":
+      case "endif":
+        throw new Error(`Conditional {{${inner}}} must span the whole value`);
+    }
   }
 
   private async executeStep(
