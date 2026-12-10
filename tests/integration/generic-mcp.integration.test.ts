@@ -43,9 +43,11 @@ describe("Generic MCP SDK transport", () => {
       const empty = await client.callTool({ name: "test.empty", arguments: {} });
       expect(empty.content).toEqual([{ type: "text", text: "null" }]);
 
-      const invalid = await client.callTool({ name: "test.echo", arguments: {} });
-      expect(invalid.isError).toBe(true);
-      expect(JSON.stringify(invalid.content)).toContain("Invalid arguments");
+      const invalid = await client.callTool({ name: "test.echo", arguments: {} }).catch((error: unknown) => error);
+      expect(invalid).toBeInstanceOf(Error);
+      expect((invalid as { code?: number }).code).toBe(-32602);
+      expect((invalid as { data?: { reason?: string; issues?: unknown[] } }).data).toMatchObject({ reason: "SCHEMA" });
+      expect((invalid as { data?: { issues?: unknown[] } }).data?.issues?.length).toBe(1);
     } finally {
       await client.close();
       await serverTransport.close();

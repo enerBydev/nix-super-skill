@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   LOG_VALUE_MAX_LENGTH,
+  initLogger,
   summarizeErrorForLog,
   truncateForLog,
 } from "../../../src/core/logger.js";
@@ -30,5 +31,33 @@ describe("log truncation", () => {
     expect(summary["code"]).toBe("OUTPUT_LIMIT");
     expect(String(summary["stdout"]).length).toBeLessThan(LOG_VALUE_MAX_LENGTH + 100);
     expect(String(summary["stderr"]).length).toBeLessThan(LOG_VALUE_MAX_LENGTH + 100);
+  });
+});
+
+describe("logger configuration", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("keeps logging to stderr as JSON when pretty printing is unavailable", () => {
+    const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const logger = initLogger({ level: "info", prettyPrint: true });
+    logger.info("still alive");
+
+    const output = write.mock.calls.map((call) => String(call[0])).join("");
+    // pino-pretty is not a dependency: the fallback must not prevent startup.
+    expect(output).toContain("pino-pretty is not installed");
+    expect(output).toContain('"msg":"still alive"');
+    expect(output).toContain('"level":"info"');
+  });
+
+  it("uses the plain stderr logger without pretty printing", () => {
+    const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const logger = initLogger({ level: "debug", prettyPrint: false });
+    logger.debug("plain");
+
+    const output = write.mock.calls.map((call) => String(call[0])).join("");
+    expect(output).not.toContain("pino-pretty");
+    expect(output).toContain('"msg":"plain"');
   });
 });

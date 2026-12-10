@@ -33,8 +33,8 @@ const tools: Tool[] = [
 
 interface JsonRpcMessage {
   id?: number | string;
-  result?: { tools?: Array<{ name: string }>; content?: unknown };
-  error?: { code: number; message: string };
+  result?: { tools?: Array<{ name: string }>; content?: unknown; isError?: boolean };
+  error?: { code: number; message: string; data?: unknown };
 }
 
 // StdioServerTransport reads process.stdin/process.stdout at construction time.
@@ -103,9 +103,10 @@ function expectEchoSession(responses: JsonRpcMessage[]): void {
   expect(byId.get(1)?.result).toMatchObject({ serverInfo: { name: "nix-super-skill" } });
   expect(byId.get(2)?.result?.tools?.map((tool) => tool.name)).toEqual(["test.echo", "test.empty", "test.fail"]);
   expect(byId.get(3)?.result?.content).toEqual([{ type: "text", text: JSON.stringify({ value: "hello" }) }]);
-  // Missing arguments are normalized to {} before validation.
-  expect(byId.get(4)?.result).toMatchObject({ isError: true });
-  expect(JSON.stringify(byId.get(4)?.result?.content)).toContain("Invalid arguments");
+  // Missing arguments are normalized to {} before validation, which then
+  // fails against the schema and is answered as an invalid-params protocol error.
+  expect(byId.get(4)?.error?.code).toBe(-32602);
+  expect(byId.get(4)?.error?.data).toMatchObject({ reason: "SCHEMA" });
   // Undefined tool data is serialized as JSON null.
   expect(byId.get(5)?.result?.content).toEqual([{ type: "text", text: "null" }]);
   // A failure without an error message falls back to the generic text.
