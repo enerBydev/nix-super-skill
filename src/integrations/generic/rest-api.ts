@@ -23,7 +23,7 @@ export interface RestAPIConfig {
 
 const READ_ONLY_TOOLS = new Set([
   "nix.eval", "nix.search", "nix.option", "nix.doctor",
-  "nix.flake.show", "nix.flake.check", "nix.flake.template",
+  "nix.flake.show", "nix.flake.check",
   "nix.knowledge.query", "nix.knowledge.graph", "nix.knowledge.example",
   "nix.pipeline.list", "nix.nixos.option", "nix.hm.news",
 ]);

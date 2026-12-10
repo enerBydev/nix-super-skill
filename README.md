@@ -11,8 +11,8 @@
 ## Features
 
 - **Nix Operations**: `eval`, `build`, `run`, `search`, `option`, `doctor` with timeouts; the Nix build sandbox is not a general execution security boundary
-- **Flakes Management**: `init`, `show`, `check`, `update`, `template` from any git template
-- **Devenv Integration**: `up`, `shell`, `generate`, `validate`, `export` to Docker/CI
+- **Flakes Management**: `init`, `show`, `check`, `update`, `template` from packaged or remote templates
+- **Devenv Integration**: `up`, `shell`, `generate`, `validate`, `export` to CI
 - **Knowledge Search (MVP)**: Vector search persisted as JSON (default) or SQLite, plus an embedded SQLite graph backend with bounded traversal
 - **Pipelines**: Seven validated YAML workflows with typed parameters, dependency checks, and interpolation
 - **Multi-Agent**: OpenCode tools and MCP integration modules; see the implementation status below
@@ -239,16 +239,16 @@ The integrations expose the same 29 tools. This is the complete inventory; MCP `
 | `option` | Read-only | Look up NixOS options through the standalone `nixos-option` executable |
 | `doctor` | Read-only | Run Nix environment diagnostics |
 
-`nix.option` note: `nixos-option` has no selective display, so the executor rejects a call when any display flag (`showType`, `showDescription`, `showDefault`, `showExample`) is `true`. The schema defaults them to `true`, so MCP and REST callers must pass all four as `false` to get a result; direct tool execution without them returns full details.
+`nix.option` note: `nixos-option` has no selective display, so the executor rejects a call when any display flag (`showType`, `showDescription`, `showDefault`, `showExample`) is `true`. The schema defaults them to `false`; setting one to `true` is rejected with an explanation that `nixos-option` always prints full details. If the executable is missing, the error includes the `nix profile install nixpkgs#nixos-option` hint.
 
 ### Flakes (`tools.nix.flake.*`)
 | Tool | Access | Purpose |
 |------|--------|---------|
-| `init` | Mutating | Initialize a flake from a template into `targetDir` (`overwrite` is rejected; use an empty directory) |
+| `init` | Mutating | Initialize from a packaged template name or template flake reference into `targetDir` (`overwrite` is rejected; use an empty directory) |
 | `show` | Read-only | Show flake outputs with types, as JSON |
 | `check` | Read-only | Run full flake checks (evaluation, builds, tests) |
 | `update` | Mutating | Update all or selected flake inputs (rewrites `flake.lock`) |
-| `template` | Read-only | List or show built-in templates; `create` only returns the `nix.flake.init` call to use |
+| `template` | Read-only (`list`/`show`), Mutating (`create`) | List or show packaged templates, or create a project from one |
 
 ### Devenv (`tools.nix.devenv.*`)
 | Tool | Access | Purpose |
@@ -440,8 +440,8 @@ npm run rest
 
 - **Node.js** ≥ 22.15 (CI also tests Node.js 24)
 - **Nix** with flakes enabled (`nix --version` ≥ 2.18)
-- **Devenv** (optional, for devenv tools)
-- **nixos-option** (optional, for exact NixOS option lookup)
+- **Devenv** (optional, for `nix.devenv.up`/`shell`; `nix.devenv.generate` writes `devenv.nix`)
+- **nixos-option** (optional, for exact NixOS option lookup: `nix profile install nixpkgs#nixos-option`)
 - Embedding models are loaded on demand through `@huggingface/transformers`; the first use may download model files
 
 ## Releases

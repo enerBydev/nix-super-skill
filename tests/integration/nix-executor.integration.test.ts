@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { NixExecutor } from "../../src/core/nix-executor.js";
 import { spawnSync } from "child_process";
+import { existsSync } from "fs";
 import { mkdtemp, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -76,6 +77,35 @@ describe("NixExecutor Integration", () => {
     expect(result.success).toBe(true);
     if (result.success) {
       expect(result.data).toContain("Running checks");
+    }
+  });
+
+  it.skipIf(!nixAvailable)("should build with printOutPaths and leave no result symlink", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "nix-build-"));
+    const system = process.platform === "darwin"
+      ? (process.arch === "arm64" ? "aarch64-darwin" : "x86_64-darwin")
+      : (process.arch === "arm64" ? "aarch64-linux" : "x86_64-linux");
+    try {
+      await writeFile(join(dir, "flake.nix"), `{
+  outputs = { self }: {
+    packages.${system}.default = derivation {
+      name = "probe";
+      system = "${system}";
+      builder = "/bin/sh";
+      args = [ "-c" "echo hi > $out" ];
+    };
+  };
+}`);
+      const hadResult = existsSync(join(process.cwd(), "result"));
+      const result = await executor.build({ path: dir, printOutPaths: true });
+      expect(result.success, result.success ? undefined : result.error).toBe(true);
+      if (result.success) {
+        expect(Array.isArray(result.data)).toBe(true);
+        expect((result.data as string[])[0]).toMatch(/^\/nix\/store\//);
+      }
+      if (!hadResult) expect(existsSync(join(process.cwd(), "result"))).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   });
 
