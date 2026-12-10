@@ -55,31 +55,47 @@ export function createNixosModuleGenTool(): Tool {
   };
 }
 
-function generateModuleContent(moduleName: string, enableOption: boolean): string {
-  return `{ config, lib, pkgs, ... }:
+const NIX_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 
-${enableOption ? `
-  options.${moduleName} = {
-    enable = lib.mkEnableOption "${moduleName}";
+function nixAttribute(name: string): string {
+  return NIX_IDENTIFIER.test(name) ? name : JSON.stringify(name);
+}
+
+export function generateModuleContent(moduleName: string, enableOption: boolean): string {
+  const attr = nixAttribute(moduleName);
+  const optionPath = `config.${attr}`;
+  const packageDefault = NIX_IDENTIFIER.test(moduleName)
+    ? `      default = pkgs.${moduleName};\n`
+    : "";
+  const optionsBlock = enableOption
+    ? `    enable = lib.mkEnableOption ${JSON.stringify(moduleName)};
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.${moduleName};
-      description = "Package to use for ${moduleName}";
-    };
-  };` : `
-  options.${moduleName} = lib.mkAttrs {};`}
+${packageDefault}      description = "Package to use for ${moduleName}";
+    };`
+    : `    # Options for ${moduleName}`;
 
-  config = lib.mkIf config.${moduleName}.enable {
+  return `{ config, lib, pkgs, ... }:
+
+{
+  options.${attr} = {
+${optionsBlock}
+  };
+
+${enableOption
+    ? `  config = lib.mkIf ${optionPath}.enable {
     # Add your system configuration here
     # Example:
-    # environment.systemPackages = [ config.${moduleName}.package ];
-  };
+    # environment.systemPackages = [ ${optionPath}.package ];
+  };`
+    : `  config = {
+    # Add your system configuration here
+  };`}
 
   # Meta information for documentation
-  meta = {
-    module = "${moduleName}";
-    description = "NixOS module for ${moduleName}";
-  };
+  # module: ${moduleName}
+  # description: NixOS module for ${moduleName}
+}
 `;
 }

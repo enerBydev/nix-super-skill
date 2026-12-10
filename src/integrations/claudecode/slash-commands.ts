@@ -43,7 +43,7 @@ export const CLAUDE_SLASH_COMMANDS: SlashCommand[] = [
     handler: "nix.search",
     params: {
       query: { type: "string", required: true, description: "Search query" },
-      type: { type: "string", required: false, description: "Type: packages, options, modules" },
+      type: { type: "string", required: false, description: "Type: packages (only supported value)" },
       limit: { type: "number", required: false, description: "Maximum results" },
     },
   },
@@ -53,9 +53,9 @@ export const CLAUDE_SLASH_COMMANDS: SlashCommand[] = [
     handler: "nix.option",
     params: {
       pattern: { type: "string", required: true, description: "Option pattern to search" },
-      showType: { type: "boolean", required: false, description: "Show option type" },
-      showDescription: { type: "boolean", required: false, description: "Show description" },
-      showDefault: { type: "boolean", required: false, description: "Show default value" },
+      showType: { type: "boolean", required: false, description: "Not supported: nixos-option prints full details" },
+      showDescription: { type: "boolean", required: false, description: "Not supported: nixos-option prints full details" },
+      showDefault: { type: "boolean", required: false, description: "Not supported: nixos-option prints full details" },
     },
   },
   {

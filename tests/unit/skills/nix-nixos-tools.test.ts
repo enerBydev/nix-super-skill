@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { spawnSync } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -143,15 +144,33 @@ describe("nix-nixos tool execution", () => {
     if (withOption.success) {
       expect(withOption.data.content).toContain("lib.mkEnableOption");
       expect(withOption.data.content).toContain("options.my-service");
+      expect(withOption.data.content).toContain("config = lib.mkIf config.my-service.enable");
     }
 
     const withoutOption = await tool.execute({ moduleName: "plain", outputDir: dir, enableOption: false });
     expect(withoutOption.success).toBe(true);
     if (withoutOption.success) {
-      expect(withoutOption.data.content).toContain("lib.mkAttrs {}");
       expect(withoutOption.data.content).not.toContain("mkEnableOption");
+      expect(withoutOption.data.content).not.toContain("mkIf");
     }
     expect(await readFile(join(dir, "plain.nix"), "utf8")).toContain("plain");
+  });
+
+  it("emits Nix that nix-instantiate can parse", async () => {
+    const nixAvailable = spawnSync("nix-instantiate", ["--version"], { timeout: 5000 }).status === 0;
+    const dir = await workspace();
+    const tool = createNixosModuleGenTool();
+    const result = await tool.execute({ moduleName: "my-service", outputDir: dir });
+    expect(result.success).toBe(true);
+
+    if (nixAvailable) {
+      const parsed = spawnSync("nix-instantiate", ["--parse", join(dir, "my-service.nix")], {
+        encoding: "utf8",
+        timeout: 30000,
+      });
+      expect(parsed.stderr).not.toContain("syntax error");
+      expect(parsed.status).toBe(0);
+    }
   });
 
   it("returns module generation errors when the output directory is a file", async () => {

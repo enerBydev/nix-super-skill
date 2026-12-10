@@ -13,7 +13,7 @@ export function createNixSearchTool(executor: NixExecutor): Tool {
       type: "object",
       properties: {
         query: { type: "string", description: "Search query" },
-        type: { type: "string", enum: ["packages", "options", "modules"], default: "packages" },
+        type: { type: "string", enum: ["packages"], default: "packages", description: "Search type (only packages is supported; use nix.option for options)" },
         limit: { type: "number", default: 20, description: "Maximum results to return" },
       },
       required: ["query"],
