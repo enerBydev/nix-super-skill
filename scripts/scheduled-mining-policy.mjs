@@ -152,11 +152,21 @@ function stepByName(steps, name) {
   return steps.find((step) => step.name === name);
 }
 
+export const REBUILD_JOB_CONDITION =
+  "!cancelled() && needs.update-docs.result == 'success' && needs.update-wiki.result == 'success'";
+export const REQUIRED_REBUILD_NEEDS = ["update-docs", "update-wiki"];
+
+/** GitHub expressions normalize single quotes and whitespace; compare compactly. */
+function compactExpression(value) {
+  return String(value ?? "").replace(/\s+/g, "").replace(/"/g, "'");
+}
+
 /**
  * The rebuild job must consume the mining artifact deterministically: detect it
  * for this run, download it only when present with a pinned action, merge it
  * where EmbeddingRebuild reads documents, and never fail the docs/wiki index
- * just because mining was skipped.
+ * just because mining was skipped. Docs/wiki remain required: a failed fetch
+ * must stay the visible failure instead of a downstream artifact error.
  */
 export function validateMiningArtifactConsumption(workflow) {
   const errors = [];
@@ -166,11 +176,32 @@ export function validateMiningArtifactConsumption(workflow) {
     return errors;
   }
 
-  if (!(Array.isArray(job.needs) ? job.needs : [job.needs]).includes(MINING_JOB_NAME)) {
+  const needs = Array.isArray(job.needs) ? job.needs : [job.needs];
+  if (!needs.includes(MINING_JOB_NAME)) {
     errors.push(`${REBUILD_JOB_NAME} must depend on ${MINING_JOB_NAME} so artifact detection sees its result`);
   }
-  if (String(job.if ?? "").trim() !== "always() && !cancelled()") {
-    errors.push(`${REBUILD_JOB_NAME} must run with "always() && !cancelled()" so a skipped or failed mining job still yields the docs/wiki index`);
+
+  const condition = compactExpression(job.if);
+  if (condition.includes("always()")) {
+    errors.push(`${REBUILD_JOB_NAME} must not use always(): it would run when docs/wiki failed and obscure that failure`);
+  }
+  for (const source of REQUIRED_REBUILD_NEEDS) {
+    if (!needs.includes(source)) {
+      errors.push(`${REBUILD_JOB_NAME} must depend on ${source} to evaluate its result`);
+    }
+    // Any condition that does not require this source's success (including a
+    // bare runs-after dependency or failure()/cancelled() variants) is rejected.
+    const required = new RegExp(`needs\\.${source}\\.result=='success'`);
+    const negated = new RegExp(`needs\\.${source}\\.result!='success'`);
+    if (!required.test(condition) || negated.test(condition)) {
+      errors.push(`${REBUILD_JOB_NAME} must require ${source} success in its condition so docs/wiki failures stay visible`);
+    }
+  }
+  if (!condition.includes("!cancelled()")) {
+    errors.push(`${REBUILD_JOB_NAME} condition must include !cancelled()`);
+  }
+  if (condition.includes("failure()") || condition.includes("needs.mine-sources.result")) {
+    errors.push(`${REBUILD_JOB_NAME} must treat ${MINING_JOB_NAME} as optional: no failure() or mine-sources result condition`);
   }
   if (job.permissions?.actions !== "read") {
     errors.push(`${REBUILD_JOB_NAME} must request actions: read to query this run's artifacts`);

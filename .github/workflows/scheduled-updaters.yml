@@ -99,9 +99,10 @@ jobs:
     name: Build persistent knowledge index
     runs-on: ubuntu-latest
     needs: [update-docs, update-wiki, mine-sources]
-    # Run after mining settles, whatever its outcome, so artifact detection is
-    # deterministic; a missing mining artifact only means docs/wiki are indexed.
-    if: always() && !cancelled()
+    # Docs/wiki are required and mining is optional: wait for mine-sources to
+    # settle, but never rebuild when a docs/wiki fetch already failed (that
+    # failure must stay the visible one instead of a downstream artifact error).
+    if: "!cancelled() && needs.update-docs.result == 'success' && needs.update-wiki.result == 'success'"
     permissions:
       contents: read
       actions: read

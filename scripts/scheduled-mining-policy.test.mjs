@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { validateMiningArtifactConsumption, validateScheduledMiningWorkflow } from "./scheduled-mining-policy.mjs";
+import {
+  REBUILD_JOB_CONDITION,
+  validateMiningArtifactConsumption,
+  validateScheduledMiningWorkflow,
+} from "./scheduled-mining-policy.mjs";
 
 const sha = "a".repeat(40);
 
 function validRebuildJob() {
   return {
     needs: ["update-docs", "update-wiki", "mine-sources"],
-    if: "always() && !cancelled()",
+    if: REBUILD_JOB_CONDITION,
     permissions: { contents: "read", actions: "read" },
     steps: [
       {
@@ -265,7 +269,9 @@ test("requires the rebuild job to consume the mining artifact after mining", () 
 
   const gated = validWorkflow();
   delete gated.jobs["rebuild-embeddings"].if;
-  assert.ok(validateScheduledMiningWorkflow(gated).some((error) => error.includes("always() && !cancelled()")));
+  const gatedErrors = validateScheduledMiningWorkflow(gated);
+  assert.ok(gatedErrors.some((error) => error.includes("require update-docs success")));
+  assert.ok(gatedErrors.some((error) => error.includes("require update-wiki success")));
 
   const permissions = validWorkflow();
   permissions.jobs["rebuild-embeddings"].permissions = { contents: "read", actions: "write" };
@@ -350,6 +356,57 @@ test("requires the mining cache to be merged where embeddings are read", () => {
   rebuildStep(noSummary, "Generate embeddings and persist index").run =
     "const rebuild = new EmbeddingRebuild({ knowledgeGraph, cacheDir: '/tmp/knowledge-cache', batchSize: 32 });";
   assert.ok(validateScheduledMiningWorkflow(noSummary).some((error) => error.includes("job summary")));
+});
+
+test("requires docs/wiki success and treats mining as optional in the rebuild condition", () => {
+  // The canonical condition, plus an equivalent expression with double quotes.
+  for (const value of [
+    REBUILD_JOB_CONDITION,
+    "!cancelled() && needs.update-docs.result == 'success' && needs.update-wiki.result == 'success'",
+    '!cancelled() && needs.update-docs.result == "success" && needs.update-wiki.result == "success"',
+  ]) {
+    const workflow = validWorkflow();
+    workflow.jobs["rebuild-embeddings"].if = value;
+    assert.deepEqual(validateScheduledMiningWorkflow(workflow), [], value);
+  }
+
+  // `always()` would run after a failed docs/wiki fetch and obscure it.
+  const always = validWorkflow();
+  always.jobs["rebuild-embeddings"].if = "always() && !cancelled()";
+  const alwaysErrors = validateScheduledMiningWorkflow(always);
+  assert.ok(alwaysErrors.some((error) => error.includes("must not use always()")));
+  assert.ok(alwaysErrors.some((error) => error.includes("require update-docs success")));
+  assert.ok(alwaysErrors.some((error) => error.includes("require update-wiki success")));
+
+  // A bare dependency, failure(), or an explicit docs/wiki failure condition is rejected.
+  for (const [value, expected] of [
+    ["!cancelled() && needs.update-docs.result == 'success'", "update-wiki"],
+    ["!cancelled() && needs.update-wiki.result == 'success'", "update-docs"],
+    ["!cancelled() && failure()", "update-docs"],
+    ["!cancelled() && needs.update-docs.result == 'failure' && needs.update-wiki.result == 'success'", "update-docs"],
+    ["!cancelled() && needs.update-docs.result != 'failure' && needs.update-wiki.result == 'success'", "update-docs"],
+  ]) {
+    const workflow = validWorkflow();
+    workflow.jobs["rebuild-embeddings"].if = value;
+    assert.ok(validateScheduledMiningWorkflow(workflow).some((error) => error.includes(`require ${expected} success`)), value);
+  }
+
+  // Mining stays optional: no failure() or mine-sources result condition.
+  for (const value of [
+    "!cancelled() && needs.update-docs.result == 'success' && needs.update-wiki.result == 'success' && failure()",
+    "!cancelled() && needs.update-docs.result == 'success' && needs.update-wiki.result == 'success' && needs.mine-sources.result == 'success'",
+  ]) {
+    const workflow = validWorkflow();
+    workflow.jobs["rebuild-embeddings"].if = value;
+    const errors = validateScheduledMiningWorkflow(workflow);
+    assert.ok(errors.some((error) => error.includes("treat mine-sources as optional")), value);
+  }
+
+  // Evaluating results requires the dependencies to be declared.
+  const missingNeeds = validWorkflow();
+  missingNeeds.jobs["rebuild-embeddings"].needs = ["update-docs", "mine-sources"];
+  const needsErrors = validateScheduledMiningWorkflow(missingNeeds);
+  assert.ok(needsErrors.some((error) => error.includes("depend on update-wiki")));
 });
 
 test("accepts the rebuild job without any mining artifact as a docs/wiki-only run", () => {
