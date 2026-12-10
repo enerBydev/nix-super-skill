@@ -27,6 +27,7 @@ const SIZES = (process.env["VECTOR_BENCH_SIZES"] ?? "1000,10000,50000")
   .map((value) => Number.parseInt(value.trim(), 10))
   .filter((value) => Number.isInteger(value) && value > 0);
 const QUERIES = Number.parseInt(process.env["VECTOR_BENCH_QUERIES"] ?? "30", 10);
+const BACKEND = process.env["VECTOR_BENCH_BACKEND"] ?? "json";
 const K = Number.parseInt(process.env["VECTOR_BENCH_K"] ?? "10", 10);
 const DIMENSION = Number.parseInt(process.env["VECTOR_BENCH_DIMENSION"] ?? "768", 10);
 const TYPES = ["option", "package", "module", "example", "pattern"];
@@ -152,16 +153,27 @@ async function measureContendedUpsert(store, dataDir, item) {
   }
 }
 
-async function runSize(size, resultFile) {
+async function runSize(size, resultFile, backend = "json") {
   const { VectorStore } = await import(pathToFileURL(DIST_VECTOR_STORE).href);
-  const dataDir = mkdtempSync(join(tmpdir(), `nix-vector-bench-${size}-`));
+  const dataDir = mkdtempSync(join(tmpdir(), `nix-vector-bench-${backend}-${size}-`));
   try {
     const queries = await seedStore(dataDir, size, Math.max(QUERIES, 2));
     const fileBytes = statSync(join(dataDir, "vector-store.json")).size;
 
     const loadStart = performance.now();
-    const store = new VectorStore({ dataDir, dimension: DIMENSION });
-    const loadMs = performance.now() - loadStart;
+    let store = new VectorStore({ dataDir, dimension: DIMENSION, backend });
+    let firstOpenMs = performance.now() - loadStart;
+    let migrationMs = null;
+    if (backend !== "json") {
+      // The first open imports the seeded JSON index; measure the warm reopen
+      // separately so one-time migration time is not mistaken for load time.
+      migrationMs = firstOpenMs;
+      store.close();
+      const reopenStart = performance.now();
+      store = new VectorStore({ dataDir, dimension: DIMENSION, backend });
+      firstOpenMs = performance.now() - reopenStart;
+    }
+    const loadMs = firstOpenMs;
     const memoryAfterLoad = process.memoryUsage();
 
     // Warm up, then measure every query.
@@ -202,7 +214,7 @@ async function runSize(size, resultFile) {
     }
 
     const contendedUpsertMs =
-      size === SIZES[0]
+      backend === "json" && size === SIZES[0]
         ? await measureContendedUpsert(
             store,
             dataDir,
@@ -213,9 +225,11 @@ async function runSize(size, resultFile) {
     const memoryAfterSearch = process.memoryUsage();
     const result = {
       size,
+      backend,
       dimension: DIMENSION,
       fileBytes,
       loadMs,
+      migrationMs,
       search: summarize(searchSamples),
       filteredSearch: summarize(filteredSearchSamples),
       upsert: {
@@ -263,7 +277,12 @@ async function runParent() {
     const run = spawnSync(
       process.execPath,
       [fileURLToPath(import.meta.url), "--size", String(size), "--result-file", resultFile],
-      { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"], encoding: "utf8" }
+      {
+        cwd: ROOT,
+        stdio: ["ignore", "ignore", "inherit"],
+        encoding: "utf8",
+        env: { ...process.env, VECTOR_BENCH_BACKEND: BACKEND },
+      }
     );
     if (run.status !== 0) {
       results.push({ size, error: `benchmark process exited with status ${run.status}` });
@@ -285,6 +304,7 @@ async function runParent() {
       dimension: DIMENSION,
       queries: QUERIES,
       k: K,
+      backend: BACKEND,
     },
     results,
   };
@@ -292,6 +312,9 @@ async function runParent() {
   const artifact = join(ROOT, "artifacts/vector-store-benchmark.json");
   writeFileSync(artifact, `${JSON.stringify(report, null, 2)}\n`);
 
+  console.log(
+    `\nBackend: ${BACKEND}${BACKEND === "json" ? "" : " (load is a warm reopen; migration import time is in the artifact)"}`
+  );
   console.log("\n| items | file | load | search p50 | search p95 | filtered p95 | upsert | 100-item upsert | contended upsert | heap after load | max RSS |");
   console.log("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
   for (const result of results) {
@@ -314,7 +337,7 @@ if (sizeFlag !== undefined) {
     console.error("--size requires --result-file");
     process.exit(1);
   }
-  await runSize(Number.parseInt(sizeFlag, 10), resultFlag);
+  await runSize(Number.parseInt(sizeFlag, 10), resultFlag, BACKEND);
 } else {
   await runParent();
 }
