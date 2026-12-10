@@ -5,7 +5,7 @@
 // traversal. Raw Cypher is intentionally not emulated; callers use typed methods.
 // The legacy query() entry point is deprecated and throws instead of returning [].
 
-import { mkdirSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { GraphQueryUnsupportedError } from "./errors.js";
@@ -19,6 +19,12 @@ export const MAX_GRAPH_DEPTH = 4;
 
 export interface GraphDBConfig {
   dataDir: string;
+  /**
+   * Allow opening a zero-byte graph.sqlite as a brand-new database. A zero-byte
+   * file is normally crash or copy residue and SQLite would silently
+   * initialize it empty, so it is rejected by default.
+   */
+  allowEmptyDatabase?: boolean;
 }
 
 export interface GraphNode {
@@ -62,7 +68,26 @@ export class GraphDB {
   constructor(config: GraphDBConfig) {
     try {
       mkdirSync(config.dataDir, { recursive: true });
-      this.db = new DatabaseSync(join(config.dataDir, "graph.sqlite"));
+      const dbPath = join(config.dataDir, "graph.sqlite");
+      // SQLite treats a zero-byte file as a brand-new database and initializes
+      // it empty, which silently discards whatever the user believes is stored
+      // there (a crashed process can leave a zero-byte main file while the WAL
+      // still holds committed data). Refuse it unless explicitly allowed.
+      if (!config.allowEmptyDatabase) {
+        let size: number;
+        try {
+          size = statSync(dbPath).size;
+        } catch {
+          size = -1; // No database yet: a fresh graph is legitimate.
+        }
+        if (size === 0) {
+          throw new Error(
+            `Refusing to initialize ${dbPath}: the file exists but is empty (0 bytes). ` +
+              `Delete it to start a fresh graph, or set allowEmptyDatabase to confirm.`
+          );
+        }
+      }
+      this.db = new DatabaseSync(dbPath);
       this.db.exec("PRAGMA journal_mode = WAL");
       this.db.exec("PRAGMA foreign_keys = ON");
       this.db.exec("PRAGMA busy_timeout = 5000");
