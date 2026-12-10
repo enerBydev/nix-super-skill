@@ -5,6 +5,7 @@ import { join } from "path";
 import { getLogger } from "../core/logger.js";
 import { dataFreshness, updaterRunsTotal } from "../core/metrics.js";
 import { withSpan } from "../core/tracing.js";
+import { packageVersion } from "../core/version.js";
 
 const logger = getLogger();
 
@@ -112,7 +113,7 @@ export class WikiSync {
       const apiUrl = `${this.wikiUrl}/api.php?action=parse&page=${encodeURIComponent(title)}&prop=wikitext&format=json`;
       const response = await fetch(apiUrl, {
         headers: {
-          "User-Agent": "nix-super-skill/0.1.0",
+          "User-Agent": `nix-super-skill/${packageVersion()}`,
         },
       });
 

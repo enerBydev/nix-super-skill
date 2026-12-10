@@ -7,6 +7,7 @@ import { GraphDB } from "./graph-db.js";
 import { isEmbedderLoaded } from "./embedding-pipeline.js";
 import { HealthCheck, ComponentHealth } from "./types.js";
 import { withSpan } from "./tracing.js";
+import { packageVersion } from "./version.js";
 
 export interface ComponentHealthChecks {
   vectorDb: () => Promise<ComponentHealth>;
@@ -100,7 +101,7 @@ export class HealthChecker {
       const health: HealthCheck = {
         status: overall,
         checks,
-        version: "0.1.0",
+        version: packageVersion(),
         uptime: Date.now() - this.startTime,
       };
 

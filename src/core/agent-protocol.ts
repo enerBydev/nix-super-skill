@@ -99,16 +99,21 @@ export class AgentProtocol {
     if (argumentBytes > this.maxArgumentBytes) {
       return errorResult(
         `Invalid arguments for ${name}: arguments are ${argumentBytes} bytes, exceeding the ${this.maxArgumentBytes} byte limit`,
-        { code: "INVALID_ARGUMENTS", sizeBytes: argumentBytes, maxBytes: this.maxArgumentBytes }
+        { code: "INVALID_ARGUMENTS", reason: "SIZE_LIMIT", sizeBytes: argumentBytes, maxBytes: this.maxArgumentBytes }
       );
     }
 
     const validate = this.validators.get(name);
     if (validate && !validate(args)) {
-      const issues = validate.errors ?? [];
-      const details = issues.map((issue) => `${issue.instancePath || "/"} ${issue.message}`).join("; ");
+      const issues = (validate.errors ?? []).map((issue) => ({
+        path: issue.instancePath || "/",
+        keyword: issue.keyword,
+        message: issue.message ?? "is invalid",
+      }));
+      const details = issues.map((issue) => `${issue.path} ${issue.message}`).join("; ");
       return errorResult(`Invalid arguments for ${name}: ${details}`, {
         code: "INVALID_ARGUMENTS",
+        reason: "SCHEMA",
         issues,
       });
     }

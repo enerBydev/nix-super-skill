@@ -4,6 +4,7 @@
 // JSON-RPC there), so every log line goes to stderr regardless of log level.
 
 import pino from "pino";
+import { createRequire } from "node:module";
 import { randomUUID } from "crypto";
 
 export interface LogContext {
@@ -66,13 +67,32 @@ export function initLogger(config: { level: string; prettyPrint: boolean }): pin
     base: { service: "nix-super-skill", pid: process.pid },
   };
 
-  if (config.prettyPrint) {
-    options.transport = { target: "pino-pretty", options: { colorize: true, destination: 2 } };
-    logger = pino(options);
-  } else {
-    logger = pino(options, stderrDestination());
+  if (config.prettyPrint && prettyTransportAvailable()) {
+    try {
+      logger = pino({ ...options, transport: { target: "pino-pretty", options: { colorize: true, destination: 2 } } });
+      return logger;
+    } catch {
+      // Fall through to the plain stderr logger below.
+    }
+  } else if (config.prettyPrint) {
+    stderrDestination();
+    process.stderr.write(
+      "nix-super-skill: pino-pretty is not installed; logging JSON to stderr instead\n"
+    );
   }
+  logger = pino(options, stderrDestination());
   return logger;
+}
+
+// Pretty printing is cosmetic: a missing or broken pino-pretty must never
+// prevent startup, so its availability is checked before pino resolves it.
+function prettyTransportAvailable(): boolean {
+  try {
+    createRequire(import.meta.url).resolve("pino-pretty");
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function getLogger(): pino.Logger {
