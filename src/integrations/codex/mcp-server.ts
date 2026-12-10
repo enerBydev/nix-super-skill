@@ -1,7 +1,6 @@
 // Codex MCP Server
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
@@ -13,6 +12,7 @@ import {
 import { AgentProtocol } from "../../core/agent-protocol.js";
 import { Tool } from "../../core/types.js";
 import { ToolResult } from "../../core/types.js";
+import { ResilientStdioServerTransport } from "../stdio-transport.js";
 
 export class CodexMCPServer {
   private protocol: AgentProtocol;
@@ -84,7 +84,7 @@ export class CodexMCPServer {
   }
 
   async connect(): Promise<void> {
-    const transport = new StdioServerTransport();
+    const transport = new ResilientStdioServerTransport();
     await this.server.connect(transport);
   }
 }

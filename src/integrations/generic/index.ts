@@ -17,3 +17,4 @@ export function createGenericIntegration(tools: Tool[]): GenericIntegration {
 }
 
 export { GenericMCPServer, RestAPI };
+export { ResilientStdioServerTransport, DEFAULT_MAX_MESSAGE_BYTES } from "../stdio-transport.js";
