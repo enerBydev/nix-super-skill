@@ -2,6 +2,12 @@
 
 Complete reference for devenv.yaml configuration.
 
+> **devenv 2.x split:** `devenv.yaml` carries inputs, packages, imports and
+> allow/impure flags. Language, service, environment, hook and script settings
+> shown below belong in `devenv.nix` (for example
+> `languages.python.enable = true;`, `services.postgres.enable = true;`,
+> `env.FOO = "bar";`). `nix.devenv.generate` writes both files.
+
 ## Top-Level Structure
 
 ```yaml
@@ -410,21 +416,24 @@ languages:
 
 | Command | Description |
 |---------|-------------|
-| `devenv up` | Start all services |
-| `devenv up -d` | Start services in background |
-| `devenv up --service postgres` | Start specific service |
+| `devenv up` | Start all processes |
+| `devenv up -d` | Start processes in background |
+| `devenv up postgres` | Start specific processes |
 | `devenv shell` | Enter development shell |
-| `devenv shell --command "cargo test"` | Run command in shell |
-| `devenv status` | Show service status |
-| `devenv logs` | Show service logs |
-| `devenv logs postgres` | Show specific service logs |
-| `devenv stop` | Stop all services |
-| `devenv stop postgres` | Stop specific service |
-| `devenv restart` | Restart services |
-| `devenv export --format docker-compose` | Export to docker-compose.yml |
-| `devenv export --format github-actions` | Export to GitHub Actions |
-| `devenv validate` | Validate configuration |
+| `devenv shell -- cargo test` | Run command in shell |
+| `devenv processes list` | Show process status |
+| `devenv processes logs postgres` | Show specific process logs |
+| `devenv down` | Stop all processes |
+| `devenv processes stop postgres` | Stop specific process |
+| `devenv processes restart` | Restart processes |
+| `devenv container build myapp` | Build a container defined in `containers.myapp` |
+| `devenv info` | Show resolved environment, packages, scripts and tasks |
+| `devenv eval packages` | Evaluate a devenv.nix attribute as JSON |
+| `devenv test` | Run the `enterTest` script |
 | `devenv gc` | Garbage collect devenv store paths |
+
+`nix.devenv.export` generates GitHub Actions or GitLab CI files locally; devenv 2.x has no
+`devenv export` subcommand.
 
 ## Best Practices
 
@@ -433,5 +442,5 @@ languages:
 3. **Keep services stateless** - Use volumes for persistence
 4. **Healthchecks for dependencies** - Ensure services start in order
 5. **Use `.env` for secrets** - Never commit secrets to devenv.yaml
-6. **Export for CI** - Use `devenv export` for GitHub Actions/GitLab CI
+6. **Generate CI files** - Use `nix.devenv.export` for GitHub Actions/GitLab CI
 6. **Version control `devenv.lock`** - For reproducible service versions

@@ -14,8 +14,8 @@ export function createNixBuildTool(executor: NixExecutor): Tool {
       properties: {
         path: { type: "string", description: "Path to flake, directory, or .nix file to build" },
         outputs: { type: "array", items: { type: "string" }, description: "Specific outputs to build" },
-        noLink: { type: "boolean", default: false, description: "Don't create symlink to result" },
-        printOutPaths: { type: "boolean", default: false, description: "Print output paths" },
+        noLink: { type: "boolean", default: false, description: "Accepted for compatibility; the server never creates a result symlink" },
+        printOutPaths: { type: "boolean", default: false, description: "Return output store paths as a string array instead of JSON build metadata" },
       },
       required: ["path"],
       additionalProperties: false,

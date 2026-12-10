@@ -28,6 +28,16 @@ function matchesPipelineType(value: unknown, type: string): boolean {
     : false;
 }
 
+// Renders a parameter as a Nix literal for #nixList interpolation.
+function nixLiteral(value: unknown): string {
+  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  if (typeof value === "boolean") return String(value);
+  if (value === null) return "null";
+  if (Array.isArray(value)) return `[ ${value.map((item) => nixLiteral(item)).join(" ")} ]`;
+  throw new Error(`Unsupported #nixList item type: ${typeof value}`);
+}
+
 const PipelineFileSchema = z.object({
   name: z.string().min(1),
   description: z.string().min(1),
@@ -194,7 +204,7 @@ export class PipelineEngine {
           id: "init_flake",
           tool: "nix.flake.init",
           params: {
-            template: "{{#if template}}{{template}}{{else}}github:nix-super-skill/templates#{{#template language}}{{/if}}",
+            template: "{{#if template}}{{template}}{{else}}{{#template language}}{{/if}}",
             targetDir: "{{projectName}}",
           },
         },
@@ -253,7 +263,7 @@ export class PipelineEngine {
           id: "init_flake",
           tool: "nix.flake.init",
           params: {
-            template: "{{#if template}}{{template}}{{else}}github:nix-super-skill/templates#migrated-project{{/if}}",
+            template: "{{#if template}}{{template}}{{else}}migrated-project{{/if}}",
             targetDir: "{{targetDir}}",
           },
         },
@@ -490,6 +500,12 @@ export class PipelineEngine {
       const template = PROJECT_TEMPLATES[String(pipelineParams[language])];
       if (!template) throw new Error(`Unsupported project language: ${language}`);
       return template;
+    });
+    interpolated = interpolated.replace(/\{\{#nixList (\w+)\}\}/g, (_match, name: string) => {
+      if (!Object.hasOwn(pipelineParams, name)) throw new Error(`Unknown pipeline parameter: ${name}`);
+      const items = pipelineParams[name];
+      if (!Array.isArray(items)) throw new Error(`Pipeline parameter ${name} must be an array for #nixList`);
+      return `[ ${items.map((item) => nixLiteral(item)).join(" ")} ]`;
     });
     interpolated = interpolated.replace(/\{\{(?:#)?json (\w+)\}\}/g, (_match, name: string) => {
       if (!Object.hasOwn(pipelineParams, name)) throw new Error(`Unknown pipeline parameter: ${name}`);

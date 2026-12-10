@@ -1,31 +1,115 @@
 // tools.nix.flake.template implementation
 
+import { cp, mkdir, readdir, stat } from "fs/promises";
+import { join, resolve } from "path";
+import { fileURLToPath } from "url";
 import { Tool } from "../../../core/types.js";
-import { ToolResult } from "../../../core/types.js";
+import { ToolResult, errorResult, successResult } from "../../../core/types.js";
 import { withSpan } from "../../../core/tracing.js";
 
-const BUILTIN_TEMPLATES = [
-  "templates#rust-app",
-  "templates#python-pkg",
-  "templates#nodejs-app",
-  "templates#go-service",
-  "templates#haskell-lib",
-  "templates#nixos-module",
-  "templates#devenv-project",
-  "templates#simple-package",
-  "templates#fullstack-rust-react",
-  "templates#fullstack-python-react",
-];
+// Templates ship with the package: copy-assets copies
+// src/skills/nix-flakes/templates into dist/skills/nix-flakes/templates.
+export const TEMPLATES_DIR = fileURLToPath(new URL("../templates/", import.meta.url));
+
+const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
+  "rust-app": "Rust application with cargo, devenv, and CI",
+  "python-pkg": "Python package with poetry, devenv, and CI",
+  "nodejs-app": "Node.js application with pnpm, devenv, and CI",
+  "go-service": "Go microservice with devenv and CI",
+  "haskell-lib": "Haskell library with cabal, devenv, and CI",
+  "nixos-module": "NixOS module with tests and documentation",
+  "devenv-project": "Generic devenv project with services",
+  "simple-package": "Minimal nixpkgs package",
+  "fullstack-rust-react": "Fullstack Rust (Axum) + React (Vite) with shared types",
+  "fullstack-python-react": "Fullstack Python (FastAPI) + React (Vite)",
+  "migrated-project": "Migration target for shell.nix projects",
+};
+
+export async function listTemplateNames(): Promise<string[]> {
+  try {
+    const entries = await readdir(TEMPLATES_DIR, { withFileTypes: true });
+    return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+  } catch {
+    return [];
+  }
+}
+
+export async function templateExists(name: string): Promise<boolean> {
+  if (!name || name.includes("/") || name.includes(":") || name.startsWith(".")) return false;
+  try {
+    return (await stat(join(TEMPLATES_DIR, name))).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+async function templateFiles(templateDir: string, prefix = ""): Promise<string[]> {
+  const entries = await readdir(templateDir, { withFileTypes: true });
+  const files: string[] = [];
+  for (const entry of entries) {
+    const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      files.push(...await templateFiles(join(templateDir, entry.name), relative));
+    } else if (entry.isFile()) {
+      files.push(relative);
+    }
+  }
+  return files.sort();
+}
+
+export interface TemplateCreateResult {
+  template: string;
+  targetDir: string;
+  files: string[];
+  flakePath: string;
+}
+
+// Copies a packaged template into targetDir. Shared by nix.flake.template
+// (create) and nix.flake.init (when the template is a packaged name).
+export async function createFromTemplate(template: string, targetDir: string): Promise<ToolResult<TemplateCreateResult>> {
+  if (!(await templateExists(template))) {
+    return errorResult(`Unknown template: ${template}`, { templates: await listTemplateNames() });
+  }
+  const resolvedTarget = resolve(targetDir);
+  try {
+    const existing = await stat(resolvedTarget).catch(() => undefined);
+    if (existing) {
+      if (!existing.isDirectory()) {
+        return errorResult(`Target exists and is not a directory: ${resolvedTarget}`, { targetDir: resolvedTarget });
+      }
+      if ((await readdir(resolvedTarget)).length > 0) {
+        return errorResult(`Target directory is not empty: ${resolvedTarget}; choose an empty target directory`, {
+          targetDir: resolvedTarget,
+        });
+      }
+    }
+    await mkdir(resolvedTarget, { recursive: true });
+    await cp(join(TEMPLATES_DIR, template), resolvedTarget, { recursive: true, force: true });
+  } catch (error) {
+    return errorResult(error instanceof Error ? error.message : String(error), { targetDir: resolvedTarget });
+  }
+  const files = await templateFiles(resolvedTarget);
+  return successResult({
+    template,
+    targetDir: resolvedTarget,
+    files,
+    flakePath: join(resolvedTarget, "flake.nix"),
+  });
+}
+
+function templateDescription(name: string): string {
+  return TEMPLATE_DESCRIPTIONS[name] ?? "No description available";
+}
 
 export function createFlakeTemplateTool(): Tool {
   return {
     name: "nix.flake.template",
-    description: "List available flake templates or create from template",
+    description: "List packaged flake templates, show their files, or create a project from one",
     parameters: {
       type: "object",
       properties: {
         action: { type: "string", enum: ["list", "show", "create"], default: "list" },
-        template: { type: "string", description: "Template name for show/create" },
+        template: { type: "string", description: "Template name for show/create (see action=list)" },
         targetDir: { type: "string", description: "Target directory for create" },
       },
       required: [],
@@ -33,82 +117,51 @@ export function createFlakeTemplateTool(): Tool {
     },
     execute: async (params: Record<string, unknown>): Promise<ToolResult> => {
       return withSpan("tool.nix.flake.template", async (_span) => {
-        const options = params as unknown as { action: "list" | "show" | "create"; template?: string; targetDir?: string };
+        const options = params as { action?: "list" | "show" | "create"; template?: string; targetDir?: string };
+        const action = options.action ?? "list";
 
-        switch (options.action) {
-          case "list":
-            return {
-              success: true,
-              data: {
-                templates: BUILTIN_TEMPLATES.map(t => ({
-                  name: t.replace("templates#", ""),
-                  source: "builtin",
-                  description: getTemplateDescription(t),
-                })),
-              },
-            };
+        switch (action) {
+          case "list": {
+            const names = await listTemplateNames();
+            return successResult({
+              templates: names.map((name) => ({
+                name,
+                source: "packaged",
+                description: templateDescription(name),
+              })),
+            });
+          }
 
-          case "show":
+          case "show": {
             if (!options.template) {
-              return { success: false, error: "Template name required for show" };
+              return errorResult("Template name required for show");
             }
-            return {
-              success: true,
-              data: {
-                template: options.template,
-                description: getTemplateDescription(`templates#${options.template}`),
-                files: getTemplateFiles(options.template),
-              },
-            };
+            if (!(await templateExists(options.template))) {
+              return errorResult(`Unknown template: ${options.template}`, { templates: await listTemplateNames() });
+            }
+            return successResult({
+              template: options.template,
+              description: templateDescription(options.template),
+              files: await templateFiles(join(TEMPLATES_DIR, options.template)),
+            });
+          }
 
-          case "create":
+          case "create": {
             if (!options.template || !options.targetDir) {
-              return { success: false, error: "Template and targetDir required for create" };
+              return errorResult("Template and targetDir required for create");
             }
-            // This would use nix flake init under the hood
-            return {
-              success: true,
-              data: {
-                message: `Use nix.flake.init with template "github:nix-super-skill/templates#${options.template}"`,
-              },
-            };
+            const created = await createFromTemplate(options.template, options.targetDir);
+            if (!created.success) return created;
+            return successResult({
+              ...created.data,
+              message: `${options.template} template created at ${created.data?.targetDir}`,
+            });
+          }
 
           default:
-            return { success: false, error: `Unknown action: ${options.action}` };
+            return errorResult(`Unknown action: ${String(action)}`);
         }
       });
     },
   };
-}
-
-function getTemplateDescription(template: string): string {
-  const descriptions: Record<string, string> = {
-    "templates#rust-app": "Rust application with cargo, devenv, and CI",
-    "templates#python-pkg": "Python package with poetry, devenv, and CI",
-    "templates#nodejs-app": "Node.js application with pnpm, devenv, and CI",
-    "templates#go-service": "Go microservice with devenv and CI",
-    "templates#haskell-lib": "Haskell library with cabal, devenv, and CI",
-    "templates#nixos-module": "NixOS module with tests and documentation",
-    "templates#devenv-project": "Generic devenv project with services",
-    "templates#simple-package": "Minimal nixpkgs package",
-    "templates#fullstack-rust-react": "Fullstack Rust (Axum) + React (Vite) with shared types",
-    "templates#fullstack-python-react": "Fullstack Python (FastAPI) + React (Vite)",
-  };
-  return descriptions[template] ?? "No description available";
-}
-
-function getTemplateFiles(template: string): string[] {
-  const files: Record<string, string[]> = {
-    "rust-app": ["flake.nix", "devenv.yaml", "Cargo.toml", "src/main.rs", ".github/workflows/ci.yml", "README.md"],
-    "python-pkg": ["flake.nix", "devenv.yaml", "pyproject.toml", "src/mypkg/__init__.py", ".github/workflows/ci.yml", "README.md"],
-    "nodejs-app": ["flake.nix", "devenv.yaml", "package.json", "src/index.ts", ".github/workflows/ci.yml", "README.md"],
-    "go-service": ["flake.nix", "devenv.yaml", "go.mod", "main.go", ".github/workflows/ci.yml", "README.md"],
-    "haskell-lib": ["flake.nix", "devenv.yaml", "mylib.cabal", "src/MyLib.hs", ".github/workflows/ci.yml", "README.md"],
-    "nixos-module": ["flake.nix", "modules/myservice.nix", "tests/vm.nix", "README.md"],
-    "devenv-project": ["flake.nix", "devenv.yaml", ".envrc", "README.md"],
-    "simple-package": ["flake.nix", "pkgs/mypkg/default.nix", "README.md"],
-    "fullstack-rust-react": ["flake.nix", "devenv.yaml", "Cargo.toml", "frontend/package.json", "shared/", ".github/workflows/ci.yml"],
-    "fullstack-python-react": ["flake.nix", "devenv.yaml", "pyproject.toml", "frontend/package.json", "shared/", ".github/workflows/ci.yml"],
-  };
-  return files[template] ?? [];
 }

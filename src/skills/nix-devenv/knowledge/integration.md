@@ -142,48 +142,34 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      
-      - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v12
-      
-      - name: Setup devenv cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/devenv
-            /nix/store
-          key: devenv-${{ runner.os }}-${{ hashFiles('devenv.yaml', 'flake.lock') }}
-      
-      - name: Export devenv to GitHub Actions
-        run: devenv export --format github-actions > devenv-ci.yml
-      
-      - name: Run tests in devenv
-        run: |
-          # Source devenv environment
-          eval "$(devenv print-env --bash)"
-          cargo test
-          # Or use devenv shell
-          # devenv shell --command "cargo test"
+      - uses: cachix/install-nix-action@v31
+      - name: Install devenv
+        run: nix profile install nixpkgs#devenv
+      - name: Run tests
+        run: devenv test
 ```
 
-### GitHub Actions (devenv export)
+### Generating CI with `nix.devenv.export`
 
-```bash
-# Generate CI config
-devenv export --format github-actions > .github/workflows/devenv-ci.yml
+`nix.devenv.export` writes a CI workflow locally, without invoking devenv:
+
+```json
+{ "projectDir": ".", "format": "github-actions", "output": ".github/workflows/devenv.yml" }
 ```
 
-Generated workflow includes:
-- Nix installation
-- Cache configuration
-- Environment variables
-- Service startup
-- Test execution
+Supported formats are `github-actions` (default) and `gitlab-ci`. Devenv 2.x removed the
+`devenv export` subcommand, and there is no Docker Compose export: the tool rejects
+`docker-compose` with an explicit error.
 
 ### GitLab CI
 
-```bash
-devenv export --format gitlab-ci > .gitlab-ci.yml
+```yaml
+# .gitlab-ci.yml
+devenv-test:
+  image: nixos/nix:latest
+  script:
+    - nix --extra-experimental-features 'nix-command flakes' profile install nixpkgs#devenv
+    - devenv test
 ```
 
 ### Custom CI with Devenv Shell
@@ -195,55 +181,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: DeterminateSystems/nix-installer-action@v12
-      
+      - uses: cachix/install-nix-action@v31
       - name: Run tests
         run: |
-          nix develop --command cargo test
-          # Or with devenv
-          nix run github:cachix/devenv -- shell --command "cargo test"
+          nix run github:cachix/devenv -- shell -- cargo test
 ```
 
-## Docker Integration
+## Container Integration
 
-### Export to Docker Compose
+Devenv 2.x has no Docker Compose export. Define containers in `devenv.nix` and build them
+with devenv instead:
+
+```nix
+# devenv.nix
+containers.myapp = {
+  name = "myapp";
+  startupCommand = "myapp";
+};
+```
 
 ```bash
-# Generate docker-compose.yml
-devenv export --format docker-compose > docker-compose.yml
-```
-
-```yaml
-# docker-compose.yml (generated)
-version: "3.8"
-services:
-  postgres:
-    image: postgres:16
-    environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-    ports:
-      - "5432:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-
-  api:
-    build: .
-    ports:
-      - "8000:8000"
-    environment:
-      DATABASE_URL: postgresql://postgres@postgres:5432/myapp
-    depends_on:
-      postgres:
-        condition: service_healthy
-
-volumes:
-  postgres_data:
+devenv container build myapp
+devenv container run myapp
 ```
 
 ### Dockerfile for Devenv
@@ -253,7 +212,7 @@ volumes:
 FROM nixos/nix:latest
 
 # Install devenv
-RUN nix-profile install github:cachix/devenv
+RUN nix profile install nixpkgs#devenv
 
 WORKDIR /app
 COPY . .
@@ -337,7 +296,7 @@ windows:
       layout: tiled
       panes:
         - devenv up
-        - devenv logs -f
+        - devenv processes logs -f
   - test:
       panes:
         - devenv shell --command "cargo test --workspace"
@@ -407,7 +366,7 @@ eval "$(direnv hook zsh)"
 alias dv="devenv"
 alias dvu="devenv up -d"
 alias dvs="devenv shell"
-alias dvl="devenv logs -f"
+alias dvl="devenv processes logs -f"
 ```
 
 ### Bash
@@ -478,18 +437,15 @@ services:
 
 ### Grafana Dashboards
 
-```bash
-# Export includes service definitions for Grafana
-devenv export --format docker-compose | grep -A 20 "services:"
-```
+Service definitions live in `devenv.nix`; inspect them with `devenv info` or `devenv eval`.
 
 ## Best Practices
 
 1. **Use direnv for seamless shell integration** - Automatic env loading
-2. **Export to CI formats** - `devenv export --format github-actions`
+2. **Generate CI locally** - `nix.devenv.export` with `github-actions` or `gitlab-ci`
 3. **Commit `.env` but not `.env.local`** - Defaults vs secrets
 4. **Use VS Code tasks for common commands** - Consistent team workflow
 4. **Configure LSP via devenv** - Ensures correct toolchain
-5. **Use Docker Compose for production-like testing** - `devenv export --format docker-compose`
+5. **Use `devenv up` for production-like services** - process-compose manages the configured processes
 6. **Integrate with pre-commit** - Quality gates before commit
 7. **Document required tools in README** - Onboarding for new team members

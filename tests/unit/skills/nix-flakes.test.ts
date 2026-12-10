@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -100,7 +100,7 @@ describe("nix-flakes tool execution", () => {
     expect(executor.flakeUpdate).toHaveBeenCalledWith("/tmp/flake", ["nixpkgs"]);
   });
 
-  it("describes known and unknown templates", async () => {
+  it("describes known templates and rejects unknown ones", async () => {
     const tool = createFlakeTemplateTool();
 
     const known = await tool.execute({ action: "show", template: "rust-app" });
@@ -111,10 +111,10 @@ describe("nix-flakes tool execution", () => {
     }
 
     const unknown = await tool.execute({ action: "show", template: "does-not-exist" });
-    expect(unknown.success).toBe(true);
-    if (unknown.success) {
-      expect(unknown.data.description).toBe("No description available");
-      expect(unknown.data.files).toEqual([]);
+    expect(unknown.success).toBe(false);
+    if (!unknown.success) {
+      expect(unknown.error).toContain("Unknown template");
+      expect(unknown.metadata?.templates).toEqual(expect.arrayContaining(["rust-app"]));
     }
   });
 
@@ -125,12 +125,59 @@ describe("nix-flakes tool execution", () => {
       success: false,
       error: expect.stringContaining("targetDir"),
     });
-    expect(await tool.execute({ action: "create", template: "rust-app", targetDir: "/tmp/out" })).toMatchObject({
-      success: true,
-    });
     expect(await tool.execute({ action: "explode" })).toMatchObject({
       success: false,
       error: expect.stringContaining("Unknown action"),
+    });
+  });
+
+  describe("packaged template scaffolding", () => {
+    let workDir: string | undefined;
+
+    afterEach(async () => {
+      if (workDir) await rm(workDir, { recursive: true, force: true });
+      workDir = undefined;
+    });
+
+    async function tempTarget(name = "project"): Promise<string> {
+      workDir = await mkdtemp(join(tmpdir(), "flake-template-"));
+      return join(workDir, name);
+    }
+
+    it("copies a packaged template into the target directory", async () => {
+      const target = await tempTarget();
+      const result = await createFlakeTemplateTool().execute({ action: "create", template: "rust-app", targetDir: target });
+
+      expect(result.success).toBe(true);
+      expect(await readFile(join(target, "flake.nix"), "utf8")).toContain("description");
+      expect(await readFile(join(target, "devenv.nix"), "utf8")).toContain("programs.cargo.enable");
+    });
+
+    it("refuses to scaffold into a non-empty target", async () => {
+      const target = await tempTarget();
+      await mkdir(target, { recursive: true });
+      await writeFile(join(target, "existing.txt"), "keep me");
+      const result = await createFlakeTemplateTool().execute({ action: "create", template: "rust-app", targetDir: target });
+      expect(result.success).toBe(false);
+      expect(await readFile(join(target, "existing.txt"), "utf8")).toBe("keep me");
+    });
+
+    it("scaffolds into an existing empty directory", async () => {
+      const target = await tempTarget();
+      await mkdir(target, { recursive: true });
+      const result = await createFlakeTemplateTool().execute({ action: "create", template: "devenv-project", targetDir: target });
+      expect(result.success).toBe(true);
+      expect(await readFile(join(target, "flake.nix"), "utf8")).toContain("Generic devenv project");
+    });
+
+    it("flake.init copies a packaged template without invoking nix", async () => {
+      const target = await tempTarget("init");
+      const executor = { flakeInit: vi.fn() };
+      const result = await createFlakeInitTool(executor as any).execute({ template: "python-pkg", targetDir: target });
+
+      expect(result.success).toBe(true);
+      expect(executor.flakeInit).not.toHaveBeenCalled();
+      expect(await readFile(join(target, "flake.nix"), "utf8")).toContain("Python");
     });
   });
 });
