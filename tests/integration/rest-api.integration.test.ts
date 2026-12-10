@@ -127,4 +127,69 @@ describe("RestAPI", () => {
     release();
     expect((await first).status).toBe(200);
   });
+
+  it("returns tool failures as HTTP 400 with the tool error", async () => {
+    const failing = namedTool("test.fail", async () => ({ success: false, error: "tool exploded" }));
+    const address = await start(new RestAPI([failing], { port: 0 }));
+
+    const response = await fetch(`${address}/tools/call`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "test.fail", arguments: {} }),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ success: false, error: "tool exploded" });
+  });
+
+  it("serves empty resource and prompt collections and rejects unknown entries", async () => {
+    const address = await start(new RestAPI([], { port: 0 }));
+
+    expect(await (await fetch(`${address}/resources`)).json()).toEqual({ resources: [] });
+    expect(await (await fetch(`${address}/prompts`)).json()).toEqual({ prompts: [] });
+
+    const missingResource = await fetch(`${address}/resources/${encodeURIComponent("nix://missing")}`);
+    expect(missingResource.status).toBe(500);
+    expect(await missingResource.json()).toMatchObject({ message: "Resource not found: nix://missing" });
+
+    const missingPrompt = await fetch(`${address}/prompts/missing`);
+    expect(missingPrompt.status).toBe(500);
+    expect(await missingPrompt.json()).toMatchObject({ message: "Prompt not found: missing" });
+  });
+
+  it("reports a degraded health status when no checker is configured", async () => {
+    const address = await start(new RestAPI([], { port: 0 }));
+    const response = await fetch(`${address}/health`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      status: "degraded",
+      details: "No health checker configured",
+    });
+  });
+
+  it("allows every tool in admin mode, including high-risk ones", async () => {
+    const tools = [namedTool("nix.gc"), namedTool("nix.run")];
+    const address = await start(new RestAPI(tools, { port: 0, toolAccess: "admin" }));
+
+    expect((await fetch(`${address}/tools/call`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "nix.gc", arguments: {} }),
+    })).status).toBe(200);
+    expect((await fetch(`${address}/tools/call`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "nix.run", arguments: {} }),
+    })).status).toBe(200);
+  });
+
+  it("blocks high-risk tools in the default read-write mode", async () => {
+    const address = await start(new RestAPI([namedTool("nix.devenv.up")], { port: 0 }));
+    const response = await fetch(`${address}/tools/call`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "nix.devenv.up", arguments: {} }),
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ code: "TOOL_ACCESS_DENIED" });
+  });
 });

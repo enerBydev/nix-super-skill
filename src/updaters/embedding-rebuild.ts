@@ -22,9 +22,16 @@ export interface EmbeddingRebuildConfig {
   maxDocumentFiles?: number;
 }
 
+export interface SourceIndexCounts {
+  documentsIndexed: number;
+  chunksIndexed: number;
+}
+
 export interface EmbeddingRebuildResult {
   documentsIndexed: number;
   chunksIndexed: number;
+  /** Counts for the mined github/nixpkgs sources; absent when none were loaded. */
+  mining?: SourceIndexCounts;
 }
 
 interface KnowledgeSource {
@@ -52,12 +59,19 @@ export class EmbeddingRebuild {
         ];
         const seenChunkHashes = new Set<string>();
         const allItems: KnowledgeItem[] = [];
+        const mining: SourceIndexCounts = { documentsIndexed: 0, chunksIndexed: 0 };
         let documentsIndexed = 0;
 
         for (const source of sources) {
           const items = await this.loadItemsFromDir(source.dir, seenChunkHashes, source.recursive);
           if (items.length === 0) continue;
-          documentsIndexed += new Set(items.map((item) => item.metadata["sourceId"])).size;
+          const documents = new Set(items.map((item) => item.metadata["sourceId"])).size;
+          documentsIndexed += documents;
+          if (source.recursive) {
+            // Only mined sources (github/, nixpkgs/) are walked recursively.
+            mining.documentsIndexed += documents;
+            mining.chunksIndexed += items.length;
+          }
           allItems.push(...items);
           logger.info({ source: source.dir, chunks: items.length }, "Items loaded");
         }
@@ -72,7 +86,11 @@ export class EmbeddingRebuild {
         const chunksIndexed = allItems.length;
 
         updaterRunsTotal.labels({ updater: "embedding-rebuild", status: "success" }).inc();
-        const result = { documentsIndexed, chunksIndexed };
+        const result: EmbeddingRebuildResult = {
+          documentsIndexed,
+          chunksIndexed,
+          ...(mining.chunksIndexed > 0 ? { mining } : {}),
+        };
         logger.info({ ...result, tookMs: Date.now() - startTime }, "Embedding rebuild completed");
         return result;
       } catch (error) {

@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -91,5 +91,83 @@ describe("UpdaterRegistry source mining", () => {
     const registry = new UpdaterRegistry(config(), knowledgeGraph);
     registry.initialize();
     await expect(registry.runJobNow("missing-job")).rejects.toThrow("Updater job not found: missing-job");
+  });
+
+  it("exposes scheduler status per registered job", () => {
+    const registry = new UpdaterRegistry(config(), knowledgeGraph);
+    registry.initialize();
+
+    const status = registry.getStatus();
+    expect(Object.keys(status).sort()).toEqual(["embedding-rebuild", "wiki-sync"]);
+    expect(status["wiki-sync"]).toMatchObject({ runCount: 0, errorCount: 0 });
+  });
+
+  it("drives every registered updater on demand and propagates rebuild failures", async () => {
+    const registry = new UpdaterRegistry(config(), knowledgeGraph);
+    registry.initialize();
+
+    // Wiki sync fails fast against the unreachable URL but still creates its
+    // cache directory; the embedding rebuild then rejects because no documents
+    // were cached. runAllNow must run the earlier updaters and surface the
+    // rebuild error to the caller.
+    await expect(registry.runAllNow()).rejects.toThrow(/No knowledge documents found/);
+    expect(await readdir(cacheDir)).toEqual(expect.arrayContaining(["wiki"]));
+  });
+
+  it("rebuilds embeddings from cached documents on demand", async () => {
+    await mkdir(join(cacheDir, "docs"), { recursive: true });
+    await writeFile(join(cacheDir, "docs", "manual.json"), JSON.stringify({
+      source: "nixos-manual",
+      url: "https://example.test/manual",
+      content: "NixOS manual content",
+    }));
+
+    const registry = new UpdaterRegistry(config(), knowledgeGraph);
+    registry.initialize();
+    await expect(registry.runAllNow()).resolves.toBeUndefined();
+  });
+
+  it("runs the scheduled job closures through the scheduler", async () => {
+    await mkdir(join(cacheDir, "docs"), { recursive: true });
+    await writeFile(join(cacheDir, "docs", "manual.json"), JSON.stringify({ source: "manual", content: "cached" }));
+
+    const registry = new UpdaterRegistry({
+      ...config(),
+      docs: { sources: [{ name: "unreachable", url: "http://127.0.0.1:1/manual", type: "manual", updateInterval: "weekly" }] },
+    }, knowledgeGraph);
+    registry.initialize();
+
+    // docs-sync and wiki-sync swallow their own fetch errors; embedding-rebuild
+    // indexes the cached document. All three closures log their results.
+    await expect(registry.runJobNow("docs-sync")).resolves.toBeUndefined();
+    await expect(registry.runJobNow("wiki-sync")).resolves.toBeUndefined();
+    await expect(registry.runJobNow("embedding-rebuild")).resolves.toBeUndefined();
+    await expect(registry.runAllNow()).resolves.toBeUndefined();
+    expect(scheduler.getJobStatus("embedding-rebuild")?.runCount).toBe(1);
+  });
+
+  it("runs mining jobs from runAllNow when mining is configured", async () => {
+    await mkdir(join(cacheDir, "docs"), { recursive: true });
+    await writeFile(join(cacheDir, "docs", "manual.json"), JSON.stringify({ source: "manual", content: "cached" }));
+
+    const registry = new UpdaterRegistry(config({
+      cacheDir,
+      nixpkgs: {
+        channel: "nixos-unstable",
+        revision: "rev1",
+        search: async () => ({ success: true, data: packages }),
+      },
+    }), knowledgeGraph);
+    registry.initialize();
+
+    await expect(registry.runAllNow()).resolves.toBeUndefined();
+    expect(scheduler.getJobStatus(NIXPKGS_MINING_JOB)?.runCount).toBe(1);
+  });
+
+  it("starts and stops the scheduler", () => {
+    const registry = new UpdaterRegistry(config(), knowledgeGraph);
+    registry.initialize();
+    expect(() => registry.start()).not.toThrow();
+    expect(() => registry.stop()).not.toThrow();
   });
 });
