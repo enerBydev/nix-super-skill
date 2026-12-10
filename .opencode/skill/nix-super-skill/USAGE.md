@@ -5,6 +5,7 @@ This manifest is an inventory, not an argument schema. Use MCP `tools/list` for 
 ## Safety
 
 - Start read-only: `nix.eval`, `nix.search`, `nix.option`, `nix.flake.show`, `nix.flake.check`, `nix.pipeline.list`.
+- `nix.option` and `nix.nixos.option` require the standalone `nixos-option` executable. Through MCP/REST, also pass `showType`, `showDescription`, `showDefault`, and `showExample` as `false` for `nix.option`: the schema defaults them to `true` and `nixos-option` has no selective display, so the call is otherwise rejected.
 - Mutating operations (`nix.nixos.*`, `nix.hm.switch`, `nix.devenv.up`, `nix.build`, `nix.run`) require explicit user intent and a concrete target configuration. Never run them speculatively or against an unspecified host.
 - Generated projects and files are written under the requested `projectDir`. Read the artifact back and validate it instead of trusting the tool's success flag.
 - `nix.knowledge.graph` uses the embedded SQLite graph backend with bounded traversal. Knowledge queries use reciprocal rank fusion when graph candidates contribute; otherwise they report `mode: "vector"` with a `degradedReason`. Do not present vector-only results as hybrid.
@@ -12,11 +13,23 @@ This manifest is an inventory, not an argument schema. Use MCP `tools/list` for 
 
 ## Pipelines
 
-Run `nix.pipeline.list` for the live names. Always start with `dryRun: true`:
+Run `nix.pipeline.list` for the live names. Always start with `dryRun: true`.
+
+`nix.pipeline.run` takes exactly three fields:
+
+```json
+{ "pipeline": "<name>", "params": { }, "dryRun": false }
+```
+
+- `pipeline` (required): a name returned by `nix.pipeline.list`.
+- `params` (required): the pipeline parameters, nested inside this object. Pass `{}` when the pipeline has none. Do not put parameters at the top level next to `pipeline`, and do not put `dryRun` inside `params` (it is rejected as an unknown parameter).
+- `dryRun` (optional, default `false`).
 
 ```json
 { "pipeline": "new-project", "params": { "language": "nodejs", "projectName": "demo" }, "dryRun": true }
 ```
+
+A **dry run** validates the name and parameters, interpolates each step, and returns the planned steps with `tookMs: 0`, `success: true`, empty `outputs`, and `metadata: { dryRun: true }`. Nothing executes, so nothing is written, built, or switched. A **real run** (`dryRun` false or omitted) executes the steps, records each step's real `success`, `output`, `error`, and `tookMs`, stops at the first failure with `Step <id> failed: <error>`, and fills `outputs`. A passing dry run does not prove the steps will succeed.
 
 | Pipeline | Required parameters | Optional parameters |
 |----------|---------------------|---------------------|
@@ -28,21 +41,22 @@ Run `nix.pipeline.list` for the live names. Always start with `dryRun: true`:
 | `update-flake` | `flakePath` | `inputs` |
 | `generate-module` | `moduleType` (`nixos`, `home-manager`), `moduleName`, `outputDir` | — |
 
-Parameter validation reports missing, unknown, or invalid values; correct every reported value and retry.
+Parameter validation reports **all** errors in one response, for example `Missing required parameter: projectName; Unknown parameters: project, unknown; Parameter language must be one of: rust, python, nodejs, go, haskell`. Correct every reported value and retry.
 
 ## Errors and recovery
 
-- A parameter error means nothing executed; correct the reported values and retry. More than one validation round may be needed.
+- A parameter error means nothing executed; correct every reported value and retry. More than one validation round may be needed.
 - `NIX_NOT_FOUND` means the Nix binary is unavailable; do not fake a result.
 - A timeout is not success; inspect whether an artifact was partially written before retrying.
 - If the MCP server disconnects, restart the client/server and re-list tools before calling them.
 - Never retry a mutating operation blindly after an ambiguous failure.
+- Pipeline results carry `metadata` with completed `steps` when a step fails; read it to see what already ran.
 
 ## Host integration
 
 - Generic MCP stdio is validated end-to-end with the official SDK client (`tools/list` and `tools/call`).
 - OpenCode MCP tools have been executed by a real agent. `opencode debug config` resolves a project server; `opencode mcp list` is not authoritative (it has shown `connected`, `pending`, `failed`, and `No MCP servers configured` for the same project configuration depending on run and mode).
-- Codex MCP discovery is validated with `codex mcp list`; tool execution from Codex is not verified.
+- Codex is validated for discovery, MCP, and tools: `codex mcp list` discovers the stdio server, and the deterministic check drives `codex app-server` JSON-RPC to connect and call tools (`nix.pipeline.list`, and `nix.eval` when Nix is available). Codex instruction loading is not tested (no `AGENTS.md` is shipped).
 - Claude Code project registration is validated, but an untrusted directory leaves the server at `Pending approval`, so MCP health and tool execution remain unverified.
 - Gemini was not tested (CLI not installed), and host-specific hooks/slash commands are not verified. Do not claim universal native support.
 - Run `npm run check:hosts` for the deterministic checks (no LLM calls); see the host support and execution matrix in the repository documentation for per-layer status.

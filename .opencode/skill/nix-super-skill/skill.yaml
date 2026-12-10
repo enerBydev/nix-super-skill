@@ -6,6 +6,19 @@ description: >-
 author: Nix Community
 license: MIT
 repository: https://github.com/enerBydev/nix-super-skill
+documentation:
+  usage_contract: USAGE.md
+  tool_inventory: README.md#tools-reference
+  live_schemas: mcp tools/list
+  rest_schemas: GET /tools
+  examples:
+    core: README.md#core-toolsnix
+    flakes: README.md#flakes-toolsnixflake
+    devenv: README.md#devenv-toolsnixdevenv
+    nixos: README.md#nixos-toolsnixnixos
+    home_manager: README.md#home-manager-toolsnixhm
+    knowledge: README.md#knowledge-toolsnixknowledge
+    pipelines: README.md#pipelines-toolsnixpipeline
 capabilities:
   - nix-language
   - nix-flakes
