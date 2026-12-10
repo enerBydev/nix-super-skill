@@ -1,14 +1,63 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { validateScheduledMiningWorkflow } from "./scheduled-mining-policy.mjs";
+import { validateMiningArtifactConsumption, validateScheduledMiningWorkflow } from "./scheduled-mining-policy.mjs";
 
 const sha = "a".repeat(40);
+
+function validRebuildJob() {
+  return {
+    needs: ["update-docs", "update-wiki", "mine-sources"],
+    if: "always() && !cancelled()",
+    permissions: { contents: "read", actions: "read" },
+    steps: [
+      {
+        name: "Detect mining cache artifact",
+        id: "mining-artifact",
+        env: {
+          GH_TOKEN: "${{ github.token }}",
+          GH_REPO: "${{ github.repository }}",
+          RUN_ID: "${{ github.run_id }}",
+        },
+        run: [
+          'count="$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}/artifacts?name=mining-cache" --jq \'.artifacts | length\')"',
+          'if [ "$count" -eq 0 ]; then echo "present=false" >> "$GITHUB_OUTPUT"; fi',
+        ].join("\n"),
+      },
+      {
+        name: "Download mining cache",
+        if: "steps.mining-artifact.outputs.present == 'true'",
+        uses: `actions/download-artifact@${sha}`,
+        with: { name: "mining-cache", path: "/tmp/mining-cache" },
+      },
+      {
+        name: "Merge mining cache into knowledge cache",
+        if: "steps.mining-artifact.outputs.present == 'true'",
+        run: [
+          'if [ "$documents" -eq 0 ]; then echo "::error::no documents"; exit 1; fi',
+          "cp -a /tmp/mining-cache/. /tmp/knowledge-cache/",
+        ].join("\n"),
+      },
+      {
+        name: "Generate embeddings and persist index",
+        env: { MINING_ARTIFACT_PRESENT: "${{ steps.mining-artifact.outputs.present }}" },
+        run: [
+          "node --input-type=module -e \"",
+          "import { appendFile } from 'node:fs/promises';",
+          "const rebuild = new EmbeddingRebuild({ knowledgeGraph, cacheDir: '/tmp/knowledge-cache', batchSize: 32 });",
+          "if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, summary);",
+          "\"",
+        ].join("\n"),
+      },
+    ],
+  };
+}
 
 function validWorkflow() {
   return {
     permissions: { contents: "read" },
     env: { ONNXRUNTIME_NODE_INSTALL: "skip" },
     jobs: {
+      "rebuild-embeddings": validRebuildJob(),
       "mine-sources": {
         if: "vars.MINING_ENABLED == 'true'",
         "timeout-minutes": 30,
@@ -199,6 +248,114 @@ test("requires a pinned upstream Nix install when the nixpkgs gate is wired", ()
   const lateInstall = nixInstallStep(late);
   job.steps = [...job.steps.filter((step) => step !== lateInstall), lateInstall];
   assert.ok(validateScheduledMiningWorkflow(late).some((error) => error.includes("install Nix before mining")));
+});
+
+function rebuildStep(workflow, name) {
+  return workflow.jobs["rebuild-embeddings"].steps.find((step) => step.name === name);
+}
+
+test("requires the rebuild job to consume the mining artifact after mining", () => {
+  const missing = validWorkflow();
+  delete missing.jobs["rebuild-embeddings"];
+  assert.ok(validateScheduledMiningWorkflow(missing).some((error) => error.includes("missing the rebuild-embeddings")));
+
+  const independent = validWorkflow();
+  independent.jobs["rebuild-embeddings"].needs = ["update-docs", "update-wiki"];
+  assert.ok(validateScheduledMiningWorkflow(independent).some((error) => error.includes("depend on mine-sources")));
+
+  const gated = validWorkflow();
+  delete gated.jobs["rebuild-embeddings"].if;
+  assert.ok(validateScheduledMiningWorkflow(gated).some((error) => error.includes("always() && !cancelled()")));
+
+  const permissions = validWorkflow();
+  permissions.jobs["rebuild-embeddings"].permissions = { contents: "read", actions: "write" };
+  assert.ok(validateScheduledMiningWorkflow(permissions).some((error) => error.includes("actions: read")));
+
+  const secret = validWorkflow();
+  secret.jobs["rebuild-embeddings"].steps.push({ run: "echo ${{ secrets.MINING_GITHUB_TOKEN }}" });
+  assert.ok(validateScheduledMiningWorkflow(secret).some((error) => error.includes("never read repository secrets")));
+});
+
+test("requires deterministic artifact detection before any download", () => {
+  const missing = validWorkflow();
+  const detect = rebuildStep(missing, "Detect mining cache artifact");
+  missing.jobs["rebuild-embeddings"].steps = missing.jobs["rebuild-embeddings"].steps.filter((step) => step !== detect);
+  assert.ok(validateScheduledMiningWorkflow(missing).some((error) => error.includes("must detect the mining-cache")));
+
+  for (const [mutate, expected] of [
+    [(step) => { step.run = "echo present=true >> \"$GITHUB_OUTPUT\""; }, "through gh api"],
+    [(step) => { step.run = "gh api repos/x/y/actions/artifacts"; }, "by name"],
+    [(step) => { step.run = "gh api repos/x/y/actions/artifacts?name=mining-cache"; }, "this workflow run"],
+    [(step) => { step.env.GH_TOKEN = "${{ secrets.MINING_GITHUB_TOKEN }}"; }, "github.token"],
+    [(step) => { delete step.id; }, "step id"],
+  ]) {
+    const workflow = validWorkflow();
+    mutate(rebuildStep(workflow, "Detect mining cache artifact"));
+    assert.ok(validateScheduledMiningWorkflow(workflow).some((error) => error.includes(expected)), expected);
+  }
+});
+
+test("requires a pinned, conditional mining download", () => {
+  const download = (workflow) => rebuildStep(workflow, "Download mining cache");
+
+  const unpinned = validWorkflow();
+  download(unpinned).uses = "actions/download-artifact@v8";
+  assert.ok(validateScheduledMiningWorkflow(unpinned).some((error) => error.includes("pinned to a full commit SHA")));
+
+  const unconditional = validWorkflow();
+  delete download(unconditional).if;
+  assert.ok(validateScheduledMiningWorkflow(unconditional).some((error) => error.includes("only when the detection step reports it present")));
+
+  const wrongPath = validWorkflow();
+  download(wrongPath).with.path = "/tmp/elsewhere";
+  assert.ok(validateScheduledMiningWorkflow(wrongPath).some((error) => error.includes("/tmp/mining-cache")));
+
+  const duplicate = validWorkflow();
+  duplicate.jobs["rebuild-embeddings"].steps.push({ ...download(duplicate) });
+  assert.ok(validateScheduledMiningWorkflow(duplicate).some((error) => error.includes("exactly once")));
+
+  const early = validWorkflow();
+  const job = early.jobs["rebuild-embeddings"];
+  const detect = rebuildStep(early, "Detect mining cache artifact");
+  const miningDownload = download(early);
+  const rest = job.steps.filter((step) => step !== detect && step !== miningDownload);
+  job.steps = [miningDownload, detect, ...rest];
+  assert.ok(validateScheduledMiningWorkflow(early).some((error) => error.includes("before downloading")));
+});
+
+test("requires the mining cache to be merged where embeddings are read", () => {
+  const missing = validWorkflow();
+  const merge = rebuildStep(missing, "Merge mining cache into knowledge cache");
+  missing.jobs["rebuild-embeddings"].steps = missing.jobs["rebuild-embeddings"].steps.filter((step) => step !== merge);
+  assert.ok(validateScheduledMiningWorkflow(missing).some((error) => error.includes("must merge the mining cache")));
+
+  const unconditional = validWorkflow();
+  delete rebuildStep(unconditional, "Merge mining cache into knowledge cache").if;
+  assert.ok(validateScheduledMiningWorkflow(unconditional).some((error) => error.includes("only when the detection step reports the artifact present")));
+
+  const wrongTarget = validWorkflow();
+  rebuildStep(wrongTarget, "Merge mining cache into knowledge cache").run = "cp -a /tmp/mining-cache/. /tmp/other/";
+  assert.ok(validateScheduledMiningWorkflow(wrongTarget).some((error) => error.includes("must copy /tmp/mining-cache into /tmp/knowledge-cache")));
+
+  const silent = validWorkflow();
+  rebuildStep(silent, "Merge mining cache into knowledge cache").run = "cp -a /tmp/mining-cache/. /tmp/knowledge-cache/";
+  assert.ok(validateScheduledMiningWorkflow(silent).some((error) => error.includes("fail loudly")));
+
+  const wrongCacheDir = validWorkflow();
+  rebuildStep(wrongCacheDir, "Generate embeddings and persist index").run =
+    "const rebuild = new EmbeddingRebuild({ knowledgeGraph, cacheDir: '/tmp/docs-only', batchSize: 32 });\nif (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, summary);";
+  assert.ok(validateScheduledMiningWorkflow(wrongCacheDir).some((error) => error.includes("/tmp/knowledge-cache")));
+
+  const noSummary = validWorkflow();
+  rebuildStep(noSummary, "Generate embeddings and persist index").run =
+    "const rebuild = new EmbeddingRebuild({ knowledgeGraph, cacheDir: '/tmp/knowledge-cache', batchSize: 32 });";
+  assert.ok(validateScheduledMiningWorkflow(noSummary).some((error) => error.includes("job summary")));
+});
+
+test("accepts the rebuild job without any mining artifact as a docs/wiki-only run", () => {
+  // Detection returning present=false is a workflow expression, not a policy
+  // error: the download and merge steps are skipped and the index still builds.
+  assert.deepEqual(validateMiningArtifactConsumption(validWorkflow()), []);
 });
 
 test("requires the nixpkgs gate and its timeout to come from repository variables", () => {

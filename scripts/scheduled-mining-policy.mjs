@@ -6,9 +6,16 @@ export const MINING_ARTIFACT_PATH = "${{ runner.temp }}/mining-cache";
 export const MINING_ARTIFACT_RETENTION_DAYS = 2;
 export const NIXPKGS_GATE = "vars.MINING_NIXPKGS_ENABLED == 'true'";
 export const NIX_INSTALLER_ACTION = "DeterminateSystems/nix-installer-action";
+export const REBUILD_JOB_NAME = "rebuild-embeddings";
+export const MINING_ARTIFACT_DETECT_STEP = "Detect mining cache artifact";
+export const MINING_ARTIFACT_DOWNLOAD_STEP = "Download mining cache";
+export const MINING_ARTIFACT_MERGE_STEP = "Merge mining cache into knowledge cache";
+export const KNOWLEDGE_CACHE_DIR = "/tmp/knowledge-cache";
+export const MINING_DOWNLOAD_DIR = "/tmp/mining-cache";
 
 const forbiddenPublicationCommands = ["npm publish", "gh release", "git push", "docker push"];
 const pinnedUploadArtifact = /^actions\/upload-artifact@[0-9a-f]{40}$/;
+const pinnedDownloadArtifact = /^actions\/download-artifact@[0-9a-f]{40}$/;
 const pinnedNixInstaller = /^DeterminateSystems\/nix-installer-action@[0-9a-f]{40}$/;
 
 function isReadOnlyPermissions(permissions) {
@@ -130,11 +137,128 @@ export function validateScheduledMiningWorkflow(workflow) {
     }
   }
 
+  errors.push(...validateMiningArtifactConsumption(workflow));
+
   if (workflow.env?.ONNXRUNTIME_NODE_INSTALL !== "skip") {
     errors.push("scheduled-updaters.yml must skip optional ONNX Runtime CUDA downloads");
   }
   if (!isReadOnlyPermissions(workflow.permissions)) {
     errors.push("scheduled-updaters.yml must keep workflow permissions read-only");
   }
+  return errors;
+}
+
+function stepByName(steps, name) {
+  return steps.find((step) => step.name === name);
+}
+
+/**
+ * The rebuild job must consume the mining artifact deterministically: detect it
+ * for this run, download it only when present with a pinned action, merge it
+ * where EmbeddingRebuild reads documents, and never fail the docs/wiki index
+ * just because mining was skipped.
+ */
+export function validateMiningArtifactConsumption(workflow) {
+  const errors = [];
+  const job = workflow.jobs?.[REBUILD_JOB_NAME];
+  if (!job) {
+    errors.push(`scheduled-updaters.yml is missing the ${REBUILD_JOB_NAME} job`);
+    return errors;
+  }
+
+  if (!(Array.isArray(job.needs) ? job.needs : [job.needs]).includes(MINING_JOB_NAME)) {
+    errors.push(`${REBUILD_JOB_NAME} must depend on ${MINING_JOB_NAME} so artifact detection sees its result`);
+  }
+  if (String(job.if ?? "").trim() !== "always() && !cancelled()") {
+    errors.push(`${REBUILD_JOB_NAME} must run with "always() && !cancelled()" so a skipped or failed mining job still yields the docs/wiki index`);
+  }
+  if (job.permissions?.actions !== "read") {
+    errors.push(`${REBUILD_JOB_NAME} must request actions: read to query this run's artifacts`);
+  }
+  if (job.permissions?.contents !== "read") {
+    errors.push(`${REBUILD_JOB_NAME} must keep contents: read`);
+  }
+  for (const step of job.steps ?? []) {
+    if (typeof step.run === "string" && step.run.includes("secrets.")) {
+      errors.push(`${REBUILD_JOB_NAME} must never read repository secrets`);
+    }
+  }
+
+  const steps = job.steps ?? [];
+  const detectIndex = steps.findIndex((step) => step.name === MINING_ARTIFACT_DETECT_STEP);
+  const detect = steps[detectIndex];
+  if (!detect) {
+    errors.push(`${REBUILD_JOB_NAME} must detect the ${MINING_ARTIFACT_NAME} artifact before downloading it`);
+  } else {
+    if (typeof detect.id !== "string" || detect.id.trim() === "") {
+      errors.push(`${MINING_ARTIFACT_DETECT_STEP} must set a step id so later steps can read its result`);
+    }
+    if (!String(detect.run ?? "").includes("gh api")) {
+      errors.push(`${MINING_ARTIFACT_DETECT_STEP} must query the artifact through gh api`);
+    }
+    if (!String(detect.run ?? "").includes(MINING_ARTIFACT_NAME)) {
+      errors.push(`${MINING_ARTIFACT_DETECT_STEP} must query the ${MINING_ARTIFACT_NAME} artifact by name`);
+    }
+    if (!String(detect.run ?? "").includes("actions/runs/")) {
+      errors.push(`${MINING_ARTIFACT_DETECT_STEP} must scope the lookup to this workflow run`);
+    }
+    if (!String(detect.env?.GH_TOKEN ?? "").includes("github.token")) {
+      errors.push(`${MINING_ARTIFACT_DETECT_STEP} must authenticate with github.token, not a repository secret`);
+    }
+    if (!String(detect.run ?? "").includes("GITHUB_OUTPUT")) {
+      errors.push(`${MINING_ARTIFACT_DETECT_STEP} must publish its result through GITHUB_OUTPUT`);
+    }
+  }
+  const detectOutput = detect?.id ? `steps.${detect.id}.outputs.present` : undefined;
+
+  const downloads = steps
+    .map((step, index) => ({ step, index }))
+    .filter(({ step }) => typeof step.uses === "string" && step.uses.startsWith("actions/download-artifact@"));
+  const miningDownloads = downloads.filter(({ step }) => step.with?.name === MINING_ARTIFACT_NAME);
+  if (miningDownloads.length !== 1) {
+    errors.push(`${REBUILD_JOB_NAME} must download the ${MINING_ARTIFACT_NAME} artifact exactly once`);
+  }
+  const download = miningDownloads[0];
+  if (download) {
+    if (!pinnedDownloadArtifact.test(download.step.uses)) {
+      errors.push(`${REBUILD_JOB_NAME} download-artifact must be pinned to a full commit SHA`);
+    }
+    if (download.step.with?.path !== MINING_DOWNLOAD_DIR) {
+      errors.push(`${REBUILD_JOB_NAME} must download the mining cache into ${MINING_DOWNLOAD_DIR}`);
+    }
+    if (!detectOutput || String(download.step.if ?? "").trim() !== `${detectOutput} == 'true'`) {
+      errors.push(`${REBUILD_JOB_NAME} must download the mining cache only when the detection step reports it present`);
+    }
+    if (detectIndex >= 0 && download.index < detectIndex) {
+      errors.push(`${REBUILD_JOB_NAME} must detect the mining artifact before downloading it`);
+    }
+  }
+
+  const merge = stepByName(steps, MINING_ARTIFACT_MERGE_STEP);
+  if (!merge) {
+    errors.push(`${REBUILD_JOB_NAME} must merge the mining cache into ${KNOWLEDGE_CACHE_DIR}`);
+  } else {
+    if (!detectOutput || String(merge.if ?? "").trim() !== `${detectOutput} == 'true'`) {
+      errors.push(`${MINING_ARTIFACT_MERGE_STEP} must run only when the detection step reports the artifact present`);
+    }
+    if (!String(merge.run ?? "").includes(`${MINING_DOWNLOAD_DIR}/. ${KNOWLEDGE_CACHE_DIR}/`)) {
+      errors.push(`${MINING_ARTIFACT_MERGE_STEP} must copy ${MINING_DOWNLOAD_DIR} into ${KNOWLEDGE_CACHE_DIR}`);
+    }
+    if (!String(merge.run ?? "").includes("exit 1")) {
+      errors.push(`${MINING_ARTIFACT_MERGE_STEP} must fail loudly on an empty or document-less artifact`);
+    }
+  }
+
+  const rebuild = steps.find((step) => typeof step.run === "string" && step.run.includes("EmbeddingRebuild"));
+  if (!rebuild) {
+    errors.push(`${REBUILD_JOB_NAME} must run EmbeddingRebuild`);
+  } else if (!String(rebuild.run ?? "").includes(`cacheDir: '${KNOWLEDGE_CACHE_DIR}'`)) {
+    errors.push(`${REBUILD_JOB_NAME} must read embeddings from ${KNOWLEDGE_CACHE_DIR}`);
+  }
+  const summary = steps.find((step) => typeof step.run === "string" && step.run.includes("GITHUB_STEP_SUMMARY"));
+  if (!summary) {
+    errors.push(`${REBUILD_JOB_NAME} must record index counts in the job summary`);
+  }
+
   return errors;
 }

@@ -114,7 +114,11 @@ describe("EmbeddingRebuild", () => {
       cacheDir,
       batchSize: 10,
     });
-    await expect(rebuild.rebuildAll()).resolves.toEqual({ documentsIndexed: 2, chunksIndexed: 3 });
+    await expect(rebuild.rebuildAll()).resolves.toEqual({
+      documentsIndexed: 2,
+      chunksIndexed: 3,
+      mining: { documentsIndexed: 2, chunksIndexed: 3 },
+    });
 
     const items = indexItems.mock.calls.flatMap(([batch]) => batch);
     expect(items.map((item) => item.id)).toEqual(["doc1#chunk-0", "doc1#chunk-1", "doc2#chunk-0"]);
@@ -131,6 +135,42 @@ describe("EmbeddingRebuild", () => {
       sourceUrl: "https://github.com/o/r/blob/rev/a.md",
     });
     expect(items[2]?.metadata["packageName"]).toBe("postgresql");
+  });
+
+  it("reports mining counts separately from docs/wiki and omits them when no mining documents exist", async () => {
+    await mkdir(join(cacheDir, "docs"), { recursive: true });
+    const githubDir = join(cacheDir, "github", "o", "r", "documents");
+    await mkdir(githubDir, { recursive: true });
+    await writeFile(join(cacheDir, "docs", "manual.json"), JSON.stringify({ source: "manual", content: "docs text" }));
+    await writeFile(join(githubDir, "doc.json"), JSON.stringify({
+      id: "doc",
+      title: "Mined",
+      provenance: { sourceType: "github", sourceUrl: "https://github.com/o/r", revision: "rev", fetchedAt: "2026-01-01" },
+      chunks: [{ ordinal: 0, text: "mined text", contentHash: "hash-mined" }],
+    }));
+
+    const withMining = new EmbeddingRebuild({
+      knowledgeGraph: { indexItems } as unknown as KnowledgeGraph,
+      cacheDir,
+      batchSize: 10,
+      chunkSize: 100,
+      chunkOverlap: 0,
+    });
+    await expect(withMining.rebuildAll()).resolves.toEqual({
+      documentsIndexed: 2,
+      chunksIndexed: 2,
+      mining: { documentsIndexed: 1, chunksIndexed: 1 },
+    });
+
+    await rm(join(cacheDir, "github"), { recursive: true, force: true });
+    const docsOnly = new EmbeddingRebuild({
+      knowledgeGraph: { indexItems } as unknown as KnowledgeGraph,
+      cacheDir,
+      batchSize: 10,
+      chunkSize: 100,
+      chunkOverlap: 0,
+    });
+    await expect(docsOnly.rebuildAll()).resolves.toEqual({ documentsIndexed: 1, chunksIndexed: 1 });
   });
 
   it("deduplicates canonical mining chunks against previously indexed text", async () => {

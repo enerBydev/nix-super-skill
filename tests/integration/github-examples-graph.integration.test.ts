@@ -118,7 +118,11 @@ describe("mined GitHub examples in the graph", () => {
     await writeNixpkgsPackageDocument();
 
     const rebuild = new EmbeddingRebuild({ knowledgeGraph, cacheDir, batchSize: 32 });
-    await expect(rebuild.rebuildAll()).resolves.toEqual({ documentsIndexed: 3, chunksIndexed: 3 });
+    await expect(rebuild.rebuildAll()).resolves.toEqual({
+      documentsIndexed: 3,
+      chunksIndexed: 3,
+      mining: { documentsIndexed: 3, chunksIndexed: 3 },
+    });
 
     const examples = await knowledgeGraph.findExamples({ package: "postgresql", limit: 10 });
     expect(examples.success).toBe(true);
