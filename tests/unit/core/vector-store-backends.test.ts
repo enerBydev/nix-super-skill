@@ -493,6 +493,77 @@ describe("VectorStore default backend", () => {
     expect(existsSync(join(tempDir, "vector-store.json.migrated"))).toBe(false);
   });
 
+  it("ignores a re-downloaded JSON index until the SQLite files are removed", async () => {
+    // The documented re-download procedure: a populated SQLite index keeps
+    // being authoritative, and only removing the SQLite files makes the next
+    // open import the freshly downloaded JSON.
+    const store = new VectorStore({ dataDir: tempDir, dimension: DIMENSION });
+    await store.upsert([itemWith("original", embeddingAt(0.5))]);
+    store.close();
+
+    await writeFile(join(tempDir, "vector-store.json"), jsonDocument([itemWith("downloaded", embeddingAt(0.5))]));
+    const ignored = new VectorStore({ dataDir: tempDir, dimension: DIMENSION });
+    try {
+      expect(await ignored.count()).toBe(1);
+      expect((await ignored.search(queryEmbedding(), { k: 1 }))[0]?.id).toBe("original");
+    } finally {
+      ignored.close();
+    }
+
+    for (const file of ["vector-store.sqlite", "vector-store.sqlite-wal", "vector-store.sqlite-shm"]) {
+      await rm(join(tempDir, file), { force: true });
+    }
+    const imported = new VectorStore({ dataDir: tempDir, dimension: DIMENSION });
+    try {
+      expect(await imported.count()).toBe(1);
+      expect((await imported.search(queryEmbedding(), { k: 1 }))[0]?.id).toBe("downloaded");
+    } finally {
+      imported.close();
+    }
+  });
+
+  it("never acknowledges a fallback write that a later SQLite open would hide", async () => {
+    // A opens first: vector-store.sqlite is a directory, so SQLite is unusable
+    // and A falls back to JSON.
+    await writeFile(join(tempDir, "vector-store.json"), jsonDocument([itemWith("seed", embeddingAt(0.5))]));
+    await mkdir(join(tempDir, "vector-store.sqlite"));
+    const a = new VectorStore({ dataDir: tempDir, dimension: DIMENSION });
+    try {
+      expect(await a.count()).toBe(1);
+
+      // B removes the obstacle and opens the default backend, which migrates
+      // the JSON index into SQLite.
+      await rm(join(tempDir, "vector-store.sqlite"), { recursive: true, force: true });
+      const b = new VectorStore({ dataDir: tempDir, dimension: DIMENSION });
+      try {
+        expect(await b.count()).toBe(1);
+      } finally {
+        b.close();
+      }
+
+      // A's write is now refused instead of being acknowledged into a JSON
+      // file that every default open ignores.
+      await expect(a.upsert([itemWith("late", embeddingAt(0.4))])).rejects.toThrow(
+        "Refusing to write to the JSON fallback"
+      );
+    } finally {
+      a.close();
+    }
+
+    // Whatever was acknowledged is visible through the default backend: the
+    // refused write never landed anywhere.
+    const reopened = new VectorStore({ dataDir: tempDir, dimension: DIMENSION });
+    try {
+      expect(await reopened.count()).toBe(1);
+    } finally {
+      reopened.close();
+    }
+    // B's verified import retired the JSON source; the refused write is absent
+    // from it.
+    const migrated = JSON.parse(await readFile(join(tempDir, "vector-store.json.migrated"), "utf8"));
+    expect(migrated.items.map((item: KnowledgeItem) => item.id)).toEqual(["seed"]);
+  });
+
   it("never falls back when the SQLite database may hold items", async () => {
     // A populated SQLite store plus a stale JSON file: preferring JSON would
     // silently hide everything written to SQLite.
@@ -526,6 +597,38 @@ describe("VectorStore default backend", () => {
     } finally {
       store.close();
     }
+  });
+
+  it("refuses the fallback when the SQLite schema is newer, even with an empty items table", async () => {
+    // A future schema may keep data in tables this version does not know, so
+    // an empty items table is not proof that nothing would be hidden.
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(join(tempDir, "vector-store.sqlite"));
+    db.exec("CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)");
+    db.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    db.exec("CREATE TABLE items (id TEXT PRIMARY KEY, document TEXT NOT NULL, embedding BLOB, updated_at TEXT NOT NULL)");
+    // A future schema that keeps its data elsewhere: items is empty.
+    db.exec("CREATE TABLE future_index (id TEXT PRIMARY KEY)");
+    db.prepare("INSERT INTO future_index (id) VALUES ('hidden')").run();
+    db.prepare("INSERT INTO schema_version (version, applied_at) VALUES (99, datetime('now'))").run();
+    db.close();
+    await writeFile(join(tempDir, "vector-store.json"), jsonDocument([itemWith("old", embeddingAt(0.5))]));
+
+    expect(() => new VectorStore({ dataDir: tempDir, dimension: DIMENSION })).toThrow("schema version 99");
+  });
+
+  it("refuses the fallback when the stored SQLite dimension differs from the JSON store", async () => {
+    // The SQLite meta table records a different embedding model's dimension;
+    // silently loading the JSON index would serve wrong vectors.
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(join(tempDir, "vector-store.sqlite"));
+    db.exec("CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)");
+    db.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    db.prepare("INSERT INTO meta (key, value) VALUES ('dimension', '384')").run();
+    db.close();
+    await writeFile(join(tempDir, "vector-store.json"), jsonDocument([itemWith("json-item", embeddingAt(0.5))]));
+
+    expect(() => new VectorStore({ dataDir: tempDir, dimension: DIMENSION })).toThrow("dimension 384, expected 768");
   });
 
   it("keeps a zero-byte SQLite file strict even when a JSON index could be used", async () => {

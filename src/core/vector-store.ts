@@ -656,30 +656,52 @@ function verifyImport(expected: Map<string, string>, actual: Map<string, string>
 }
 
 /**
- * True when the SQLite file is absent or provably holds no items. A file that
- * cannot be read (corrupt, locked, or not a vector database) returns false:
- * fallback decisions must never assume emptiness that cannot be verified.
+ * Returns why falling back to the JSON index is unsafe, or null when the
+ * SQLite store provably holds nothing that the JSON file would hide.
+ *
+ * A file that cannot be inspected (corrupt, locked, or not a vector database)
+ * always blocks the fallback: it is never assumed empty. A newer schema is
+ * rejected even when the items table is empty, because a future schema may
+ * keep data in tables this version does not know, and a stored dimension that
+ * differs from the configured one is rejected because the JSON index would
+ * silently replace a store built for another embedding model.
  */
-function sqliteHasNoItems(dbPath: string): boolean {
+function sqliteFallbackBlocker(dbPath: string, dimension: number): string | null {
   let stats;
   try {
     stats = statSync(dbPath);
   } catch {
-    return true; // No database file yet.
+    return null; // No database file yet: a fresh SQLite store is legitimate.
   }
-  // Anything that is not a regular file (for example a directory squatting on
-  // the path) cannot hold SQLite items.
-  if (!stats.isFile()) return true;
+  // A path that is not a regular file (for example a directory squatting on
+  // it) cannot hold SQLite data, so it does not block the fallback.
+  if (!stats.isFile()) return null;
   // A zero-byte file may still have committed data in a sibling -wal file, so
   // it is never assumed empty.
-  if (stats.size === 0) return false;
+  if (stats.size === 0) return "the SQLite file exists but is empty (0 bytes), and committed data may live in its -wal file";
+
   let db: DatabaseSync | undefined;
   try {
     db = new DatabaseSync(dbPath, { readOnly: true });
+    const schema = db.prepare("SELECT MAX(version) AS version FROM schema_version").get() as
+      | { version?: number | null }
+      | undefined;
+    const version = schema?.version ?? 0;
+    if (version > SQLITE_SCHEMA_VERSION) {
+      return `the SQLite schema version ${version} is newer than supported ${SQLITE_SCHEMA_VERSION}`;
+    }
+    const meta = db.prepare("SELECT value FROM meta WHERE key = 'dimension'").get() as { value?: string } | undefined;
+    if (meta) {
+      const stored = Number(meta.value);
+      if (!Number.isInteger(stored) || stored !== dimension) {
+        return `the SQLite store has dimension ${String(meta.value)}, expected ${dimension}`;
+      }
+    }
     const row = db.prepare("SELECT COUNT(*) AS count FROM items").get() as { count?: number } | undefined;
-    return (row?.count ?? 0) === 0;
-  } catch {
-    return false;
+    if ((row?.count ?? 0) > 0) return `the SQLite store already has ${row?.count} items`;
+    return null;
+  } catch (error) {
+    return `the SQLite file cannot be inspected (${(error as Error).message})`;
   } finally {
     try {
       db?.close();
@@ -689,21 +711,91 @@ function sqliteHasNoItems(dbPath: string): boolean {
   }
 }
 
+/** True once the SQLite path is a regular file, which ends a JSON fallback session. */
+function sqlitePathOccupied(dbPath: string): boolean {
+  try {
+    return statSync(dbPath).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Fall back to the JSON index only for a failed migration, and only while
- * holding the migration lock.
+ * JSON fallback used only while SQLite is unusable.
+ *
+ * Every mutation re-checks, under the migration lock, that the SQLite path
+ * still cannot host a database, and performs the JSON write while holding that
+ * lock. A concurrent SQLite open takes the same lock, so either it imports
+ * this write (the JSON source is read inside its transaction) or this write is
+ * refused. An acknowledged write can therefore never become invisible.
+ */
+class FallbackJsonBackend implements PersistenceBackend {
+  readonly kind = "json" as const;
+  private inner: JsonFileBackend;
+  private migrationLockPath: string;
+  private sqlitePath: string;
+  private lockOptions: FileLockOptions;
+
+  constructor(inner: JsonFileBackend, migrationLockPath: string, sqlitePath: string, lockOptions: FileLockOptions) {
+    this.inner = inner;
+    this.migrationLockPath = migrationLockPath;
+    this.sqlitePath = sqlitePath;
+    this.lockOptions = lockOptions;
+  }
+
+  get items(): Map<string, KnowledgeItem> {
+    return this.inner.items;
+  }
+
+  private guarded(action: () => Promise<void>): Promise<void> {
+    return withFileLock(
+      this.migrationLockPath,
+      async () => {
+        if (sqlitePathOccupied(this.sqlitePath)) {
+          throw new Error(
+            `Refusing to write to the JSON fallback: ${this.sqlitePath} can now host a SQLite store, so this fallback session has ended and the write could become invisible. Restart with the default SQLite backend.`
+          );
+        }
+        await action();
+      },
+      this.lockOptions
+    );
+  }
+
+  mutate(change: (items: Map<string, KnowledgeItem>) => void): Promise<void> {
+    return this.guarded(() => this.inner.mutate(change));
+  }
+
+  remove(ids: string[]): Promise<void> {
+    return this.guarded(() => this.inner.remove(ids));
+  }
+
+  sync(): void {
+    this.inner.sync();
+  }
+
+  close(): void {
+    this.inner.close();
+  }
+}
+
+/**
+ * Fall back to the JSON index only for a failed open, and only while holding
+ * the migration lock.
  *
  * The JSON -> SQLite import commits and verifies its transaction before the
  * JSON file is renamed, so a failed import always leaves vector-store.json
  * intact; the fallback keeps such a deployment working instead of refusing to
  * start. It must never lose data, so it is refused when:
- * - the SQLite database may hold items (it exists and cannot be proven empty),
+ * - the SQLite database may hold items, a newer schema, or another dimension
+ *   (see sqliteFallbackBlocker),
  * - the JSON source does not load (there is nothing intact to fall back to),
  * - the failure is lock contention: another process may be migrating right
  *   now, and writing the JSON file concurrently could interleave with the
  *   import and its rename.
- * The migration lock makes the emptiness check and the fallback open atomic
- * against a concurrent migration in another process.
+ * The migration lock makes the check and the fallback open atomic against a
+ * concurrent migration in another process, and FallbackJsonBackend keeps
+ * checking it for every later write.
  */
 function fallBackToJson(
   config: VectorStoreConfig,
@@ -712,6 +804,7 @@ function fallBackToJson(
 ): PersistenceBackend {
   const jsonPath = join(config.dataDir, JSON_FILE);
   const sqlitePath = join(config.dataDir, SQLITE_FILE);
+  const migrationLockPath = join(config.dataDir, MIGRATION_LOCK_FILE);
   const message = (error as Error).message;
   if (!existsSync(jsonPath)) throw error;
   if (message.includes("Timed out waiting for lock") || message.includes("database is locked")) throw error;
@@ -720,9 +813,15 @@ function fallBackToJson(
     // Re-check under the lock: a migration that finished while we waited has
     // either populated SQLite or renamed the JSON file, and both make a
     // fallback unsafe or pointless.
-    if (!existsSync(jsonPath) || !sqliteHasNoItems(sqlitePath)) return undefined;
+    if (!existsSync(jsonPath)) return undefined;
+    if (sqliteFallbackBlocker(sqlitePath, config.dimension) !== null) return undefined;
     try {
-      return new JsonFileBackend(config.dataDir, config.dimension, lockOptions);
+      return new FallbackJsonBackend(
+        new JsonFileBackend(config.dataDir, config.dimension, lockOptions),
+        migrationLockPath,
+        sqlitePath,
+        lockOptions
+      );
     } catch (jsonError) {
       throw new Error(
         `Unable to open vector store ${config.dataDir}: SQLite failed (${message}) and the JSON fallback failed (${(jsonError as Error).message})`,
@@ -733,7 +832,7 @@ function fallBackToJson(
 
   let fallback: PersistenceBackend | undefined;
   try {
-    fallback = withFileLockSync(join(config.dataDir, MIGRATION_LOCK_FILE), decide, lockOptions);
+    fallback = withFileLockSync(migrationLockPath, decide, lockOptions);
   } catch (lockError) {
     if (lockError === error || (lockError as Error).message?.startsWith("Unable to open vector store")) throw lockError;
     // Waiting for the lock failed: another process may still be migrating.
