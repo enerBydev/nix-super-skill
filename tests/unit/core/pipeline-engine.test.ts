@@ -134,7 +134,29 @@ describe("PipelineEngine", () => {
     expect(result.metadata).toMatchObject({ dryRun: true });
     expect(execute).not.toHaveBeenCalled();
     if (result.success) {
+      expect(result.data.dryRun).toBe(true);
+      expect(result.data.steps[0].dryRun).toBe(true);
       expect(result.data.steps[0].output).toEqual({ params: { value: "planned" } });
+    }
+  });
+
+  it("marks dry-run steps that cannot be planned without executing them", async () => {
+    (engine as any).pipelines.set("dry-run-unplannable", {
+      name: "dry-run-unplannable",
+      description: "Dry run with a step output reference",
+      version: "1.0.0",
+      params: {},
+      steps: [{ id: "second", tool: "test.tool", params: { value: "{{first.echoed}}" }, dependsOn: ["first"] }],
+      outputs: {},
+    });
+    const tool = (engine as any).tools.get("test.tool");
+    const execute = vi.spyOn(tool, "execute");
+    const result = await engine.run({ pipeline: "dry-run-unplannable", params: {}, dryRun: true });
+    expect(result.success).toBe(true);
+    expect(execute).not.toHaveBeenCalled();
+    if (result.success) {
+      expect(result.data.steps[0]).toMatchObject({ id: "second", success: false, dryRun: true });
+      expect(result.data.steps[0].error).toContain("Step output not available");
     }
   });
 

@@ -37,6 +37,17 @@ function run(command, args, options = {}) {
   };
 }
 
+/**
+ * Remove a temporary directory left behind by a host process. Spawned servers
+ * may still be shutting down and can create files (SQLite WAL/SHM, logs) while
+ * the directory is being deleted, which surfaces as ENOTEMPTY. Node's rm only
+ * retries ENOTEMPTY/EBUSY/EPERM when maxRetries is set, so pass it explicitly
+ * instead of failing the whole matrix on a cleanup race.
+ */
+async function removeDir(path) {
+  await rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+}
+
 function commandExists(command) {
   const result = spawnSync(command, ["--version"], { stdio: "ignore", timeout: 10_000 });
   return !(result.error && result.error.code === "ENOENT");
@@ -109,15 +120,23 @@ async function checkGenericMcp() {
           name: "nix.devenv.generate",
           arguments: { projectDir, language: "rust" },
         });
-        const artifact = await readFile(join(projectDir, "devenv.yaml"), "utf8");
-        if (!artifact.includes("version: 1") || !artifact.includes("languages:")) {
-          throw new Error("generated devenv.yaml is missing expected content");
+        if (generated.isError) throw new Error(`nix.devenv.generate failed: ${textOf(generated)}`);
+        // devenv 2.x reads only `packages` from YAML; languages, services and
+        // env are Nix options written to devenv.nix. Assert each artifact where
+        // the generator actually puts its content.
+        const yamlArtifact = await readFile(join(projectDir, "devenv.yaml"), "utf8");
+        const nixArtifact = await readFile(join(projectDir, "devenv.nix"), "utf8");
+        if (!yamlArtifact.includes("version: 1")) {
+          throw new Error(`generated devenv.yaml is missing the version marker: ${JSON.stringify(yamlArtifact)}`);
         }
-        report(host, "tools", "PASS", "nix.devenv.generate wrote devenv.yaml and the artifact was read back");
+        if (!nixArtifact.includes("languages.rust.enable = true")) {
+          throw new Error("generated devenv.nix is missing the rust language option");
+        }
+        report(host, "tools", "PASS", "nix.devenv.generate wrote devenv.yaml and devenv.nix and both artifacts were read back");
       } catch (error) {
         report(host, "tools", "FAIL", error instanceof Error ? error.message : String(error));
       } finally {
-        await rm(projectDir, { recursive: true, force: true });
+        await removeDir(projectDir);
       }
 
       const pipelines = await client.callTool({ name: "nix.pipeline.list", arguments: {} });
@@ -129,10 +148,10 @@ async function checkGenericMcp() {
       report(host, "tools", "FAIL", error instanceof Error ? error.message : String(error));
     } finally {
       await client.close().catch(() => {});
-      await rm(dataDir, { recursive: true, force: true });
+      await removeDir(dataDir);
     }
   } else {
-    await rm(dataDir, { recursive: true, force: true });
+    await removeDir(dataDir);
   }
 }
 
@@ -185,7 +204,7 @@ async function checkOpenCode() {
     const line = listed.stdout.split("\n").find((entry) => entry.includes("nix-super-skill"));
     report(host, "MCP status", "INFO", `opencode mcp list: ${line?.trim() || "server not listed"} (non-authoritative)`);
   } finally {
-    await rm(projectDir, { recursive: true, force: true });
+    await removeDir(projectDir);
   }
 }
 
@@ -337,7 +356,7 @@ async function checkCodex() {
     }
     await checkCodexAppServer(codexHome);
   } finally {
-    await rm(codexHome, { recursive: true, force: true });
+    await removeDir(codexHome);
   }
 }
 
@@ -380,7 +399,7 @@ async function checkClaudeCode() {
     const line = listed.stdout.split("\n").find((entry) => entry.includes("nix-super-skill"));
     report(host, "MCP", "INFO", `claude mcp list: ${line?.trim() || "server not listed"} (health check needs a trusted directory)`);
   } finally {
-    await rm(base, { recursive: true, force: true });
+    await removeDir(base);
   }
 }
 

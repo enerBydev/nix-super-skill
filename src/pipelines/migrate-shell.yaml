@@ -20,14 +20,14 @@ steps:
   - id: "analyze_shell"
     tool: "nix.eval"
     params:
-      expression: "builtins.fromJSON (builtins.toJSON (import {{shellPath}}))"
+      expression: 'builtins.fromJSON (builtins.toJSON (import {{#nix-path shellPath}}))'
       strict: false
     description: "Analyze shell.nix to extract dependencies"
 
   - id: "init_flake"
     tool: "nix.flake.init"
     params:
-      template: "{{#if template}}{{template}}{{else}}github:nix-super-skill/templates#migrated-project{{/if}}"
+      template: "{{#if template}}{{template}}{{else}}migrated-project{{/if}}"
       targetDir: "{{targetDir}}"
     description: "Initialize new flake with migration template"
 

@@ -21,7 +21,7 @@ steps:
   - id: "generate_ci"
     tool: "nix.eval"
     params:
-      expression: "builtins.toJSON { projectName = \"{{projectName}}\"; language = \"{{language}}\"; systems = {{#json systems}}; }"
+      expression: 'builtins.toJSON { projectName = {{#nix projectName}}; language = {{#nix language}}; systems = {{#nix systems}}; }'
     description: "Generate CI configuration data"
 
 outputs:

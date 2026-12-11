@@ -5,12 +5,20 @@
 // traversal. Raw Cypher is intentionally not emulated; callers use typed methods.
 // The legacy query() entry point is deprecated and throws instead of returning [].
 
-import { mkdirSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { GraphQueryUnsupportedError } from "./errors.js";
+import { withFileLockSync } from "./file-lock.js";
 import { getLogger } from "./logger.js";
+import { enableWal } from "./sqlite.js";
 import { withSpan } from "./tracing.js";
+
+// Serializes first-open initialization across processes, like the vector
+// store's migration lock. Kept separate from vector-store.migration.lock so a
+// process that opens both stores on one directory cannot deadlock on itself.
+const INIT_LOCK_FILE = "graph.migration.lock";
+const BUSY_TIMEOUT_MS = 5000;
 
 const logger = getLogger();
 const identifier = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -19,6 +27,12 @@ export const MAX_GRAPH_DEPTH = 4;
 
 export interface GraphDBConfig {
   dataDir: string;
+  /**
+   * Allow opening a zero-byte graph.sqlite as a brand-new database. A zero-byte
+   * file is normally crash or copy residue and SQLite would silently
+   * initialize it empty, so it is rejected by default.
+   */
+  allowEmptyDatabase?: boolean;
 }
 
 export interface GraphNode {
@@ -62,18 +76,50 @@ export class GraphDB {
   constructor(config: GraphDBConfig) {
     try {
       mkdirSync(config.dataDir, { recursive: true });
-      this.db = new DatabaseSync(join(config.dataDir, "graph.sqlite"));
-      this.db.exec("PRAGMA journal_mode = WAL");
-      this.db.exec("PRAGMA foreign_keys = ON");
-      this.db.exec("PRAGMA busy_timeout = 5000");
-      this.migrate();
-      const health = this.db.prepare("SELECT 1 AS ok").get() as { ok?: number } | undefined;
-      this.initialized = health?.ok === 1;
-      if (!this.initialized) logger.warn("Graph DB health check failed");
+      // Serialize first-open initialization across processes. Without this,
+      // several processes opening a brand-new graph at once race on
+      // `journal_mode = WAL` and the schema DDL, and lose with
+      // "database is locked" even though busy_timeout is set: SQLite does not
+      // invoke the busy handler while changing the journal mode, and a
+      // concurrent DDL transaction can outlast the timeout.
+      withFileLockSync(join(config.dataDir, INIT_LOCK_FILE), () => {
+        this.open(config);
+      });
     } catch (error) {
       logger.error({ error }, "Graph DB initialization failed");
       this.close();
     }
+  }
+
+  private open(config: GraphDBConfig): void {
+    const dbPath = join(config.dataDir, "graph.sqlite");
+    // SQLite treats a zero-byte file as a brand-new database and initializes
+    // it empty, which silently discards whatever the user believes is stored
+    // there (a crashed process can leave a zero-byte main file while the WAL
+    // still holds committed data). Refuse it unless explicitly allowed.
+    if (!config.allowEmptyDatabase) {
+      let size: number;
+      try {
+        size = statSync(dbPath).size;
+      } catch {
+        size = -1; // No database yet: a fresh graph is legitimate.
+      }
+      if (size === 0) {
+        throw new Error(
+          `Refusing to initialize ${dbPath}: the file exists but is empty (0 bytes). ` +
+            `Delete it to start a fresh graph, or set allowEmptyDatabase to confirm.`
+        );
+      }
+    }
+    this.db = new DatabaseSync(dbPath);
+    // busy_timeout first: WAL switching and the migration both take locks.
+    this.db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+    enableWal(this.db, BUSY_TIMEOUT_MS);
+    this.db.exec("PRAGMA foreign_keys = ON");
+    this.migrate();
+    const health = this.db.prepare("SELECT 1 AS ok").get() as { ok?: number } | undefined;
+    this.initialized = health?.ok === 1;
+    if (!this.initialized) logger.warn("Graph DB health check failed");
   }
 
   isAvailable(): boolean {

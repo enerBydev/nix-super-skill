@@ -2,12 +2,13 @@
 
 import { spawn, SpawnOptions } from "child_process";
 import { mkdir } from "fs/promises";
+import { existsSync } from "fs";
 import { resolve } from "path";
 import { NixConfig, NixEvalOptions, NixBuildOptions, NixSearchOptions, NixOptionOptions, ToolResult, successResult, errorResult } from "./types.js";
 import { NixError, NixTimeoutError, NixNotFoundError } from "./errors.js";
 import { withSpan } from "./tracing.js";
 import { toolDuration } from "./metrics.js";
-import { getLogger } from "./logger.js";
+import { getLogger, truncateForLog } from "./logger.js";
 
 const logger = getLogger();
 
@@ -138,10 +139,15 @@ export class NixExecutor {
   }
 
   private toErrorResult(error: unknown): ToolResult {
-    if (!(error instanceof NixError)) return errorResult(redact(String(error)) ?? "Unknown error");
-    const truncate = (value?: string): string | undefined => redact(value)?.slice(0, 64 * 1024);
-    const stderr = redact(error.stderr)?.trim();
-    return errorResult(stderr ? `${error.message}\n${stderr}` : error.message, {
+    const metadataCap = 4096;
+    const messageCap = 1024;
+    if (!(error instanceof NixError)) {
+      return errorResult(truncateForLog(redact(String(error)), metadataCap) ?? "Unknown error");
+    }
+    const truncate = (value?: string): string | undefined => truncateForLog(redact(value), metadataCap);
+    const stderr = truncateForLog(redact(error.stderr)?.trim(), messageCap);
+    const message = truncateForLog(redact(error.message), messageCap) ?? "Nix command failed";
+    return errorResult(stderr ? `${message}\n${stderr}` : message, {
       code: error.code,
       exitCode: error.exitCode,
       stdout: truncate(error.stdout),
@@ -169,13 +175,15 @@ export class NixExecutor {
   }
 
   private errorForLog(error: unknown): unknown {
-    if (!(error instanceof NixError)) return redact(String(error));
+    if (!(error instanceof NixError)) return truncateForLog(redact(String(error)));
+    // Never log the full child output: a single runaway command can produce
+    // megabytes of stdout/stderr, and that would flood the log channel.
     return {
       name: error.name,
       code: error.code,
-      message: redact(error.message),
-      stdout: redact(error.stdout),
-      stderr: redact(error.stderr),
+      message: truncateForLog(redact(error.message)),
+      stdout: truncateForLog(redact(error.stdout)),
+      stderr: truncateForLog(redact(error.stderr)),
       exitCode: error.exitCode,
     };
   }
@@ -203,7 +211,7 @@ export class NixExecutor {
         return errorResult("Exactly one of expression or file must be provided");
       }
 
-      const args = ["--extra-experimental-features", "nix-command", "eval"];
+      const args = ["--extra-experimental-features", "nix-command", "eval", "--no-write-lock-file"];
       if (options.json !== false) args.push("--json");
       if (options.strict === false) args.push("--impure");
       if (hasExpression) {
@@ -229,14 +237,18 @@ export class NixExecutor {
 
   async build(options: NixBuildOptions): Promise<ToolResult> {
     return withSpan("nix.build", async (_span) => {
-      const args = ["build", "--json", "--extra-experimental-features", "nix-command"];
+      const args = ["build", "--extra-experimental-features", "nix-command"];
 
-      if (options.noLink) args.push("--no-link");
+      // The server has no user-facing cwd, so a `result` symlink would only
+      // pollute the process working directory. Always build without a link and
+      // return the store paths instead.
+      args.push("--no-link");
       if (options.printOutPaths) args.push("--print-out-paths");
+      else args.push("--json");
 
       const installable = options.path.startsWith("path:")
         ? options.path
-        : options.path.startsWith(".") || options.path.startsWith("/")
+        : options.path.startsWith(".") || options.path.startsWith("/") || existsSync(options.path)
           ? `path:${resolve(options.path)}`
           : options.path;
       if (options.outputs?.length) {
@@ -249,6 +261,9 @@ export class NixExecutor {
 
       try {
         const { stdout } = await this.runCommand(args);
+        if (options.printOutPaths) {
+          return successResult(stdout.split("\n").map((line) => line.trim()).filter(Boolean));
+        }
         const data = JSON.parse(stdout);
         return successResult(data);
       } catch (error) {
@@ -296,7 +311,7 @@ export class NixExecutor {
   async option(options: NixOptionOptions): Promise<ToolResult> {
     return withSpan("nix.option", async (_span) => {
       if (options.showType || options.showDescription || options.showDefault || options.showExample) {
-        return errorResult("nixos-option does not support selective display flags; omit them for full option details");
+        return errorResult("nixos-option always prints type, description, default and example together; selective display flags are not supported (set them to false)");
       }
       const args = [options.pattern];
 
@@ -305,6 +320,12 @@ export class NixExecutor {
         return successResult(stdout.trim());
       } catch (error) {
         logger.error({ error: this.errorForLog(error), command: this.commandName(args) }, "nix option failed");
+        if (error instanceof NixNotFoundError) {
+          return errorResult(
+            `${error.message}; install it with: nix profile install nixpkgs#nixos-option`,
+            { code: error.code, pattern: options.pattern }
+          );
+        }
         return this.toErrorResult(error);
       }
     });
@@ -330,7 +351,7 @@ export class NixExecutor {
 
   async flakeShow(flake: string): Promise<ToolResult> {
     return withSpan("nix.flake.show", async (_span) => {
-      const args = ["--extra-experimental-features", "nix-command flakes", "flake", "show", "--json", flake];
+      const args = ["--extra-experimental-features", "nix-command flakes", "flake", "show", "--json", "--no-write-lock-file", flake];
       try {
         const { stdout } = await this.runCommand(args);
         const data = JSON.parse(stdout);
@@ -344,7 +365,7 @@ export class NixExecutor {
 
   async flakeCheck(flake: string, allSystems = true): Promise<ToolResult> {
     return withSpan("nix.flake.check", async (_span) => {
-      const args = ["--extra-experimental-features", "nix-command flakes", "flake", "check"];
+      const args = ["--extra-experimental-features", "nix-command flakes", "flake", "check", "--no-write-lock-file"];
       if (allSystems) args.push("--all-systems");
       args.push(flake);
 

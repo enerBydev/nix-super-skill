@@ -12,12 +12,12 @@ export function createNixOptionTool(executor: NixExecutor): Tool {
     parameters: {
       type: "object",
       properties: {
-        pattern: { type: "string", description: "Option pattern to search (e.g., services.postgresql.*)" },
-        exact: { type: "boolean", default: false, description: "Exact match only" },
-        showType: { type: "boolean", default: true, description: "Show option type" },
-        showDescription: { type: "boolean", default: true, description: "Show description" },
-        showDefault: { type: "boolean", default: true, description: "Show default value" },
-        showExample: { type: "boolean", default: true, description: "Show example value" },
+        pattern: { type: "string", description: "Option path to look up (e.g., services.postgresql.enable)" },
+        exact: { type: "boolean", default: false, description: "Accepted for compatibility; nixos-option always resolves one exact option path" },
+        showType: { type: "boolean", default: false, description: "Not supported: nixos-option always prints full details" },
+        showDescription: { type: "boolean", default: false, description: "Not supported: nixos-option always prints full details" },
+        showDefault: { type: "boolean", default: false, description: "Not supported: nixos-option always prints full details" },
+        showExample: { type: "boolean", default: false, description: "Not supported: nixos-option always prints full details" },
       },
       required: ["pattern"],
       additionalProperties: false,

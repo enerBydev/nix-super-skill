@@ -1,0 +1,94 @@
+# Tool contracts and limitations
+
+This page records the current behavior of the Nix tool surface and its
+deliberately documented limitations. Each tool either works on its default path
+or fails with a clear error; the limits below are what still depends on the host.
+
+## Flake templates (`nix.flake.init`, `nix.flake.template`)
+
+- Templates ship with the package: `scripts/copy-assets.mjs` copies
+  `src/skills/nix-flakes/templates` into
+  `dist/skills/nix-flakes/templates`, and `nix.flake.template create` copies
+  `dist/skills/nix-flakes/templates/<name>/` into `targetDir`. No network and no
+  template registry URL is involved.
+- `nix.flake.init` copies a packaged template name the same way and only shells
+  out to `nix flake init -t <template>` for real flake references (a local
+  `path:` template included). The `new-project` and `migrate-shell` pipelines
+  now default to packaged template names (`rust-app`, ..., `migrated-project`).
+- Templates carry the `flake.nix` skeleton only (plus `devenv.nix` for
+  `rust-app` and `migrated-project`); project-specific files such as
+  `Cargo.toml` or `pkgs/<name>/default.nix` are still referenced by the template
+  flake and must be created by the user (or by `nix.devenv.generate`).
+- `overwrite` remains unsupported: both tools refuse a non-empty target
+  directory with an explicit error instead of passing `--force`.
+
+## `nix.nixos.module.gen`
+
+- Generates a single attribute set (`{ options = ...; config = ...; meta = ...; }`)
+  that parses with `nix-instantiate --parse`; `enableOption: false` emits no
+  `mkIf` on an undefined `enable`.
+- Attribute names are emitted as quoted Nix attribute names when needed
+  (`"my-service"`), and the package option defaults to `pkgs.<moduleName>` only
+  when the name is a valid Nix identifier.
+
+## `nix.option`
+
+- The selective-display flags default to `false`. Only explicit `true` values
+  are rejected, because the standalone `nixos-option` executable always prints
+  type, description, default and example together and has no flags to hide
+  them.
+- `nixos-option` is a separate binary (`nixpkgs#nixos-option`) that is not part
+  of Nix. Without it on `PATH` the tool fails with
+  `Nix binary not found: nixos-option; install it with: nix profile install nixpkgs#nixos-option`.
+- `exact` is accepted for schema compatibility but has no effect: the
+  executable resolves one exact option path, so wildcard patterns are not
+  supported.
+
+## `nix.search`
+
+- `packages` works through `nix search --json nixpkgs <query>`.
+- `options` and `modules` need a nixpkgs checkout to evaluate, so the tool
+  schema advertises only `packages` and the executor rejects other types with
+  `Unsupported search type: <type>`. `nix.option` / `nix.nixos.option` cover
+  option lookups.
+
+## `nix.build`
+
+- `printOutPaths` runs `nix build --print-out-paths` without `--json` and
+  returns the store paths as a string array, so it no longer fails JSON
+  parsing.
+- Builds always pass `--no-link`: the server has no user-facing working
+  directory, so a `result` symlink would only pollute the process cwd. The
+  `noLink` parameter is accepted for compatibility and is always implied.
+- Local paths (`.`, `/`, or an existing path) are resolved to `path:` URLs;
+  `outputs` use flake installable syntax (`installable^output`).
+
+## devenv tools
+
+- `nix.devenv.generate` writes `devenv.yaml` (`version: 1` only) and a matching
+  `devenv.nix`. devenv 2.x refuses to run without `devenv.nix`, and only
+  `packages` from `devenv.yaml` is applied: `languages`, `env` and `services`
+  are Nix options, so the generator emits language enables
+  (`languages.python.enable`), packages (`pkgs.python312Packages.poetry`),
+  services (`services.postgres.enable`) and environment variables there.
+  Verified against devenv 2.4 (`devenv shell`, `devenv eval`).
+- `nix.devenv.export` no longer calls the non-existent `devenv export`
+  subcommand. It generates CI files locally (no devenv binary): `github-actions`
+  (default) and `gitlab-ci`. Devenv 2.x has no Docker Compose export, so
+  `docker-compose` is rejected with an explicit error pointing to
+  `nix.devenv.up` / `devenv processes`. The generated workflows are starting
+  points (`devenv test`), not full service orchestration.
+- `nix.devenv.up` forwards selected processes positionally
+  (`devenv up postgres redis`); devenv 2.x has no `--service` flag.
+- `nix.devenv.up`, `nix.devenv.shell` and `nix.devenv.export` reject a project
+  without `devenv.nix` with an explicit error instead of a raw devenv failure.
+- The devenv tools still require the `devenv` binary (except export) and a
+  project that evaluates; the package does not bundle devenv.
+
+## `ci-pipeline`
+
+- The pipeline builds the Nix expression with a Nix list
+  (`systems = [ "x86_64-linux" "aarch64-linux" ];`) through a new
+  `{{#nixList}}` interpolation instead of `{{#json}}`, which emitted JSON
+  commas. `{{#json}}` remains for JSON documents (for example `update-flake`
+  inputs) and is unchanged.

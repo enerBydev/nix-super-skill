@@ -12,7 +12,7 @@ Start devenv processes using process-compose.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| projectDir | string | Yes | Project directory containing devenv.yaml |
+| projectDir | string | Yes | Project directory containing devenv.yaml and devenv.nix |
 | detached | boolean | No | Run in background |
 | services | array | No | Specific services to start (default: all) |
 
@@ -50,4 +50,4 @@ Start devenv processes using process-compose.
 
 - /nix:devenv:shell - Enter devenv shell
 - /nix:devenv:generate - Generate devenv.yaml
-- /nix:devenv:export - Export to Docker/CI
+- /nix:devenv:export - Export CI configuration

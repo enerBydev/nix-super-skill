@@ -4,6 +4,8 @@ User-facing documentation for Nix Super Skill.
 
 ## Guides
 
+- [Tool contracts and limitations](./tool-contracts.md)
+- [MCP protocol conformance](./mcp-protocol.md)
 - [Knowledge index artifacts](./knowledge-index.md)
 - [Host support and execution matrix](./host-support.md)
 - [Vector store scale limits](./vector-store-scale.md)

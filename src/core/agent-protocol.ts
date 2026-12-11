@@ -2,7 +2,8 @@
 
 import { Ajv, ValidateFunction } from "ajv";
 import { Tool, ToolResult, errorResult } from "./types.js";
-import { getLogger } from "./logger.js";
+import { getLogger, summarizeErrorForLog } from "./logger.js";
+import { ToolAnnotations, toolAnnotations } from "./tool-safety.js";
 
 const logger = getLogger();
 
@@ -15,6 +16,7 @@ export interface MCPTool {
     required: string[];
     additionalProperties: boolean;
   };
+  annotations?: ToolAnnotations;
 }
 
 export interface MCPResource {
@@ -36,14 +38,29 @@ export interface MCPPrompt {
   }>;
 }
 
+// Tool arguments are validated by AJV, which is happy to chew through very
+// large documents. Cap them so a multi-megabyte payload cannot wedge the server.
+export const DEFAULT_MAX_ARGUMENT_BYTES = 4 * 1024 * 1024;
+
+function measureArgumentBytes(args: Record<string, unknown>): number {
+  try {
+    return Buffer.byteLength(JSON.stringify(args) ?? "");
+  } catch {
+    // Circular structures cannot be serialized; let AJV reject them.
+    return 0;
+  }
+}
+
 export class AgentProtocol {
   private tools: Map<string, Tool> = new Map();
   private validators: Map<string, ValidateFunction> = new Map();
   private ajv = new Ajv({ allErrors: true, strict: false, useDefaults: true });
   private resources: Map<string, MCPResource> = new Map();
   private prompts: Map<string, MCPPrompt> = new Map();
+  private maxArgumentBytes: number;
 
-  constructor(tools: Tool[] = []) {
+  constructor(tools: Tool[] = [], options: { maxArgumentBytes?: number } = {}) {
+    this.maxArgumentBytes = options.maxArgumentBytes ?? DEFAULT_MAX_ARGUMENT_BYTES;
     for (const tool of tools) {
       this.registerTool(tool);
     }
@@ -68,6 +85,7 @@ export class AgentProtocol {
       name: tool.name,
       description: tool.description,
       inputSchema: tool.parameters,
+      annotations: toolAnnotations(tool.name),
     }));
   }
 
@@ -77,12 +95,25 @@ export class AgentProtocol {
       return errorResult(`Tool not found: ${name}`);
     }
 
+    const argumentBytes = measureArgumentBytes(args);
+    if (argumentBytes > this.maxArgumentBytes) {
+      return errorResult(
+        `Invalid arguments for ${name}: arguments are ${argumentBytes} bytes, exceeding the ${this.maxArgumentBytes} byte limit`,
+        { code: "INVALID_ARGUMENTS", reason: "SIZE_LIMIT", sizeBytes: argumentBytes, maxBytes: this.maxArgumentBytes }
+      );
+    }
+
     const validate = this.validators.get(name);
     if (validate && !validate(args)) {
-      const issues = validate.errors ?? [];
-      const details = issues.map((issue) => `${issue.instancePath || "/"} ${issue.message}`).join("; ");
+      const issues = (validate.errors ?? []).map((issue) => ({
+        path: issue.instancePath || "/",
+        keyword: issue.keyword,
+        message: issue.message ?? "is invalid",
+      }));
+      const details = issues.map((issue) => `${issue.path} ${issue.message}`).join("; ");
       return errorResult(`Invalid arguments for ${name}: ${details}`, {
         code: "INVALID_ARGUMENTS",
+        reason: "SCHEMA",
         issues,
       });
     }
@@ -93,7 +124,7 @@ export class AgentProtocol {
       logger.debug({ tool: name, success: result.success }, "Tool completed");
       return result;
     } catch (error) {
-      logger.error({ tool: name, error }, "Tool failed");
+      logger.error({ tool: name, error: summarizeErrorForLog(error) }, "Tool failed");
       return errorResult(String(error));
     }
   }

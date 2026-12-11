@@ -23,10 +23,17 @@ const FRAMEWORK_CONFIG: Record<string, { languages: string[]; packages: string[]
   gin: { languages: ["go"], packages: ["gopls"] },
 };
 
+// devenv services are Nix options in devenv.nix; the YAML keys are just the
+// requested names from the tool contract.
+const DEVENV_SERVICES: Record<string, string> = {
+  postgresql: "postgres",
+  redis: "redis",
+};
+
 export function createDevenvGenerateTool(): Tool {
   return {
     name: "nix.devenv.generate",
-    description: "Generate a devenv.yaml configuration from specification",
+    description: "Generate coherent devenv.yaml and devenv.nix configuration from a specification",
     parameters: {
       type: "object",
       properties: {
@@ -49,7 +56,7 @@ export function createDevenvGenerateTool(): Tool {
         }
 
         const services = options.services ?? ["postgresql", "redis"];
-        const packages = new Set(services);
+        const packages = new Set<string>();
         if (options.language === "python") packages.add("python312Packages.poetry");
         for (const pkg of framework?.packages ?? []) packages.add(pkg);
 
@@ -60,25 +67,81 @@ export function createDevenvGenerateTool(): Tool {
         if (services.includes("postgresql")) {
           env["DATABASE_URL"] = `postgresql://postgres@localhost:5432/${projectName}`;
         }
-        if (services.includes("redis")) env["REDIS_URL"] = "redis://localhost:6379";
+        if (services.includes("redis")) {
+          env["REDIS_URL"] = "redis://localhost:6379";
+        }
 
-        const content = stringify({
-          version: 1,
-          languages: { [options.language]: language },
+        // devenv 2.x applies only `packages` from devenv.yaml; languages, env
+        // and services are Nix options, so everything but the version marker
+        // lives in devenv.nix.
+        const yamlContent = stringify({ version: 1 });
+        const nixContent = generateDevenvNix({
+          projectName,
+          language: options.language,
+          languageVersion: language["version"],
           packages: Array.from(packages),
-          services: Object.fromEntries(services.map((service) => [service, {}])),
+          services,
           env,
         });
         const devenvPath = join(projectDir, "devenv.yaml");
+        const nixPath = join(projectDir, "devenv.nix");
 
         await mkdir(projectDir, { recursive: true });
-        await writeFile(devenvPath, content);
+        await writeFile(devenvPath, yamlContent);
+        await writeFile(nixPath, nixContent);
 
         return {
           success: true,
-          data: { path: devenvPath, content },
+          data: { path: devenvPath, content: yamlContent, nixPath, nixContent },
         };
       });
     },
   };
+}
+
+function nixString(value: string): string {
+  return JSON.stringify(value);
+}
+
+export interface DevenvNixOptions {
+  projectName: string;
+  language: string;
+  languageVersion?: string;
+  packages: string[];
+  services: string[];
+  env: Record<string, string>;
+}
+
+export function generateDevenvNix(options: DevenvNixOptions): string {
+  const { projectName, language, languageVersion, packages, services, env } = options;
+  const sections: string[] = [];
+
+  if (language !== "generic") {
+    const version = languageVersion ? ` ${languageVersion}` : "";
+    sections.push(`  # ${language}${version}\n  languages.${language}.enable = true;`);
+  }
+  if (packages.length > 0) {
+    sections.push(`  packages = [ ${packages.map((pkg) => `pkgs.${pkg}`).join(" ")} ];`);
+  }
+  for (const service of services) {
+    sections.push(`  services.${DEVENV_SERVICES[service] ?? service}.enable = true;`);
+  }
+  if (Object.keys(env).length > 0) {
+    const envLines = Object.entries(env)
+      .map(([name, value]) => `    ${name} = ${nixString(value)};`)
+      .join("\n");
+    sections.push(`  env = {\n${envLines}\n  };`);
+  }
+
+  const shellMessage = `devenv shell for ${projectName}`.replace(/\$\{/g, "''${");
+  sections.push(`  enterShell = ''
+    echo "${shellMessage}"
+  '';`);
+
+  return `{ pkgs, ... }:
+
+{
+${sections.join("\n\n")}
+}
+`;
 }

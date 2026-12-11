@@ -1,8 +1,10 @@
 # Vector Store Scale Limits and Migration Decision
 
 Status: decision record for [issue #79](https://github.com/enerBydev/nix-super-skill/issues/79).
-The SQLite backend is now implemented and selectable; the JSON backend remains
-the default.
+**Decision (2026-12-10): SQLite is the default vector backend for the next
+release.** JSON stays fully supported as an explicit opt-out. The measurements
+and reasoning are below; see [Default backend decision](#default-backend-decision)
+for the summary.
 
 ## Context
 
@@ -10,8 +12,11 @@ the default.
 persists the index as one file. Search is a brute-force cosine scan in JavaScript.
 The historical JSON backend writes the whole index to `vector-store.json`: every
 mutation takes a cross-process file lock (`src/core/file-lock.ts`), reloads the file
-inside the lock, and rewrites it with an atomic rename. Both load time and write cost
-grow with the full index size.
+inside the lock, and rewrites it with an atomic rename. Stale-lock recovery is
+ownership-safe: takeover is serialized by a `.claim` file and the lock's
+identity (inode/size/mtime/token) is re-checked immediately before it is
+unlinked, so a waiter can never delete a lock that was recreated after
+inspection. Both load time and write cost grow with the full index size.
 
 The SQLite backend stores the index in `vector-store.sqlite` using the `node:sqlite`
 runtime already used by the graph backend (`src/core/graph-db.ts`). Each item is a
@@ -24,19 +29,74 @@ memory and scans them in JS, so the two backends return identical results.
 
 `knowledgeGraph.vectorBackend` (or `NIX_SUPER_SKILL_VECTOR_BACKEND`, or
 `VectorStoreConfig.backend` for direct callers) accepts `"json"` or `"sqlite"`.
-The default is `"json"` so existing deployments keep their current behavior and
-file. Selecting `"sqlite"`:
+The default is `"sqlite"` (`DEFAULT_VECTOR_BACKEND` in
+`src/core/vector-store.ts`); set it to `"json"` to keep the single
+`vector-store.json` file. Selecting `"sqlite"`:
 
 - creates `vector-store.sqlite` in `knowledgeGraph.dataDir`;
-- imports an existing `vector-store.json` on first open, in one transaction, and
-  renames the JSON file to `vector-store.json.migrated` afterwards (kept for
-  rollback; delete it to reclaim space);
+- imports an existing `vector-store.json` on first open under a dedicated
+  cross-process lock (`vector-store.migration.lock`), in one `BEGIN IMMEDIATE`
+  transaction whose row count and per-item content hashes are verified against
+  the JSON source before commit; the JSON file is renamed to
+  `vector-store.json.migrated` only after that verified commit. Concurrent
+  openers wait for the lock and then find the index already imported, so no
+  opener can fail with a `UNIQUE` constraint violation or leave a partial index;
 - refuses to start, with an explicit error, on a corrupt JSON file, an
   incompatible JSON version or dimension, a non-finite stored embedding, a
-  corrupt SQLite file, a different stored dimension, or a newer schema version.
+  corrupt SQLite file, a different stored dimension, or a newer schema version;
+- refuses to start when `vector-store.sqlite` exists but is zero bytes, instead
+  of letting SQLite silently reinitialize it empty (which would discard data
+  that may still live in a `-wal` file). Delete the file to start fresh, or set
+  `VectorStoreConfig.allowEmptyDatabase` to confirm. `GraphDB` applies the same
+  zero-byte guard to `graph.sqlite` (`GraphDBConfig.allowEmptyDatabase`).
 
 If the SQLite store already has items, an existing JSON file is ignored with a
 warning: SQLite is authoritative once it is populated.
+
+### Safe fallback to JSON
+
+Because SQLite is now the default, a failed SQLite open does not by itself
+refuse to start. `VectorStore` falls back to the JSON index only when all of
+these hold:
+
+- an intact `vector-store.json` exists;
+- the SQLite file is absent, or is a non-empty regular file whose `items` table
+  is provably empty (read-only probe). A zero-byte file is never assumed empty,
+  because committed data may live in a sibling `-wal`, so it keeps the strict
+  error even when a JSON index exists;
+- the failure is not lock contention (another process may be migrating).
+
+The decision is re-checked while holding the migration lock, so it cannot race
+a concurrent import, and the fallback is logged as a warning. When the SQLite
+database exists and may hold items, or cannot be inspected, the original error
+is raised instead: silently preferring JSON would hide data that lives only in
+SQLite. The zero-byte and corrupt-database guards keep their strict behavior
+when there is no JSON index to fall back to.
+
+### Migration and rollback
+
+The first open with the SQLite backend imports `vector-store.json` and renames
+it to `vector-store.json.migrated`. **Rollback is not lossless.** The migrated
+file is a snapshot of the index at migration time, not a live mirror: anything
+written after the migration lives only in SQLite and is not in that snapshot.
+When the SQLite store started empty (there was no JSON index), no `.migrated`
+file exists at all, so there is nothing to restore.
+
+To go back to the JSON backend:
+
+1. Stop every process using the data directory.
+2. **Back up (copy, do not delete)** `vector-store.sqlite`,
+   `vector-store.sqlite-wal`, and `vector-store.sqlite-shm`. The WAL may hold
+   committed writes that were not checkpointed yet.
+3. **Verify `vector-store.json.migrated` exists.** If it does not, stop: there
+   is no snapshot to restore. Keep using SQLite, or export the current index
+   from SQLite first.
+4. Move the SQLite files aside (keep the backup from step 2).
+5. Rename `vector-store.json.migrated` back to `vector-store.json`.
+6. Set `knowledgeGraph.vectorBackend: "json"` (or
+   `NIX_SUPER_SKILL_VECTOR_BACKEND=json`) before starting again.
+7. Writes made after the migration are not restored. If they matter, re-apply
+   or re-mine them; the step-2 backup is the only copy left.
 
 ## Benchmark
 
@@ -102,30 +162,89 @@ Reading the tables:
 - The one-time JSON import costs 1-3 s at these sizes; it happens once per
   deployment and the JSON file is preserved afterwards.
 - The original 50k JSON figures (24 s upsert, 2.1 GB RSS) were the trigger for
-  this work; a 50k SQLite run was not repeated in this bounded measurement.
+  this work. A 50k SQLite run on the decision branch measured 30.6 ms per
+  upsert, 173.6 ms search p50, 2.4 s warm load, and 1.39 GB peak RSS (the
+  one-time import of the 354 MB JSON took 17.6 s).
+
+### Re-measured for this decision (10,000 items, Node v24.22.3)
+
+Three runs per backend through the same benchmark script; ranges, not single
+samples:
+
+| backend | load | search p50 | single upsert | 100-item upsert |
+| --- | ---: | ---: | ---: | ---: |
+| json | 590-618 ms | 33-39 ms | 2,241-5,788 ms | 2,058-3,225 ms |
+| sqlite | 453-457 ms | 34-35 ms | 8.4-9.6 ms | 10.9-11.0 ms |
+
+### The real published index (downloaded from the scheduled workflow artifact)
+
+`vector-store.json` as currently published: **2,367 items, 40.6 MB**. Measured
+on the decision branch:
+
+| backend | open | single upsert (2 samples) | search |
+| --- | ---: | ---: | ---: |
+| json | 367 ms | 953 ms / 971 ms | 8.8 ms |
+| sqlite | 1,012 ms first open (import) / 107-140 ms warm reopen | 9.4 ms / 1.1 ms | 3.3 ms |
+
+Even at today's size, one JSON upsert blocks for about a second. The index is
+rebuilt and grown by the scheduled updater, so it only gets larger.
 
 ## Where JSON remains acceptable
 
-Keep the JSON backend (the default) while **all** of these hold:
+JSON is still a supported opt-out. Prefer it while **all** of these hold:
 
 - index at or below ~10,000 items (file ≤ ~100 MB),
 - load time budget of ~1 s at startup is acceptable,
 - writes are rare (index rebuilds or occasional mining), not per-request,
-- a single writer process owns the index most of the time.
+- a single writer process owns the index most of the time,
+- a human-readable single file matters more than write latency (for example
+  hand-inspecting or diffing the index).
 
-At 1k items the store is comfortable for interactive use. At 10k it is acceptable
-for read-mostly use, but every write already blocks for seconds.
+At 10k items JSON is acceptable for read-mostly use, but every write already
+blocks for seconds. Above that, or for any interactive write path, use SQLite.
 
-## Migration trigger
+## Default backend decision
 
-Select the SQLite backend when **any** of the following is observed:
+Decision: **switch the default to SQLite for the next release**, keeping
+`"json"` as an explicit opt-out.
 
-1. `vector-store.json` exceeds **100 MB** or the index exceeds **10,000 items**.
-2. A single upsert exceeds **1 s** on the deployment machine (2.4 s measured at 10k).
-3. Search p95 exceeds **100 ms** at the target `k` (525 ms measured at 50k).
-4. Startup load exceeds **1 s** or peak RSS exceeds **1 GB** (5 s / 2.1 GB at 50k).
-5. More than one process writes the index regularly, or writes must not block
-   readers for seconds.
+Evidence for the switch:
+
+1. **Write cost is the deciding factor.** Every JSON mutation rewrites the
+   whole index: ~1 s at the real 2,367-item index, ~2.2 s at 10k, ~24 s at 50k.
+   SQLite is ~8 ms at 10k and ~31 ms at 50k, because it writes only the changed
+   rows. The JSON cost grows with the index; the SQLite cost per item does not.
+2. **Memory.** Peak RSS at 50k was 2.1 GB for JSON and 1.39 GB for SQLite.
+3. **Load.** SQLite warm load is equal or better (453-457 ms vs 590-618 ms at
+   10k), at the cost of a one-time import (1-18 s depending on size).
+4. **Migration is reversible.** The JSON source is renamed only after a
+   verified commit, so rollback restores the exact pre-migration index.
+5. **Multi-process is already the weaker point of JSON.** SQLite uses WAL and
+   `busy_timeout` instead of a single file lock, and the multiprocess tests
+   cover both.
+
+Costs accepted with the switch:
+
+- **One-time import** on first open (about 1 s at the real index size).
+- **`node:sqlite` is not stable on any supported Node line.** Node 22 marks it
+  experimental (it prints an `ExperimentalWarning`), and Node 24.22.3 documents
+  it as a release candidate (Stability 1.2), so its API may still change. The
+  graph backend already uses the same runtime, so this is not a new dependency;
+  if a future Node change breaks it, `vectorBackend: "json"` is the escape
+  hatch.
+- **WAL side files** (`vector-store.sqlite-wal`, `-shm`) appear next to the
+  database.
+
+What would change the decision back:
+
+- A `node:sqlite` breaking change on a supported Node line that cannot be
+  worked around. Then set `vectorBackend: "json"` (the opt-out exists for
+  exactly this) until SQLite is usable again.
+- Evidence that the import is unreliable at the real index size. The import is
+  transactional and hash-verified, and rollback is documented above, so the
+  failure mode is "keeps using JSON", not data loss.
+- Deployments that need the single human-readable file can keep JSON; the
+  decision does not remove that backend.
 
 Search latency is a separate issue: both backends are O(n) in JS. Revisit
 `sqlite-vec` (or another ANN index) only if search p95 becomes the bottleneck.

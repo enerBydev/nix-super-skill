@@ -11,9 +11,9 @@
 ## Features
 
 - **Nix Operations**: `eval`, `build`, `run`, `search`, `option`, `doctor` with timeouts; the Nix build sandbox is not a general execution security boundary
-- **Flakes Management**: `init`, `show`, `check`, `update`, `template` from any git template
-- **Devenv Integration**: `up`, `shell`, `generate`, `validate`, `export` to Docker/CI
-- **Knowledge Search (MVP)**: Vector search persisted as JSON (default) or SQLite, plus an embedded SQLite graph backend with bounded traversal
+- **Flakes Management**: `init`, `show`, `check`, `update`, `template` from packaged or remote templates
+- **Devenv Integration**: `up`, `shell`, `generate`, `validate`, `export` to CI
+- **Knowledge Search (MVP)**: Vector search persisted as SQLite (default) or JSON, plus an embedded SQLite graph backend with bounded traversal
 - **Pipelines**: Seven validated YAML workflows with typed parameters, dependency checks, and interpolation
 - **Multi-Agent**: OpenCode tools and MCP integration modules; see the implementation status below
 - **Knowledge Updaters**: Documentation/wiki sync, embedding rebuild, and opt-in bounded nixpkgs/GitHub source mining through the updater scheduler and `update` CLI (controlled by `updater.mining`); the scheduled GitHub workflow job is separately gated by `MINING_ENABLED` (and nixpkgs mining by `MINING_NIXPKGS_ENABLED`), retains a short-lived cache artifact, and the rebuild job merges that artifact into the published knowledge index when it exists
@@ -25,7 +25,7 @@
 |------------|--------|
 | Nix eval/build/run/search and diagnostics | Implemented; integration tests run when Nix is available |
 | Flake and devenv tools | Implemented, with external CLI requirements |
-| Vector knowledge search | MVP with JSON (default) or SQLite persistence, cross-process safety, and restart recovery |
+| Vector knowledge search | MVP with SQLite (default) or JSON persistence, cross-process safety, and restart recovery |
 | Graph traversal | Implemented on embedded SQLite (`node:sqlite`); the npm `kuzu` package is deprecated |
 | Hybrid graph+vector ranking | Implemented with reciprocal rank fusion and explicit vector fallback |
 | YAML pipelines | Seven files loaded, validated, packaged, and exercised with mock tools |
@@ -225,56 +225,107 @@ gh variable set MINING_NIXPKGS_QUERY --body postgresql
 
 ## Tools Reference
 
+The integrations expose the same 29 tools. This is the complete inventory; MCP `tools/list` (or `GET /tools` on the REST API) is authoritative for each tool's JSON Schema and argument names.
+
+**Access** marks whether a tool is read-only or can mutate state. Mutating tools write files, store paths, processes, or system configuration, so they need explicit user intent and a concrete target.
+
 ### Core (`tools.nix.*`)
-| Tool | Description |
-|------|-------------|
-| `eval` | Evaluate a Nix expression with timeout and output limits |
-| `build` | Build derivation, return store path |
-| `run` | Run package ephemerally |
-| `search` | Search nixpkgs packages |
-| `option` | Exact NixOS option lookup via the standalone `nixos-option` executable |
-| `doctor` | Environment diagnostics |
+| Tool | Access | Purpose |
+|------|--------|---------|
+| `eval` | Read-only | Evaluate a Nix expression or file (exactly one of `expression` or `file`) with timeout and output limits |
+| `build` | Mutating | Build a derivation and return its store paths |
+| `run` | Mutating | Run a package ephemerally (executes the package's code) |
+| `search` | Read-only | Search nixpkgs packages |
+| `option` | Read-only | Look up NixOS options through the standalone `nixos-option` executable |
+| `doctor` | Read-only | Run Nix environment diagnostics |
+
+`nix.option` note: `nixos-option` has no selective display, so the executor rejects a call when any display flag (`showType`, `showDescription`, `showDefault`, `showExample`) is `true`. The schema defaults them to `false`; setting one to `true` is rejected with an explanation that `nixos-option` always prints full details. If the executable is missing, the error includes the `nix profile install nixpkgs#nixos-option` hint.
 
 ### Flakes (`tools.nix.flake.*`)
-| Tool | Description |
-|------|-------------|
-| `init` | Initialize from template (github:user/repo#template) |
-| `show` | Show flake outputs with types |
-| `check` | Full flake check (all systems) |
-| `update` | Selective input updates |
-| `template` | List/create templates |
+| Tool | Access | Purpose |
+|------|--------|---------|
+| `init` | Mutating | Initialize from a packaged template name or template flake reference into `targetDir` (`overwrite` is rejected; use an empty directory) |
+| `show` | Read-only | Show flake outputs with types, as JSON |
+| `check` | Read-only | Run full flake checks (evaluation, builds, tests) |
+| `update` | Mutating | Update all or selected flake inputs (rewrites `flake.lock`) |
+| `template` | Read-only (`list`/`show`), Mutating (`create`) | List or show packaged templates, or create a project from one |
 
 ### Devenv (`tools.nix.devenv.*`)
-| Tool | Description |
-|------|-------------|
-| `up` | Start devenv processes (process-compose) |
-| `shell` | Enter devenv shell |
-| `generate` | Generate devenv.yaml from spec |
-| `validate` | Validate devenv config |
-| `export` | Export to Docker/CI |
+| Tool | Access | Purpose |
+|------|--------|---------|
+| `up` | Mutating | Start devenv processes with process-compose |
+| `shell` | Mutating | Enter the devenv shell or run a command in it |
+| `generate` | Mutating | Write `devenv.yaml` from a language/framework/services specification |
+| `validate` | Read-only | Validate `devenv.yaml` syntax and required fields |
+| `export` | Mutating | Export devenv configuration to Docker Compose or CI format |
+
+### NixOS (`tools.nix.nixos.*`)
+| Tool | Access | Purpose |
+|------|--------|---------|
+| `rebuild` | Mutating | Rebuild the system configuration: `switch`, `boot`, `test`, `build-vm`, or `dry-activate` |
+| `option` | Read-only | Exact NixOS option lookup with full details |
+| `module.gen` | Mutating | Write a NixOS module skeleton to `outputDir` |
+| `hardware` | Mutating | Generate `hardware-configuration.nix` from `nixos-generate-config --show-hardware-config` |
+| `test` | Mutating | Build and run a NixOS VM test, or run `nixos-rebuild test` when `vm` is `false` |
+
+### Home Manager (`tools.nix.hm.*`)
+| Tool | Access | Purpose |
+|------|--------|---------|
+| `switch` | Mutating | Apply a Home Manager configuration; requires an explicit `flake` or `config` (never an implicit one) |
+| `generate` | Mutating | Write `home.nix` for a username, with optional packages and dotfiles |
+| `news` | Read-only | Read Home Manager news entries (falls back to the releases page) |
 
 ### Knowledge (`tools.nix.knowledge.*`)
-| Tool | Description |
-|------|-------------|
-| `query` | In-memory semantic search over indexed knowledge |
-| `graph` | Bounded graph expansion from an indexed node or knowledge-item ID |
-| `example` | Find mined code examples explicitly linked to a package (`EXAMPLE_OF`); requires declared package metadata and a matching `Package` node |
+| Tool | Access | Purpose |
+|------|--------|---------|
+| `query` | Read-only | Semantic search over indexed knowledge (docs, wiki, nixpkgs, examples) |
+| `graph` | Read-only | Bounded graph expansion from an indexed node or knowledge-item ID |
+| `example` | Read-only | Find mined code examples explicitly linked to a package (`EXAMPLE_OF`); requires declared package metadata and a matching `Package` node |
 
 Vector search returns at most `k` items ordered by descending cosine similarity. A hit is kept only when its score is **strictly greater** than `knowledgeGraph.minScore` (default `0.1`, the historical fixed cutoff; valid range `-1..1`). Set `minScore: -1` to always return the top k, or raise it to keep only strong matches. Items without a usable embedding score `0`, so a positive cutoff excludes them. The same default applies when `VectorStore` is constructed directly without `minScore`.
 
 ### Pipelines (`tools.nix.pipeline.*`)
-| Tool | Description |
-|------|-------------|
-| `run` | Execute composed pipeline |
-| `list` | List available pipelines |
+| Tool | Access | Purpose |
+|------|--------|---------|
+| `run` | Mutating (dry run is read-only) | Execute a composed YAML pipeline, or plan it with `dryRun: true` |
+| `list` | Read-only | List available pipelines |
 
 ## YAML Pipelines
 
-Run `nix.pipeline.list` for the live names. Use `nix.pipeline.run` with `dryRun: true` to inspect planned steps before executing:
+Seven YAML pipelines ship in `src/pipelines/`: `ci-pipeline`, `debug-build`, `generate-module`, `migrate-shell`, `new-project`, `optimize-closure`, and `update-flake`. Run `nix.pipeline.list` for the live names.
+
+### `nix.pipeline.run` signature
+
+```json
+{
+  "pipeline": "<name from nix.pipeline.list>",
+  "params": { "<parameter>": "<value>" },
+  "dryRun": false
+}
+```
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `pipeline` | string | yes | Pipeline name; an unknown name returns `Pipeline not found: <name>` |
+| `params` | object | yes | Pipeline parameters, validated against that pipeline's schema. Pass `{}` when it has none |
+| `dryRun` | boolean | no (default `false`) | Plan only: see below |
+
+`params` is required even when empty, and `dryRun` is a sibling of `params`, not a parameter inside it (`params: { dryRun: true }` is rejected as an unknown parameter). The `params` object is nested: do not put pipeline parameters at the top level next to `pipeline`.
+
+### Dry run vs real run
+
+- **Dry run** (`dryRun: true`) validates `pipeline` and `params`, interpolates every step's parameters, and returns the planned steps with `tookMs: 0` and `success: true`. No tool executes, so nothing is written, built, or switched, and the result carries `metadata: { dryRun: true }` plus empty `outputs`.
+- **Real run** (`dryRun` omitted or `false`) executes the steps in dependency order. Each step's result is recorded with its real `success`, `output`, `error`, and `tookMs`; the run stops at the first failing step and returns `Step <id> failed: <error>`, and `outputs` is populated from the pipeline's declared output references.
+
+A successful dry run only proves that the pipeline name and parameters are valid and that interpolation resolves; it does not prove that the steps will succeed.
 
 ```json
 { "pipeline": "new-project", "params": { "language": "nodejs", "projectName": "demo" }, "dryRun": true }
 ```
+
+A dry-run is a plan, not an execution: the top-level result and every step carry `dryRun: true` and no tool is called. Pipeline parameters that are embedded in Nix source are encoded as Nix values with `{{#nix name}}` (paths use `{{#nix-path name}}`); raw `{{name}}` interpolation into a `nix.eval` expression is rejected when the pipeline is loaded. `nix.pipeline.run` itself is classified `high-risk` because it can execute any step tool.
+
+## Required parameters per pipeline
 
 | Pipeline | Required parameters | Optional parameters | Steps (tools) |
 |----------|---------------------|---------------------|---------------|
@@ -286,7 +337,41 @@ Run `nix.pipeline.list` for the live names. Use `nix.pipeline.run` with `dryRun:
 | `update-flake` | `flakePath` | `inputs` (array) | `nix.flake.update` → `nix.flake.check` |
 | `generate-module` | `moduleType` (`nixos`, `home-manager`), `moduleName`, `outputDir` | — | `nix.nixos.module.gen` |
 
-Parameter errors report every missing, unknown, or invalid value in one response. All seven files are validated at load time, copied into the npm package, and exercised in integration tests. Some workflows still require their external files and CLIs to produce meaningful results; `optimize-closure`, for example, expects the referenced `pkgs/*.nix` files.
+The same table is in USAGE.md, shipped with the skill manifest.
+
+### Validation reports every error
+
+Parameter validation collects all problems before returning, so one call reports every missing, unknown, or invalid value. For example:
+
+```json
+{ "pipeline": "new-project", "params": { "language": "invalid", "project": "demo", "unknown": true } }
+```
+
+returns:
+
+```text
+Missing required parameter: projectName; Unknown parameters: project, unknown; Parameter language must be one of: rust, python, nodejs, go, haskell
+```
+
+Correct every reported value and retry. A missing `params` field is rejected earlier by the tool's JSON Schema with `Invalid arguments for nix.pipeline.run: / must have required property 'params'`.
+
+All seven files are validated at load time, copied into the npm package, and exercised in integration tests. Some workflows still require their external files and CLIs to produce meaningful results; `optimize-closure`, for example, expects the referenced `pkgs/*.nix` files.
+
+## Errors and Recovery
+
+Tool results are structured: `{ success, data?, error?, metadata? }`. Over MCP a failure sets `isError: true` with the error text; over REST it returns HTTP 400 with `{ success: false, error }`. Read `metadata.code` when present.
+
+| Symptom | Meaning | What to do |
+|---------|---------|------------|
+| `Invalid arguments for <tool>: ... must have required property ...` (`metadata.code: INVALID_ARGUMENTS`) | The call does not match the tool's JSON Schema; nothing executed | Read the listed issues (all are reported at once), fix the arguments, and retry |
+| Pipeline `Missing required parameter: ...; Unknown parameters: ...; Parameter <name> must be ...` | Pipeline parameter validation failed; no step executed | Correct every reported value and retry |
+| `Nix binary not found: <binary>` (`metadata.code: NIX_NOT_FOUND`) | The configured Nix binary is not on `PATH` | Install Nix or set `nix.nixBinary` / `NIX_SUPER_SKILL_NIX_BINARY`; do not fake or assume the result |
+| `Nix command timed out after <ms>ms: <command>` (`metadata.code: TIMEOUT`) | The command exceeded its timeout and was killed; the process may have written partial output | Inspect whether an artifact was partially written before retrying, and raise `maxBuildTime` only if the work legitimately needs longer |
+| `Nix command failed: <command>` (`metadata.code: COMMAND_FAILED`, with `exitCode` and truncated `stdout`/`stderr`) | Nix exited non-zero | Read the reported stderr; a timeout is never reported as success |
+| `Step <id> failed: <error>` | A pipeline step failed; earlier steps already ran | Inspect the `steps` array in the metadata for what completed before retrying |
+| MCP server disconnects or the client reports a transport error | The connection dropped; in-flight calls may have unknown outcome | Restart the client/server, re-list tools with `tools/list`, and re-check state before calling again |
+
+Never retry a mutating operation blindly after an ambiguous failure (timeout, disconnect, or partial error): re-read the target directory or system state first.
 
 ## Configuration
 
@@ -301,7 +386,7 @@ nix:
 knowledgeGraph:
   embeddingsModel: "nomic-embed-text-v1"
   vectorDb: "sqlite-vec" # Reserved; does not select the persistence backend
-  vectorBackend: "json" # Vector index persistence: "json" (default, vector-store.json) or "sqlite" (vector-store.sqlite)
+  vectorBackend: "sqlite" # Vector index persistence: "sqlite" (default, vector-store.sqlite) or "json" (vector-store.json)
   graphDb: "sqlite" # Embedded graph backend; "kuzu" is retained only for config compatibility
   dataDir: "~/.cache/nix-super-skill"
   topK: 10 # Default result limit for knowledge queries
@@ -337,8 +422,8 @@ npm run rest
 
 - **Node.js** ≥ 22.15 (CI also tests Node.js 24)
 - **Nix** with flakes enabled (`nix --version` ≥ 2.18)
-- **Devenv** (optional, for devenv tools)
-- **nixos-option** (optional, for exact NixOS option lookup)
+- **Devenv** (optional, for `nix.devenv.up`/`shell`; `nix.devenv.generate` writes `devenv.nix`)
+- **nixos-option** (optional, for exact NixOS option lookup: `nix profile install nixpkgs#nixos-option`)
 - Embedding models are loaded on demand through `@huggingface/transformers`; the first use may download model files
 
 ## Releases

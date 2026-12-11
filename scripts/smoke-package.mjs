@@ -16,10 +16,16 @@ try {
   if (!pack) throw new Error("Unable to read npm pack metadata");
   const packedPaths = pack.files.map((file) => file.path);
 
-  for (const required of ["dist/index.js", "dist/cli.js", "dist/index.d.ts", "dist/pipelines/new-project.yaml"]) {
+  for (const required of [
+    "dist/index.js", "dist/cli.js", "dist/index.d.ts", "dist/pipelines/new-project.yaml",
+    "dist/skills/nix-flakes/templates/rust-app/flake.nix",
+  ]) {
     if (!packedPaths.includes(required)) throw new Error(`Missing packed file: ${required}`);
   }
-  for (const forbidden of ["coverage/", "dist/esm/", "tests/", "src/"]) {
+  // scripts/ holds development-only checks (host matrix, repository policies);
+  // every script lives under dist/ when the runtime needs it, so a shipped
+  // scripts/ entry means test tooling leaked into the package.
+  for (const forbidden of ["coverage/", "dist/esm/", "tests/", "src/", "scripts/"]) {
     if (packedPaths.some((path) => path.startsWith(forbidden))) {
       throw new Error(`Unexpected development content in package: ${forbidden}`);
     }
@@ -67,6 +73,8 @@ try {
   if (!help.includes("mcp") || !help.includes("rest")) throw new Error("CLI help is incomplete");
 
   const installedRoot = join(consumer, "node_modules", "nix-super-skill");
+  const packagedTemplate = await readFile(join(installedRoot, "dist", "skills", "nix-flakes", "templates", "rust-app", "flake.nix"), "utf8");
+  if (!packagedTemplate.includes("description")) throw new Error("Packaged flake templates are missing from the tarball");
   const skillManifest = await readFile(join(installedRoot, ".opencode", "skill", "nix-super-skill", "skill.yaml"), "utf8");
   for (const match of skillManifest.matchAll(/"(dist\/[^"#]+)#/g)) {
     await readFile(join(installedRoot, match[1]));

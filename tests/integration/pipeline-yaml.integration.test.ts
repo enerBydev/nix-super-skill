@@ -61,7 +61,7 @@ describe("YAML pipeline loading", () => {
     expect(result.success, result.success ? undefined : result.error).toBe(true);
   });
 
-  it("applies array defaults and JSON interpolation", async () => {
+  it("applies array defaults and Nix value encoding", async () => {
     const tools = mockTools();
     const engine = new PipelineEngine(pipelinesDir, tools);
     await engine.loadPipelines();
@@ -69,7 +69,32 @@ describe("YAML pipeline loading", () => {
     expect(result.success).toBe(true);
     const evalTool = tools.find((tool) => tool.name === "nix.eval")!;
     const params = vi.mocked(evalTool.execute).mock.calls[0]![0];
-    expect(params.expression).toContain('systems = ["x86_64-linux","aarch64-linux"]');
+    expect(params.expression).toContain('projectName = "demo"');
+    expect(params.expression).toContain('language = "rust"');
+    expect(params.expression).toContain('systems = [ "x86_64-linux" "aarch64-linux" ]');
+  });
+
+  it("defaults new-project and migrate-shell to packaged templates", async () => {
+    const engine = new PipelineEngine(pipelinesDir, mockTools());
+    await engine.loadPipelines();
+
+    const newProject = await engine.run({
+      pipeline: "new-project",
+      params: { language: "rust", projectName: "demo" },
+      dryRun: true,
+    });
+    expect(newProject.success).toBe(true);
+    const newProjectInit = newProject.data?.steps.find((step) => step.id === "init_flake");
+    expect((newProjectInit?.output as { params: Record<string, unknown> }).params["template"]).toBe("rust-app");
+
+    const migrate = await engine.run({
+      pipeline: "migrate-shell",
+      params: { shellPath: "/tmp/shell.nix", targetDir: "/tmp/demo" },
+      dryRun: true,
+    });
+    expect(migrate.success).toBe(true);
+    const migrateInit = migrate.data?.steps.find((step) => step.id === "init_flake");
+    expect((migrateInit?.output as { params: Record<string, unknown> }).params["template"]).toBe("migrated-project");
   });
 
   it("rejects enum violations before executing steps", async () => {

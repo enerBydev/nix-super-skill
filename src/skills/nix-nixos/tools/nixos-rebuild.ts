@@ -11,7 +11,7 @@ const execFileAsync = promisify(execFile);
 export function createNixosRebuildTool(): Tool {
   return {
     name: "nix.nixos.rebuild",
-    description: "Rebuild NixOS system configuration (switch, boot, test, build-vm)",
+    description: "Rebuild NixOS system configuration (switch, boot, test, build-vm); switch, boot and test require an explicit flake or config target",
     parameters: {
       type: "object",
       properties: {
@@ -42,6 +42,18 @@ export function createNixosRebuildTool(): Tool {
         const maxTime = options.maxTime ?? 600000;
         if (!Number.isInteger(maxTime) || maxTime < 1000 || maxTime > 3600000) {
           return errorResult("maxTime must be an integer between 1000 and 3600000 ms");
+        }
+        if (flake && config) {
+          return errorResult("flake and config are mutually exclusive");
+        }
+        // switch, boot and test activate (or attempt to activate) a
+        // configuration; without an explicit target they would act on
+        // whatever the host happens to have configured.
+        const activatingActions = new Set(["switch", "boot", "test"]);
+        if (activatingActions.has(action) && !flake && !config) {
+          return errorResult(
+            `action ${action} requires an explicit target: provide flake or config; refusing implicit activation`
+          );
         }
 
         const args: string[] = [action];

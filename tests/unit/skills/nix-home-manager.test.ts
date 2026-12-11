@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -77,6 +77,36 @@ describe("home-manager tool behavior", () => {
     }
   });
 
+  it("escapes user strings in generated Home Manager config", async () => {
+    const outputDir = await temp();
+    const username = 'alice"; evil = true; x = "';
+    const dotfilesDir = '"/tmp/dot"; evil2 = true; y = "';
+    const result = await createHmGenerateTool().execute({ outputDir, username, dotfilesDir });
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      const content = result.data.content as string;
+      expect(content).toContain('home.username = "alice\\"; evil = true; x = \\"";');
+      expect(content).toContain('source = "\\"/tmp/dot\\"; evil2 = true; y = \\"";');
+      expect(content).toContain('programs.git.userEmail = "alice\\"; evil = true; x = \\"@example.com";');
+      expect(content.split("\n").filter((line) => /^\s*evil2?\s*=/.test(line))).toEqual([]);
+    }
+  });
+
+  it("rejects package names that are not Nix attribute paths", async () => {
+    const outputDir = await temp();
+    const result = await createHmGenerateTool().execute({
+      outputDir,
+      username: "bob",
+      packages: ['x"; evil = true; #', ""],
+    });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain("packages must be Nix attribute paths");
+      expect(result.metadata).toEqual({ username: "bob", outputDir });
+    }
+  });
+
   it("returns a structured error when the output path cannot be created", async () => {
     const dir = await temp();
     const blocker = join(dir, "not-a-dir");
@@ -87,6 +117,26 @@ describe("home-manager tool behavior", () => {
     if (!result.success) {
       expect(result.error).toBeTruthy();
       expect(result.metadata).toEqual({ username: "carol", outputDir: blocker });
+    }
+  });
+
+  it("refuses to write home.nix through a symlink", async () => {
+    const outputDir = await temp();
+    const outsideDir = await mkdtemp(join(tmpdir(), "hm-outside-"));
+    const outsideFile = join(outsideDir, "target.nix");
+    await writeFile(outsideFile, "original");
+    await symlink(outsideFile, join(outputDir, "home.nix"));
+
+    try {
+      const result = await createHmGenerateTool().execute({ outputDir, username: "dave" });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error).toContain("symlink");
+        expect(result.metadata).toEqual({ username: "dave", outputDir });
+      }
+      expect(await readFile(outsideFile, "utf8")).toBe("original");
+    } finally {
+      await rm(outsideDir, { recursive: true, force: true });
     }
   });
 

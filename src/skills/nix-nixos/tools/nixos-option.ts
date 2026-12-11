@@ -33,6 +33,13 @@ export function createNixosOptionTool(): Tool {
 
           return successResult(stdout.trim());
         } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === "ENOENT") {
+            return errorResult(
+              "nixos-option is not installed; install it with: nix profile install nixpkgs#nixos-option",
+              { pattern: options.pattern }
+            );
+          }
           return errorResult(
             error instanceof Error ? error.message : String(error),
             { pattern: options.pattern }

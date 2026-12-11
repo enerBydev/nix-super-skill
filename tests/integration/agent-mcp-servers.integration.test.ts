@@ -61,9 +61,10 @@ async function exerciseServer(instance: object): Promise<void> {
     expect(unknown.isError).toBe(true);
     expect(JSON.stringify(unknown.content)).toContain("Tool not found: test.missing");
 
-    const invalid = await client.callTool({ name: "test.echo", arguments: {} });
-    expect(invalid.isError).toBe(true);
-    expect(JSON.stringify(invalid.content)).toContain("Invalid arguments");
+    const invalid = await client.callTool({ name: "test.echo", arguments: {} }).catch((error: unknown) => error);
+    expect(invalid).toBeInstanceOf(Error);
+    expect((invalid as { code?: number }).code).toBe(-32602);
+    expect((invalid as { data?: { issues?: unknown[] } }).data?.issues?.length).toBe(1);
 
     expect((await client.listResources()).resources).toEqual([]);
     expect((await client.listPrompts()).prompts).toEqual([]);

@@ -104,6 +104,18 @@ function waitForShutdown(): Promise<void> {
   });
 }
 
+// In stdio mode the client can close the pipe at any time. Without these
+// guards Node turns that into an unhandled EPIPE with a stack trace.
+function installStdioGuards(): void {
+  const ignoreBrokenPipe = (error: NodeJS.ErrnoException): void => {
+    if (error.code === "EPIPE" || error.code === "ERR_STREAM_DESTROYED") return;
+    process.stderr.write(`stdio transport error: ${error.message}\n`);
+    process.exitCode = 1;
+  };
+  process.stdout.on("error", ignoreBrokenPipe);
+  process.stderr.on("error", () => {});
+}
+
 async function runUpdateCommand(args: string[]): Promise<void> {
   const list = args.includes("--list");
   const job = readOption(args, "--job");
@@ -175,6 +187,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   process.once("SIGTERM", () => void shutdown());
 
   if (command === "mcp") {
+    installStdioGuards();
     const server = new GenericMCPServer(skill.tools, { transport: "stdio" });
     await server.connectStdio();
     return;

@@ -3,8 +3,21 @@
 import { Tool } from "../../../core/types.js";
 import { ToolResult, successResult, errorResult } from "../../../core/types.js";
 import { withSpan } from "../../../core/tracing.js";
-import { writeFile, mkdir } from "fs/promises";
-import { join } from "path";
+import { nixStringLiteral } from "../../../core/nix-literal.js";
+import { resolveWritablePath } from "../../../core/safe-path.js";
+import { mkdir, writeFile } from "fs/promises";
+
+const PACKAGE_SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_'-]*$/;
+const NIX_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_']*$/;
+
+function isValidPackagePath(name: string): boolean {
+  return name.length > 0 && name.split(".").every((segment) => PACKAGE_SEGMENT.test(segment));
+}
+
+function packageExpression(name: string): string {
+  const path = name.split(".").map((segment) => (NIX_IDENTIFIER.test(segment) ? segment : nixStringLiteral(segment)));
+  return `pkgs.${path.join(".")}`;
+}
 
 export function createHmGenerateTool(): Tool {
   return {
@@ -30,11 +43,23 @@ export function createHmGenerateTool(): Tool {
           dotfilesDir?: string;
         };
 
+        const invalidPackages = (options.packages ?? []).filter((name) => !isValidPackagePath(name));
+        if (invalidPackages.length > 0) {
+          return errorResult(
+            `packages must be Nix attribute paths: ${invalidPackages.join(", ")}`,
+            { username: options.username, outputDir: options.outputDir }
+          );
+        }
+
         const content = generateHomeConfig(options);
 
         try {
           await mkdir(options.outputDir, { recursive: true });
-          const filePath = join(options.outputDir, "home.nix");
+          const confined = await resolveWritablePath(options.outputDir, "home.nix");
+          if ("error" in confined) {
+            return errorResult(confined.error, { username: options.username, outputDir: options.outputDir });
+          }
+          const filePath = confined.path;
           await writeFile(filePath, content);
 
           return successResult({
@@ -59,7 +84,8 @@ function generateHomeConfig(options: {
   packages?: string[];
   dotfilesDir?: string;
 }): string {
-  const pkgs = options.packages?.map((p) => `      ${p}`).join("\n") || "";
+  const username = nixStringLiteral(options.username);
+  const pkgs = options.packages?.map((p) => `      ${packageExpression(p)}`).join("\n") || "";
   const dotfiles = options.dotfilesDir
     ? `
   home.fileMatches = [
@@ -67,7 +93,7 @@ function generateHomeConfig(options: {
       pattern = "*";
       exclude = [ ".git" ];
       type = "symlink";
-      source = "${options.dotfilesDir}";
+      source = ${nixStringLiteral(options.dotfilesDir)};
     }
   ];`
     : "";
@@ -75,8 +101,8 @@ function generateHomeConfig(options: {
   return `{ config, lib, pkgs, ... }:
 
 {
-  home.username = "${options.username}";
-  home.homeDirectory = "/home/${options.username}";
+  home.username = ${username};
+  home.homeDirectory = ${nixStringLiteral(`/home/${options.username}`)};
 
   home.stateVersion = "24.11";
 
@@ -95,8 +121,8 @@ ${dotfiles}
   };
 
   programs.git.enable = true;
-  programs.git.userName = "${options.username}";
-  programs.git.userEmail = "${options.username}@example.com";
+  programs.git.userName = ${username};
+  programs.git.userEmail = ${nixStringLiteral(`${options.username}@example.com`)};
 
   # XDG directories
   xdg.configFile."nvim/init.lua".text = ''
