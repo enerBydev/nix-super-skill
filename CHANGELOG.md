@@ -5,6 +5,20 @@ All notable changes to the Nix Super Skill will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Changed
+
+- **Default vector backend is now SQLite** (`knowledgeGraph.vectorBackend: "sqlite"`).
+  On the first open, an existing `vector-store.json` is imported in one verified
+  transaction and renamed to `vector-store.json.migrated`. Writes no longer
+  rewrite the whole index (measured: ~8 ms vs ~2.2 s per upsert at 10k items,
+  ~1 s for JSON on the current 2,367-item published index). Set
+  `vectorBackend: "json"` (or `NIX_SUPER_SKILL_VECTOR_BACKEND=json`) to keep the
+  previous behavior. Rollback: stop the processes, delete `vector-store.sqlite*`,
+  rename `vector-store.json.migrated` back to `vector-store.json`, and set the
+  backend to `json`. See `docs/public/vector-store-scale.md`.
+
 ## [0.5.0](https://github.com/enerBydev/nix-super-skill/compare/v0.4.0...v0.5.0) (2026-12-10)
 
 

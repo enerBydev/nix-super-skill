@@ -21,9 +21,9 @@ The file must be located at:
 ~/.cache/nix-super-skill/vector-store.json
 ```
 
-`VectorStore` loads this file at startup when `knowledgeGraph.dataDir` is set to `~/.cache/nix-super-skill` and `knowledgeGraph.vectorBackend` is `"json"` (the default). Writes use a temporary file and atomic rename, so subsequent updates do not expose a partially written index.
+`VectorStore` reads this file at startup when `knowledgeGraph.dataDir` is set to `~/.cache/nix-super-skill`. With the default `knowledgeGraph.vectorBackend: "sqlite"`, the first open imports an existing `vector-store.json` in one verified transaction and renames it to `vector-store.json.migrated`; after that the index lives in `vector-store.sqlite`. The published artifact stays JSON, so downloading it as above works for both backends. With `knowledgeGraph.vectorBackend: "json"` the file is used directly, with writes through a temporary file and atomic rename so updates do not expose a partially written index.
 
-With `knowledgeGraph.vectorBackend: "sqlite"` the index lives in `vector-store.sqlite` instead: the first open imports an existing `vector-store.json` in one transaction and renames it to `vector-store.json.migrated`. The published artifact stays JSON, so downloading it as above still works for both backends. See [vector store scale limits](./vector-store-scale.md) for the tradeoffs.
+Rollback restores the migrated file (stop the processes, delete the `vector-store.sqlite*` files, rename `vector-store.json.migrated` back, and set `vectorBackend: "json"`). See [vector store scale limits](./vector-store-scale.md) for the tradeoffs and the full migration/rollback procedure.
 
 ## Manual update
 

@@ -1,6 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { DEFAULT_MIN_SCORE, VectorStore, VectorBackendKind } from "../../../src/core/vector-store.js";
+import {
+  DEFAULT_MIN_SCORE,
+  DEFAULT_VECTOR_BACKEND,
+  VectorStore,
+  VectorBackendKind,
+} from "../../../src/core/vector-store.js";
+import { withFileLock } from "../../../src/core/file-lock.js";
 import { KnowledgeItem } from "../../../src/core/types.js";
+import { existsSync } from "fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -421,5 +428,111 @@ describe("VectorStore backend parity", () => {
     expect(document.version).toBe(1);
     expect(document.dimension).toBe(DIMENSION);
     expect(document.items[0].id).toBe("legacy");
+  });
+});
+
+describe("VectorStore default backend", () => {
+  let tempDir: string;
+
+  beforeEach(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "nix-vs-default-"));
+  });
+
+  afterEach(async () => {
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  it("defaults to SQLite and writes vector-store.sqlite", async () => {
+    expect(DEFAULT_VECTOR_BACKEND).toBe("sqlite");
+    const store = new VectorStore({ dataDir: tempDir, dimension: DIMENSION });
+    try {
+      await store.upsert([itemWith("default", embeddingAt(0.5))]);
+      expect(await store.count()).toBe(1);
+    } finally {
+      store.close();
+    }
+    expect(existsSync(join(tempDir, "vector-store.sqlite"))).toBe(true);
+    expect(existsSync(join(tempDir, "vector-store.json"))).toBe(false);
+  });
+
+  it("imports an existing JSON index on the first default open and keeps it for rollback", async () => {
+    const items = [itemWith("alpha", embeddingAt(0.5)), itemWith("beta", embeddingAt(0.2))];
+    await writeFile(join(tempDir, "vector-store.json"), jsonDocument(items));
+
+    const store = new VectorStore({ dataDir: tempDir, dimension: DIMENSION });
+    try {
+      expect(await store.count()).toBe(2);
+      expect((await store.search(queryEmbedding(), { k: 2 })).map((hit) => hit.id)).toEqual(["alpha", "beta"]);
+    } finally {
+      store.close();
+    }
+    expect(existsSync(join(tempDir, "vector-store.json.migrated"))).toBe(true);
+  });
+
+  it("falls back to an intact JSON index when SQLite cannot be initialized", async () => {
+    const items = [itemWith("rescued", embeddingAt(0.5))];
+    await writeFile(join(tempDir, "vector-store.json"), jsonDocument(items));
+    // A directory where the SQLite file must be makes SQLite fail to open it.
+    await mkdir(join(tempDir, "vector-store.sqlite"));
+
+    const store = new VectorStore({ dataDir: tempDir, dimension: DIMENSION });
+    try {
+      expect(await store.count()).toBe(1);
+      await store.upsert([itemWith("written-after-fallback", embeddingAt(0.4))]);
+      expect(await store.count()).toBe(2);
+    } finally {
+      store.close();
+    }
+    // The fallback used the JSON backend: the source file was updated in place
+    // and never renamed, so no data is stranded in the unusable SQLite path.
+    const document = JSON.parse(await readFile(join(tempDir, "vector-store.json"), "utf8"));
+    expect(document.items.map((item: KnowledgeItem) => item.id).sort()).toEqual([
+      "rescued",
+      "written-after-fallback",
+    ]);
+    expect(existsSync(join(tempDir, "vector-store.json.migrated"))).toBe(false);
+  });
+
+  it("never falls back when the SQLite database may hold items", async () => {
+    // A populated SQLite store plus a stale JSON file: preferring JSON would
+    // silently hide everything written to SQLite.
+    const first = new VectorStore({ dataDir: tempDir, dimension: DIMENSION, backend: "sqlite" });
+    await first.upsert([itemWith("only-in-sqlite", embeddingAt(0.5))]);
+    first.close();
+    await writeFile(join(tempDir, "vector-store.json"), jsonDocument([itemWith("stale-json", embeddingAt(0.5))]));
+    // Corrupt the database so the open fails after it has items.
+    await writeFile(join(tempDir, "vector-store.sqlite"), "definitely not a database");
+
+    expect(() => new VectorStore({ dataDir: tempDir, dimension: DIMENSION })).toThrow("Unable to load vector store");
+  });
+
+  it("does not fall back while another process may be migrating", async () => {
+    await writeFile(join(tempDir, "vector-store.json"), jsonDocument([itemWith("waiting", embeddingAt(0.5))]));
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const lock = withFileLock(join(tempDir, "vector-store.migration.lock"), () => held, { timeoutMs: 5000 });
+
+    // The SQLite open times out on the migration lock; the JSON index must not
+    // be opened for writing while the (simulated) migration owns the lock.
+    expect(() =>
+      new VectorStore({ dataDir: tempDir, dimension: DIMENSION, lockTimeoutMs: 100 })
+    ).toThrow("Timed out waiting for lock");
+    release();
+    await lock;
+
+    const store = new VectorStore({ dataDir: tempDir, dimension: DIMENSION });
+    try {
+      expect(await store.count()).toBe(1);
+    } finally {
+      store.close();
+    }
+  });
+
+  it("keeps a zero-byte SQLite file strict even when a JSON index could be used", async () => {
+    // A zero-byte database may still hold data in a sibling -wal, so it is
+    // never silently bypassed in favor of JSON.
+    await writeFile(join(tempDir, "vector-store.sqlite"), "");
+    await writeFile(join(tempDir, "vector-store.json"), jsonDocument([itemWith("ignored", embeddingAt(0.5))]));
+    expect(() => new VectorStore({ dataDir: tempDir, dimension: DIMENSION })).toThrow("exists but is empty (0 bytes)");
   });
 });

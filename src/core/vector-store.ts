@@ -1,10 +1,11 @@
 // Vector store with pluggable JSON/SQLite persistence and in-memory cosine search
 //
-// The JSON backend is the historical default: one vector-store.json file,
-// rewritten atomically under a cross-process file lock. The SQLite backend
-// (node:sqlite) stores each item as a row, so writes are incremental and
-// concurrent writers rely on WAL plus busy_timeout instead of the file lock.
-// Both backends keep the same public VectorStore interface and search results.
+// SQLite is the default backend: each item is a row, so writes are incremental
+// and concurrent writers rely on WAL plus busy_timeout instead of a file lock.
+// The JSON backend remains as an explicit opt-out for deployments that need the
+// single human-readable vector-store.json file: it rewrites the whole index
+// atomically under a cross-process file lock on every mutation. Both backends
+// keep the same public VectorStore interface and search results.
 
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
@@ -34,8 +35,17 @@ const MIGRATION_LOCK_FILE = "vector-store.migration.lock";
  */
 export const DEFAULT_MIN_SCORE = 0.1;
 
-/** Persistence backend for the vector index. Defaults to the legacy JSON file. */
+/** Persistence backend for the vector index. */
 export type VectorBackendKind = "json" | "sqlite";
+
+/**
+ * Default persistence backend. SQLite is chosen because the full-file rewrite
+ * of the JSON backend makes every mutation O(index size): at 10k items a single
+ * upsert takes seconds and at 50k it takes tens of seconds, while SQLite stays
+ * in the millisecond range and uses less peak memory. JSON remains a supported
+ * opt-out. See docs/public/vector-store-scale.md for the measurements.
+ */
+export const DEFAULT_VECTOR_BACKEND: VectorBackendKind = "sqlite";
 
 export interface VectorStoreConfig {
   dataDir: string;
@@ -47,9 +57,9 @@ export interface VectorStoreConfig {
    */
   minScore?: number;
   /**
-   * Persistence backend. Defaults to "json" so existing deployments keep
-   * reading and writing vector-store.json unchanged. "sqlite" uses
-   * vector-store.sqlite and imports an existing JSON index on first open.
+   * Persistence backend. Defaults to DEFAULT_VECTOR_BACKEND ("sqlite"), which
+   * uses vector-store.sqlite and imports an existing JSON index on first open.
+   * Set "json" to keep reading and writing vector-store.json directly.
    */
   backend?: VectorBackendKind;
   /** SQLite busy timeout in milliseconds. Defaults to 5000. */
@@ -645,6 +655,114 @@ function verifyImport(expected: Map<string, string>, actual: Map<string, string>
   return null;
 }
 
+/**
+ * True when the SQLite file is absent or provably holds no items. A file that
+ * cannot be read (corrupt, locked, or not a vector database) returns false:
+ * fallback decisions must never assume emptiness that cannot be verified.
+ */
+function sqliteHasNoItems(dbPath: string): boolean {
+  let stats;
+  try {
+    stats = statSync(dbPath);
+  } catch {
+    return true; // No database file yet.
+  }
+  // Anything that is not a regular file (for example a directory squatting on
+  // the path) cannot hold SQLite items.
+  if (!stats.isFile()) return true;
+  // A zero-byte file may still have committed data in a sibling -wal file, so
+  // it is never assumed empty.
+  if (stats.size === 0) return false;
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    const row = db.prepare("SELECT COUNT(*) AS count FROM items").get() as { count?: number } | undefined;
+    return (row?.count ?? 0) === 0;
+  } catch {
+    return false;
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // A read-only probe has nothing to flush; closing twice is harmless.
+    }
+  }
+}
+
+/**
+ * Fall back to the JSON index only for a failed migration, and only while
+ * holding the migration lock.
+ *
+ * The JSON -> SQLite import commits and verifies its transaction before the
+ * JSON file is renamed, so a failed import always leaves vector-store.json
+ * intact; the fallback keeps such a deployment working instead of refusing to
+ * start. It must never lose data, so it is refused when:
+ * - the SQLite database may hold items (it exists and cannot be proven empty),
+ * - the JSON source does not load (there is nothing intact to fall back to),
+ * - the failure is lock contention: another process may be migrating right
+ *   now, and writing the JSON file concurrently could interleave with the
+ *   import and its rename.
+ * The migration lock makes the emptiness check and the fallback open atomic
+ * against a concurrent migration in another process.
+ */
+function fallBackToJson(
+  config: VectorStoreConfig,
+  lockOptions: FileLockOptions,
+  error: unknown
+): PersistenceBackend {
+  const jsonPath = join(config.dataDir, JSON_FILE);
+  const sqlitePath = join(config.dataDir, SQLITE_FILE);
+  const message = (error as Error).message;
+  if (!existsSync(jsonPath)) throw error;
+  if (message.includes("Timed out waiting for lock") || message.includes("database is locked")) throw error;
+
+  const decide = (): PersistenceBackend | undefined => {
+    // Re-check under the lock: a migration that finished while we waited has
+    // either populated SQLite or renamed the JSON file, and both make a
+    // fallback unsafe or pointless.
+    if (!existsSync(jsonPath) || !sqliteHasNoItems(sqlitePath)) return undefined;
+    try {
+      return new JsonFileBackend(config.dataDir, config.dimension, lockOptions);
+    } catch (jsonError) {
+      throw new Error(
+        `Unable to open vector store ${config.dataDir}: SQLite failed (${message}) and the JSON fallback failed (${(jsonError as Error).message})`,
+        { cause: error }
+      );
+    }
+  };
+
+  let fallback: PersistenceBackend | undefined;
+  try {
+    fallback = withFileLockSync(join(config.dataDir, MIGRATION_LOCK_FILE), decide, lockOptions);
+  } catch (lockError) {
+    if (lockError === error || (lockError as Error).message?.startsWith("Unable to open vector store")) throw lockError;
+    // Waiting for the lock failed: another process may still be migrating.
+    throw error;
+  }
+  if (!fallback) throw error;
+  logger.warn(
+    { error, json: jsonPath, sqlite: sqlitePath },
+    'SQLite vector store unavailable; continuing with the intact JSON index. Set vectorBackend to "json" to make this explicit'
+  );
+  return fallback;
+}
+
+function openSqliteOrFallBack(config: VectorStoreConfig): PersistenceBackend {
+  const lockOptions: FileLockOptions = {
+    timeoutMs: config.lockTimeoutMs,
+    staleMs: config.lockStaleMs,
+    retryMs: config.lockRetryMs,
+  };
+  try {
+    return new SqliteVectorBackend(config.dataDir, config.dimension, config.busyTimeoutMs ?? 5000, {
+      allowEmptyDatabase: config.allowEmptyDatabase,
+      lock: lockOptions,
+    });
+  } catch (error) {
+    return fallBackToJson(config, lockOptions, error);
+  }
+}
+
 export class VectorStore {
   private backend: PersistenceBackend;
   private dimension: number;
@@ -660,16 +778,9 @@ export class VectorStore {
       throw new RangeError("minScore must be a finite number between -1 and 1");
     }
 
-    const backend = config.backend ?? "json";
+    const backend = config.backend ?? DEFAULT_VECTOR_BACKEND;
     if (backend === "sqlite") {
-      this.backend = new SqliteVectorBackend(config.dataDir, config.dimension, config.busyTimeoutMs ?? 5000, {
-        allowEmptyDatabase: config.allowEmptyDatabase,
-        lock: {
-          timeoutMs: config.lockTimeoutMs,
-          staleMs: config.lockStaleMs,
-          retryMs: config.lockRetryMs,
-        },
-      });
+      this.backend = openSqliteOrFallBack(config);
     } else if (backend === "json") {
       this.backend = new JsonFileBackend(config.dataDir, config.dimension, {
         timeoutMs: config.lockTimeoutMs,

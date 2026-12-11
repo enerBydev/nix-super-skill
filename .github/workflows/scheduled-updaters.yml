@@ -199,7 +199,9 @@ jobs:
             import { GraphDB } from './dist/core/graph-db.js';
             import { KnowledgeGraph } from './dist/core/knowledge-graph.js';
             import { EmbeddingRebuild } from './dist/updaters/embedding-rebuild.js';
-            const vectorStore = new VectorStore({ dataDir: '/tmp/knowledge-index', dimension: 768 });
+            // The published nix-knowledge-index artifact is vector-store.json, so this job
+            // pins the JSON backend explicitly instead of following the runtime default.
+            const vectorStore = new VectorStore({ dataDir: '/tmp/knowledge-index', dimension: 768, backend: 'json' });
             const graphDb = new GraphDB({ dataDir: '/tmp/knowledge-index' });
             const knowledgeGraph = new KnowledgeGraph(vectorStore, graphDb, {
               model: 'nomic-embed-text-v1', chunkSize: 512, chunkOverlap: 50, batchSize: 32

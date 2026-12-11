@@ -26,10 +26,10 @@ export const KnowledgeGraphConfigSchema = z.object({
   // Minimum cosine similarity for vector search hits. Default matches the
   // historical hard-coded 0.1 cutoff; -1 disables the cutoff.
   minScore: z.number().min(-1).max(1).default(0.1),
-  // Vector index persistence. "json" keeps the historical vector-store.json
-  // file; "sqlite" stores the index in vector-store.sqlite (importing an
-  // existing JSON index on first open).
-  vectorBackend: z.enum(["json", "sqlite"]).default("json"),
+  // Vector index persistence. "sqlite" (default) stores the index in
+  // vector-store.sqlite and imports an existing vector-store.json on first
+  // open; "json" keeps the historical single-file vector-store.json backend.
+  vectorBackend: z.enum(["json", "sqlite"]).default("sqlite"),
 }).superRefine((config, context) => {
   if (config.chunkOverlap >= config.chunkSize) {
     context.addIssue({
