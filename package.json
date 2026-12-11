@@ -1,6 +1,6 @@
 {
   "name": "nix-super-skill",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Active Nix knowledge pipeline for AI agents",
   "type": "module",
   "main": "./dist/index.js",

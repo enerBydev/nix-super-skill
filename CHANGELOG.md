@@ -5,6 +5,36 @@ All notable changes to the Nix Super Skill will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0](https://github.com/enerBydev/nix-super-skill/compare/v0.5.0...v0.6.0) (2026-12-11)
+
+
+### Features
+
+* **vector-store:** make SQLite the default backend with safe JSON fallback ([#142](https://github.com/enerBydev/nix-super-skill/issues/142)) ([58befc3](https://github.com/enerBydev/nix-super-skill/commit/58befc30db550b5e1d23d230c7e26f68a8321fd0))
+
+
+### Bug Fixes
+
+* **ci:** serialize graph first-open and stabilize host matrix ([#139](https://github.com/enerBydev/nix-super-skill/issues/139)) ([c8a982f](https://github.com/enerBydev/nix-super-skill/commit/c8a982fd0b7cce744bac2bca66eea034e5c9a3ca))
+* **core:** validate pipeline interpolation and destructive tool contracts ([#140](https://github.com/enerBydev/nix-super-skill/issues/140)) ([69074cc](https://github.com/enerBydev/nix-super-skill/commit/69074ccf9dc5c4f7aa3cb122b0e3e844f1331d6d))
+* **mcp:** enforce lifecycle and return structured argument errors ([#141](https://github.com/enerBydev/nix-super-skill/issues/141)) ([022b904](https://github.com/enerBydev/nix-super-skill/commit/022b90421a91cbcc2071857c5674a646b41774e4)), closes [#131](https://github.com/enerBydev/nix-super-skill/issues/131)
+* **mcp:** keep stdio protocol channel clean and survive transport failures ([#138](https://github.com/enerBydev/nix-super-skill/issues/138)) ([dee0713](https://github.com/enerBydev/nix-super-skill/commit/dee07135eee3047c9594a5f05a4978bedc57df90)), closes [#127](https://github.com/enerBydev/nix-super-skill/issues/127)
+* patch protobufjs advisories ([#137](https://github.com/enerBydev/nix-super-skill/issues/137)) ([208cb65](https://github.com/enerBydev/nix-super-skill/commit/208cb65edc5efb7ece717601b13f1f29f2954c2f))
+* **tools:** repair broken generators, schemas, and defaults ([#135](https://github.com/enerBydev/nix-super-skill/issues/135)) ([9d5d0a7](https://github.com/enerBydev/nix-super-skill/commit/9d5d0a7a11a650cc802fcb8952cdb096514f5e52))
+* **vector-store:** make SQLite migration atomic and lock ownership safe ([#136](https://github.com/enerBydev/nix-super-skill/issues/136)) ([50cae00](https://github.com/enerBydev/nix-super-skill/commit/50cae006db032505f5cce9f33484174969b3ae19))
+
+
+### Documentation
+
+* **skill:** complete tool inventory and usage contract ([#134](https://github.com/enerBydev/nix-super-skill/issues/134)) ([3adda20](https://github.com/enerBydev/nix-super-skill/commit/3adda2076e1811afa6baa4e9881a9a245d00752a)), closes [#132](https://github.com/enerBydev/nix-super-skill/issues/132)
+
+
+### Maintenance
+
+* merge main into develop after v0.5.0 ([5b273d6](https://github.com/enerBydev/nix-super-skill/commit/5b273d6cc7f41536110b950a33a608e9f11895cc))
+* prepare 0.6.0 release ([ac47f61](https://github.com/enerBydev/nix-super-skill/commit/ac47f616eab2bb5a6e217c2923dccb4f8b6f90e1))
+* sync main into develop after v0.5.0 ([a6ce9ce](https://github.com/enerBydev/nix-super-skill/commit/a6ce9ce4f8bcc9624f9ea03b4a633afd5bacce7d))
+
 ## [0.5.0](https://github.com/enerBydev/nix-super-skill/compare/v0.4.0...v0.5.0) (2026-12-10)
 
 
