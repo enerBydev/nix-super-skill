@@ -21,9 +21,22 @@ The file must be located at:
 ~/.cache/nix-super-skill/vector-store.json
 ```
 
-`VectorStore` loads this file at startup when `knowledgeGraph.dataDir` is set to `~/.cache/nix-super-skill` and `knowledgeGraph.vectorBackend` is `"json"` (the default). Writes use a temporary file and atomic rename, so subsequent updates do not expose a partially written index.
+`VectorStore` reads this file at startup when `knowledgeGraph.dataDir` is set to `~/.cache/nix-super-skill`. With the default `knowledgeGraph.vectorBackend: "sqlite"`, the first open imports an existing `vector-store.json` in one verified transaction and renames it to `vector-store.json.migrated`; after that the index lives in `vector-store.sqlite`. The published artifact stays JSON, so downloading it as above works for both backends. With `knowledgeGraph.vectorBackend: "json"` the file is used directly, with writes through a temporary file and atomic rename so updates do not expose a partially written index.
 
-With `knowledgeGraph.vectorBackend: "sqlite"` the index lives in `vector-store.sqlite` instead: the first open imports an existing `vector-store.json` in one transaction and renames it to `vector-store.json.migrated`. The published artifact stays JSON, so downloading it as above still works for both backends. See [vector store scale limits](./vector-store-scale.md) for the tradeoffs.
+**Re-downloading does not update a populated SQLite index.** Once `vector-store.sqlite` exists, the JSON file is ignored with a warning: SQLite is authoritative. To replace the index with a freshly downloaded artifact, first remove the SQLite files while no process is running:
+
+```bash
+# Stop every nix-super-skill process first.
+rm -f ~/.cache/nix-super-skill/vector-store.sqlite \
+      ~/.cache/nix-super-skill/vector-store.sqlite-wal \
+      ~/.cache/nix-super-skill/vector-store.sqlite-shm
+# Re-download the artifact into ~/.cache/nix-super-skill, then start again:
+# the next open imports it.
+```
+
+Alternatively use the rollback flow below and keep `vectorBackend: "json"`.
+
+Rollback is **not lossless**: `vector-store.json.migrated` is the index as it was at migration time, and any write since then exists only in SQLite. To roll back, stop the processes, back up (copy) the `vector-store.sqlite*` files including the `-wal`, verify `vector-store.json.migrated` exists (it does not when the SQLite store started empty), move the SQLite files aside, rename the migrated file back, and set `vectorBackend: "json"`. Post-migration writes are not restored. See [vector store scale limits](./vector-store-scale.md) for the tradeoffs and the full procedure.
 
 ## Manual update
 

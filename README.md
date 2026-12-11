@@ -13,7 +13,7 @@
 - **Nix Operations**: `eval`, `build`, `run`, `search`, `option`, `doctor` with timeouts; the Nix build sandbox is not a general execution security boundary
 - **Flakes Management**: `init`, `show`, `check`, `update`, `template` from packaged or remote templates
 - **Devenv Integration**: `up`, `shell`, `generate`, `validate`, `export` to CI
-- **Knowledge Search (MVP)**: Vector search persisted as JSON (default) or SQLite, plus an embedded SQLite graph backend with bounded traversal
+- **Knowledge Search (MVP)**: Vector search persisted as SQLite (default) or JSON, plus an embedded SQLite graph backend with bounded traversal
 - **Pipelines**: Seven validated YAML workflows with typed parameters, dependency checks, and interpolation
 - **Multi-Agent**: OpenCode tools and MCP integration modules; see the implementation status below
 - **Knowledge Updaters**: Documentation/wiki sync, embedding rebuild, and opt-in bounded nixpkgs/GitHub source mining through the updater scheduler and `update` CLI (controlled by `updater.mining`); the scheduled GitHub workflow job is separately gated by `MINING_ENABLED` (and nixpkgs mining by `MINING_NIXPKGS_ENABLED`), retains a short-lived cache artifact, and the rebuild job merges that artifact into the published knowledge index when it exists
@@ -25,7 +25,7 @@
 |------------|--------|
 | Nix eval/build/run/search and diagnostics | Implemented; integration tests run when Nix is available |
 | Flake and devenv tools | Implemented, with external CLI requirements |
-| Vector knowledge search | MVP with JSON (default) or SQLite persistence, cross-process safety, and restart recovery |
+| Vector knowledge search | MVP with SQLite (default) or JSON persistence, cross-process safety, and restart recovery |
 | Graph traversal | Implemented on embedded SQLite (`node:sqlite`); the npm `kuzu` package is deprecated |
 | Hybrid graph+vector ranking | Implemented with reciprocal rank fusion and explicit vector fallback |
 | YAML pipelines | Seven files loaded, validated, packaged, and exercised with mock tools |
@@ -386,7 +386,7 @@ nix:
 knowledgeGraph:
   embeddingsModel: "nomic-embed-text-v1"
   vectorDb: "sqlite-vec" # Reserved; does not select the persistence backend
-  vectorBackend: "json" # Vector index persistence: "json" (default, vector-store.json) or "sqlite" (vector-store.sqlite)
+  vectorBackend: "sqlite" # Vector index persistence: "sqlite" (default, vector-store.sqlite) or "json" (vector-store.json)
   graphDb: "sqlite" # Embedded graph backend; "kuzu" is retained only for config compatibility
   dataDir: "~/.cache/nix-super-skill"
   topK: 10 # Default result limit for knowledge queries

@@ -219,7 +219,9 @@ describe("VectorStore", () => {
 
   it("should reject a corrupt persistent index", async () => {
     await writeFile(join(tempDir, "vector-store.json"), "not json");
-    expect(() => new VectorStore({ dataDir: tempDir, dimension: 768 })).toThrow("Unable to load vector store");
+    expect(() => new VectorStore({ dataDir: tempDir, dimension: 768, backend: "json" })).toThrow(
+      "Unable to load vector store"
+    );
   });
 
   it("should serialize concurrent mutations", async () => {

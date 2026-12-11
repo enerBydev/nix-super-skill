@@ -135,9 +135,18 @@ logging:
     expect(config.knowledgeGraph.minScore).toBe(0.25);
   });
 
-  it("defaults vectorBackend to the legacy JSON file", () => {
-    expect(KnowledgeGraphConfigSchema.parse({}).vectorBackend).toBe("json");
-    expect(loadConfig({ env: {} }).knowledgeGraph.vectorBackend).toBe("json");
+  it("defaults vectorBackend to SQLite and keeps JSON as an explicit opt-out", async () => {
+    expect(KnowledgeGraphConfigSchema.parse({}).vectorBackend).toBe("sqlite");
+    expect(loadConfig({ env: {} }).knowledgeGraph.vectorBackend).toBe("sqlite");
+
+    const configPath = join(tempDir, "config.yaml");
+    await writeFile(configPath, "knowledgeGraph:\n  vectorBackend: json\n");
+    expect(loadConfig({ configPath, env: {} }).knowledgeGraph.vectorBackend).toBe("json");
+
+    await writeFile(configPath, "");
+    expect(loadConfig({ configPath, env: { NIX_SUPER_SKILL_VECTOR_BACKEND: "json" } }).knowledgeGraph.vectorBackend).toBe(
+      "json"
+    );
   });
 
   it("accepts vectorBackend from YAML and the environment, and rejects unknown values", async () => {

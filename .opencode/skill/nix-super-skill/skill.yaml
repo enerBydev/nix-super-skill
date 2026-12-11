@@ -74,7 +74,7 @@ config:
   work_dir: ~/.cache/nix-super-skill
   nixpkgs_path: ~/.cache/nix-super-skill/nixpkgs
   embeddings_model: nomic-embed-text-v1
-  vector_db: json
+  vector_db: sqlite
   graph_db: sqlite
   auto_update: true
   update_interval: 24h (documentation/wiki only)
