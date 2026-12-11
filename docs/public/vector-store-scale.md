@@ -76,17 +76,27 @@ when there is no JSON index to fall back to.
 ### Migration and rollback
 
 The first open with the SQLite backend imports `vector-store.json` and renames
-it to `vector-store.json.migrated`, so rollback is lossless:
+it to `vector-store.json.migrated`. **Rollback is not lossless.** The migrated
+file is a snapshot of the index at migration time, not a live mirror: anything
+written after the migration lives only in SQLite and is not in that snapshot.
+When the SQLite store started empty (there was no JSON index), no `.migrated`
+file exists at all, so there is nothing to restore.
+
+To go back to the JSON backend:
 
 1. Stop every process using the data directory.
-2. Delete `vector-store.sqlite`, `vector-store.sqlite-wal`, and
-   `vector-store.sqlite-shm` (or move them aside for inspection).
-3. Rename `vector-store.json.migrated` back to `vector-store.json`.
-4. Set `knowledgeGraph.vectorBackend: "json"` (or
+2. **Back up (copy, do not delete)** `vector-store.sqlite`,
+   `vector-store.sqlite-wal`, and `vector-store.sqlite-shm`. The WAL may hold
+   committed writes that were not checkpointed yet.
+3. **Verify `vector-store.json.migrated` exists.** If it does not, stop: there
+   is no snapshot to restore. Keep using SQLite, or export the current index
+   from SQLite first.
+4. Move the SQLite files aside (keep the backup from step 2).
+5. Rename `vector-store.json.migrated` back to `vector-store.json`.
+6. Set `knowledgeGraph.vectorBackend: "json"` (or
    `NIX_SUPER_SKILL_VECTOR_BACKEND=json`) before starting again.
-
-Anything written after the migration lives only in SQLite and is lost on
-rollback; the migrated JSON is a snapshot of the index at migration time.
+7. Writes made after the migration are not restored. If they matter, re-apply
+   or re-mine them; the step-2 backup is the only copy left.
 
 ## Benchmark
 
@@ -216,9 +226,12 @@ Evidence for the switch:
 Costs accepted with the switch:
 
 - **One-time import** on first open (about 1 s at the real index size).
-- **`node:sqlite` is experimental on Node 22** (stable on Node 24): it prints an
-  `ExperimentalWarning` on Node 22. The graph backend already uses the same
-  runtime, so this is not a new dependency.
+- **`node:sqlite` is not stable on any supported Node line.** Node 22 marks it
+  experimental (it prints an `ExperimentalWarning`), and Node 24.22.3 documents
+  it as a release candidate (Stability 1.2), so its API may still change. The
+  graph backend already uses the same runtime, so this is not a new dependency;
+  if a future Node change breaks it, `vectorBackend: "json"` is the escape
+  hatch.
 - **WAL side files** (`vector-store.sqlite-wal`, `-shm`) appear next to the
   database.
 

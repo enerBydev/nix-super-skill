@@ -670,8 +670,13 @@ function sqliteFallbackBlocker(dbPath: string, dimension: number): string | null
   let stats;
   try {
     stats = statSync(dbPath);
-  } catch {
-    return null; // No database file yet: a fresh SQLite store is legitimate.
+  } catch (error) {
+    // Only a confirmed ENOENT means the database is absent. Any other error
+    // (EACCES on a symlinked or inaccessible database, ELOOP, EIO, ...) may be
+    // hiding a populated store, so it blocks the fallback instead of enabling
+    // it.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    return `the SQLite path cannot be inspected (${(error as Error).message})`;
   }
   // A path that is not a regular file (for example a directory squatting on
   // it) cannot hold SQLite data, so it does not block the fallback.
@@ -711,12 +716,21 @@ function sqliteFallbackBlocker(dbPath: string, dimension: number): string | null
   }
 }
 
-/** True once the SQLite path is a regular file, which ends a JSON fallback session. */
-function sqlitePathOccupied(dbPath: string): boolean {
+/**
+ * Why the SQLite path may already hold a store, or null when it is confirmed
+ * absent (ENOENT) and a JSON write cannot become invisible.
+ *
+ * Only ENOENT means absent. An inaccessible path (EACCES on a symlinked or
+ * permission-denied database) may hold data that a JSON write would hide, so it
+ * is reported as blocking with the exact error instead of being treated as
+ * absence.
+ */
+function sqlitePathBlocker(dbPath: string): string | null {
   try {
-    return statSync(dbPath).isFile();
-  } catch {
-    return false;
+    return statSync(dbPath).isFile() ? "it is now a regular file" : null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    return `it cannot be inspected (${(error as Error).message})`;
   }
 }
 
@@ -751,9 +765,10 @@ class FallbackJsonBackend implements PersistenceBackend {
     return withFileLock(
       this.migrationLockPath,
       async () => {
-        if (sqlitePathOccupied(this.sqlitePath)) {
+        const blocker = sqlitePathBlocker(this.sqlitePath);
+        if (blocker !== null) {
           throw new Error(
-            `Refusing to write to the JSON fallback: ${this.sqlitePath} can now host a SQLite store, so this fallback session has ended and the write could become invisible. Restart with the default SQLite backend.`
+            `Refusing to write to the JSON fallback: ${this.sqlitePath} may hold a SQLite store (${blocker}), so this fallback session has ended and the write could become invisible. Restart with the default SQLite backend.`
           );
         }
         await action();

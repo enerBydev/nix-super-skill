@@ -8,7 +8,7 @@ import {
 import { withFileLock } from "../../../src/core/file-lock.js";
 import { KnowledgeItem } from "../../../src/core/types.js";
 import { existsSync } from "fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -520,6 +520,55 @@ describe("VectorStore default backend", () => {
     } finally {
       imported.close();
     }
+  });
+
+  // chmod 000 does not restrict root, so these cases need a non-root user.
+  const itUnlessRoot = process.getuid?.() === 0 ? it.skip : it;
+
+  itUnlessRoot("does not fall back at open when the SQLite path cannot be inspected (EACCES)", async () => {
+    await writeFile(join(tempDir, "vector-store.json"), jsonDocument([itemWith("json-item", embeddingAt(0.5))]));
+    const blocked = join(tempDir, "blocked");
+    await mkdir(blocked);
+    await symlink(join(blocked, "vector-store.sqlite"), join(tempDir, "vector-store.sqlite"));
+    await chmod(blocked, 0o000);
+    try {
+      // Only a confirmed ENOENT means absent: EACCES may hide a populated
+      // database, so the open must fail instead of serving the JSON index.
+      expect(() => new VectorStore({ dataDir: tempDir, dimension: DIMENSION })).toThrow("Unable to load vector store");
+    } finally {
+      await chmod(blocked, 0o755);
+    }
+  });
+
+  itUnlessRoot("refuses a fallback write when the SQLite path cannot be inspected (EACCES)", async () => {
+    // A opens in fallback mode because vector-store.sqlite is a directory.
+    await writeFile(join(tempDir, "vector-store.json"), jsonDocument([itemWith("seed", embeddingAt(0.5))]));
+    await mkdir(join(tempDir, "vector-store.sqlite"));
+    const a = new VectorStore({ dataDir: tempDir, dimension: DIMENSION });
+    try {
+      expect(await a.count()).toBe(1);
+
+      // The path becomes an inaccessible symlink: stat fails with EACCES, not
+      // ENOENT, so it may hide a populated database.
+      await rm(join(tempDir, "vector-store.sqlite"), { recursive: true, force: true });
+      const blocked = join(tempDir, "blocked");
+      await mkdir(blocked);
+      await symlink(join(blocked, "vector-store.sqlite"), join(tempDir, "vector-store.sqlite"));
+      await chmod(blocked, 0o000);
+      try {
+        await expect(a.upsert([itemWith("hidden", embeddingAt(0.4))])).rejects.toThrow(
+          "may hold a SQLite store"
+        );
+      } finally {
+        await chmod(blocked, 0o755);
+      }
+    } finally {
+      a.close();
+    }
+
+    // The refused write is not in the JSON source.
+    const json = JSON.parse(await readFile(join(tempDir, "vector-store.json"), "utf8"));
+    expect(json.items.map((item: KnowledgeItem) => item.id)).toEqual(["seed"]);
   });
 
   it("never acknowledges a fallback write that a later SQLite open would hide", async () => {

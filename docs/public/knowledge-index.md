@@ -36,7 +36,7 @@ rm -f ~/.cache/nix-super-skill/vector-store.sqlite \
 
 Alternatively use the rollback flow below and keep `vectorBackend: "json"`.
 
-Rollback restores the migrated file (stop the processes, delete the `vector-store.sqlite*` files, rename `vector-store.json.migrated` back, and set `vectorBackend: "json"`). See [vector store scale limits](./vector-store-scale.md) for the tradeoffs and the full migration/rollback procedure.
+Rollback is **not lossless**: `vector-store.json.migrated` is the index as it was at migration time, and any write since then exists only in SQLite. To roll back, stop the processes, back up (copy) the `vector-store.sqlite*` files including the `-wal`, verify `vector-store.json.migrated` exists (it does not when the SQLite store started empty), move the SQLite files aside, rename the migrated file back, and set `vectorBackend: "json"`. Post-migration writes are not restored. See [vector store scale limits](./vector-store-scale.md) for the tradeoffs and the full procedure.
 
 ## Manual update
 
