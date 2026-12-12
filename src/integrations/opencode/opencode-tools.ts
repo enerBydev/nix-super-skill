@@ -9,6 +9,7 @@ import { PipelineEngine } from "../../core/pipeline-engine.js";
 import { createNixEvalTool } from "../../skills/nix-core/tools/nix-eval.js";
 import { createNixBuildTool } from "../../skills/nix-core/tools/nix-build.js";
 import { createNixRunTool } from "../../skills/nix-core/tools/nix-run.js";
+import { createNixDevelopTool } from "../../skills/nix-core/tools/nix-develop.js";
 import { createNixSearchTool } from "../../skills/nix-core/tools/nix-search.js";
 import { createNixOptionTool } from "../../skills/nix-core/tools/nix-option.js";
 import { createNixDoctorTool } from "../../skills/nix-core/tools/nix-doctor.js";
@@ -46,6 +47,7 @@ export function createOpenCodeTools(
     createNixEvalTool(executor),
     createNixBuildTool(executor),
     createNixRunTool(executor),
+    createNixDevelopTool(executor),
     createNixSearchTool(executor),
     createNixOptionTool(executor),
     createNixDoctorTool(executor),

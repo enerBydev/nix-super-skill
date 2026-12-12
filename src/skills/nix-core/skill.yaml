@@ -5,6 +5,7 @@ tools:
   - "nix.eval"
   - "nix.build"
   - "nix.run"
+  - "nix.develop"
   - "nix.search"
   - "nix.option"
   - "nix.doctor"

@@ -30,6 +30,13 @@ export interface NixBuildOptions {
   printOutPaths?: boolean;
 }
 
+export interface NixDevelopOptions {
+  flake: string;
+  command: string[];
+  system?: string;
+  timeoutMs?: number;
+}
+
 export interface NixSearchOptions {
   query: string;
   type?: "packages" | "options" | "modules";

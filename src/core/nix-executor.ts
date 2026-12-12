@@ -2,15 +2,32 @@
 
 import { spawn, SpawnOptions } from "child_process";
 import { mkdir } from "fs/promises";
-import { existsSync } from "fs";
+import { existsSync, statSync } from "fs";
 import { resolve } from "path";
-import { NixConfig, NixEvalOptions, NixBuildOptions, NixSearchOptions, NixOptionOptions, ToolResult, successResult, errorResult } from "./types.js";
+import {
+  NixConfig, NixEvalOptions, NixBuildOptions, NixDevelopOptions, NixSearchOptions, NixOptionOptions,
+  ToolResult, successResult, errorResult,
+} from "./types.js";
 import { NixError, NixTimeoutError, NixNotFoundError } from "./errors.js";
 import { withSpan } from "./tracing.js";
 import { toolDuration } from "./metrics.js";
 import { getLogger, truncateForLog } from "./logger.js";
 
 const logger = getLogger();
+
+const DEFAULT_DEVELOP_TIMEOUT_MS = 600000;
+const MAX_DEVELOP_TIMEOUT_MS = 3600000;
+
+/** Raw outcome of one child process, before it is turned into a ToolResult. */
+interface CommandOutcome {
+  stdout: string;
+  stderr: string;
+  exitCode: number | null;
+  signal: NodeJS.Signals | null;
+  timedOut: boolean;
+  outputExceeded: boolean;
+  durationMs: number;
+}
 
 const CHILD_ENV_ALLOWLIST = [
   "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
@@ -43,85 +60,123 @@ export class NixExecutor {
     binary: string = this.config.nixBinary
   ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
     return withSpan("nix.cli", async (span) => {
-      span.setAttribute("nix.command", this.commandName(args));
-      span.setAttribute("nix.arg_count", args.length);
-      span.setAttribute("nix.timeout_ms", timeoutMs);
-
-      const startTime = Date.now();
-
-      try {
-        await this.spawnAsync("which", [binary]);
-      } catch {
-        throw new NixNotFoundError(binary);
+      const outcome = await this.executeCommand(args, { options, timeoutMs, binary, span });
+      if (outcome.timedOut) {
+        throw new NixTimeoutError(this.commandName(args), timeoutMs);
       }
-
-      const child = spawn(binary, args, {
-        stdio: ["ignore", "pipe", "pipe"],
-        detached: process.platform !== "win32",
-        env: {
-          ...this.buildChildEnv(),
-          NIX_CONFIG: this.buildNixConfig(),
-        },
-        ...options,
-      });
-
-      const maxOutputBytes = 10 * 1024 * 1024;
-      let stdout = "";
-      let stderr = "";
-      let outputExceeded = false;
-      const appendOutput = (current: string, data: unknown): string => {
-        if (outputExceeded) return current;
-        const next = current + String(data);
-        if (Buffer.byteLength(next) > maxOutputBytes) {
-          outputExceeded = true;
-          this.killProcess(child);
-          return current;
-        }
-        return next;
-      };
-      child.stdout?.on("data", (data) => { stdout = appendOutput(stdout, data); });
-      child.stderr?.on("data", (data) => { stderr = appendOutput(stderr, data); });
-
-      let timeout: NodeJS.Timeout | undefined;
-      const exitPromise = this.waitForClose(child);
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        timeout = setTimeout(() => {
-          this.killProcess(child);
-          reject(new NixTimeoutError(this.commandName(args), timeoutMs));
-        }, timeoutMs);
-      });
-
-      try {
-        const exitCode = await Promise.race([exitPromise, timeoutPromise]);
-
-        const duration = (Date.now() - startTime) / 1000;
-        toolDuration.observe({ tool: this.commandName(args) }, duration);
-        span.setAttribute("nix.exit_code", exitCode);
-        span.setAttribute("nix.duration_ms", Date.now() - startTime);
-
-        if (outputExceeded) {
-          throw new NixError("Nix command output exceeded 10 MiB", "OUTPUT_LIMIT", stdout, stderr);
-        }
-        if (exitCode !== 0) {
-          throw new NixError(
-            `Nix command failed: ${this.commandName(args)}`,
-            "COMMAND_FAILED",
-            stdout,
-            stderr,
-            exitCode
-          );
-        }
-
-        return { stdout, stderr, exitCode };
-      } finally {
-        if (timeout) clearTimeout(timeout);
+      if (outcome.outputExceeded) {
+        throw new NixError("Nix command output exceeded 10 MiB", "OUTPUT_LIMIT", outcome.stdout, outcome.stderr);
       }
+      if (outcome.exitCode !== 0) {
+        throw new NixError(
+          `Nix command failed: ${this.commandName(args)}`,
+          "COMMAND_FAILED",
+          outcome.stdout,
+          outcome.stderr,
+          outcome.exitCode ?? 1
+        );
+      }
+      return { stdout: outcome.stdout, stderr: outcome.stderr, exitCode: outcome.exitCode ?? 0 };
     });
   }
 
-  private waitForClose(child: ReturnType<typeof spawn>): Promise<number> {
+  // Runs one child process with a timeout, output cap, and no TTY. Arguments are
+  // always an argv array: nothing here goes through a shell, so a token such as
+  // `$(rm -rf /)` reaches the child literally. The raw outcome (including a
+  // timeout with partial output) is returned so callers can shape it.
+  private async executeCommand(
+    args: string[],
+    options: {
+      options?: SpawnOptions;
+      timeoutMs: number;
+      binary?: string;
+      span?: { setAttribute: (name: string, value: string | number) => void };
+    }
+  ): Promise<CommandOutcome> {
+    const timeoutMs = options.timeoutMs;
+    const binary = options.binary ?? this.config.nixBinary;
+    const span = options.span;
+    const startTime = Date.now();
+
+    span?.setAttribute("nix.command", binary === this.config.nixBinary ? this.commandName(args) : binary);
+    span?.setAttribute("nix.arg_count", args.length);
+    span?.setAttribute("nix.timeout_ms", timeoutMs);
+
+    try {
+      await this.spawnAsync("which", [binary]);
+    } catch {
+      throw new NixNotFoundError(binary);
+    }
+
+    const child = spawn(binary, args, {
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: process.platform !== "win32",
+      env: {
+        ...this.buildChildEnv(),
+        NIX_CONFIG: this.buildNixConfig(),
+        // No interactive shell, ever: `nix develop` must not block on prompts.
+        GIT_TERMINAL_PROMPT: "0",
+        NIX_NO_INTERACTIVE: "1",
+      },
+      ...options.options,
+    });
+
+    const maxOutputBytes = 10 * 1024 * 1024;
+    let stdout = "";
+    let stderr = "";
+    let outputExceeded = false;
+    const appendOutput = (current: string, data: unknown): string => {
+      if (outputExceeded) return current;
+      const next = current + String(data);
+      if (Buffer.byteLength(next) > maxOutputBytes) {
+        outputExceeded = true;
+        this.killProcess(child);
+        return current;
+      }
+      return next;
+    };
+    child.stdout?.on("data", (data) => { stdout = appendOutput(stdout, data); });
+    child.stderr?.on("data", (data) => { stderr = appendOutput(stderr, data); });
+
+    let timeout: NodeJS.Timeout | undefined;
+    let timedOut = false;
+    const exit = this.waitForExit(child);
+    const timeoutPromise = new Promise<"timeout">((resolveTimeout) => {
+      timeout = setTimeout(() => {
+        timedOut = true;
+        this.killProcess(child);
+        resolveTimeout("timeout");
+      }, timeoutMs);
+    });
+
+    try {
+      const result = await Promise.race([exit, timeoutPromise]);
+      const durationMs = Date.now() - startTime;
+      toolDuration.observe({ tool: this.commandName(args) }, durationMs / 1000);
+
+      if (timedOut) {
+        // Give the killed process a moment to flush final output, but never
+        // wait on it: a process ignoring SIGKILL would hang the tool.
+        await Promise.race([exit, new Promise((resolveWait) => setTimeout(resolveWait, 250))]);
+        span?.setAttribute("nix.exit_code", -1);
+        span?.setAttribute("nix.duration_ms", durationMs);
+        return { stdout, stderr, exitCode: null, signal: null, timedOut: true, outputExceeded, durationMs };
+      }
+
+      const { exitCode, signal } = result as { exitCode: number | null; signal: NodeJS.Signals | null };
+      span?.setAttribute("nix.exit_code", exitCode ?? -1);
+      span?.setAttribute("nix.duration_ms", durationMs);
+      return { stdout, stderr, exitCode, signal, timedOut: false, outputExceeded, durationMs };
+    } finally {
+      if (timeout) clearTimeout(timeout);
+    }
+  }
+
+  private waitForExit(
+    child: ReturnType<typeof spawn>
+  ): Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }> {
     return new Promise((resolve, reject) => {
-      child.on("close", (code) => resolve(code ?? 1));
+      child.on("close", (code, signal) => resolve({ exitCode: code, signal }));
       child.on("error", reject);
     });
   }
@@ -281,6 +336,84 @@ export class NixExecutor {
         return successResult(stdout);
       } catch (error) {
         logger.error({ error: this.errorForLog(error), command: this.commandName(nixArgs) }, "nix run failed");
+        return this.toErrorResult(error);
+      }
+    });
+  }
+
+  async develop(options: NixDevelopOptions): Promise<ToolResult> {
+    return withSpan("nix.develop", async (_span) => {
+      const flake = options.flake?.trim();
+      if (!flake) {
+        return errorResult("flake must be a non-empty flake reference or path");
+      }
+      const command = options.command;
+      if (!Array.isArray(command) || command.length === 0) {
+        return errorResult("command must contain at least one argv token");
+      }
+      const emptyToken = command.findIndex((token) => typeof token !== "string" || token.length === 0);
+      if (emptyToken >= 0) {
+        return errorResult(`command[${emptyToken}] must be a non-empty string`);
+      }
+      const timeoutMs = options.timeoutMs ?? DEFAULT_DEVELOP_TIMEOUT_MS;
+      if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > MAX_DEVELOP_TIMEOUT_MS) {
+        return errorResult(`timeoutMs must be an integer between 1000 and ${MAX_DEVELOP_TIMEOUT_MS}`);
+      }
+
+      // A local flake reference ("." , "/tmp/proj", "./proj#devShell") that
+      // resolves to a directory runs with that directory as cwd, so relative
+      // imports inside the flake work. Remote references (github:user/repo) and
+      // registry names (nixpkgs) inherit the workspace cwd.
+      const localPath = flake.split("#")[0]!;
+      const pathLike = localPath === "" || localPath.startsWith(".") || localPath.startsWith("/");
+      let cwd: string | undefined;
+      if (localPath !== "") {
+        const candidate = resolve(localPath);
+        if (pathLike && !existsSync(candidate)) {
+          return errorResult(`Flake path does not exist: ${localPath}`, { code: "FLAKE_NOT_FOUND", path: localPath });
+        }
+        if (existsSync(candidate) && statSync(candidate).isDirectory()) cwd = candidate;
+      }
+
+      // argv only: "--command" takes the remaining tokens verbatim, so no
+      // token is ever shell-interpreted.
+      const args = ["--extra-experimental-features", "nix-command flakes", "develop", flake];
+      if (options.system !== undefined) args.push("--system", options.system);
+      args.push("--command", ...command);
+
+      try {
+        const outcome = await this.executeCommand(args, {
+          options: cwd ? { cwd } : {},
+          timeoutMs,
+          span: _span,
+        });
+        const data = {
+          exitCode: outcome.exitCode,
+          stdout: outcome.stdout,
+          stderr: outcome.stderr,
+          ...(outcome.signal ? { signal: outcome.signal } : {}),
+          timedOut: outcome.timedOut,
+          durationMs: outcome.durationMs,
+        };
+        if (outcome.timedOut) {
+          logger.warn({ command: this.commandName(args), timeoutMs }, "nix develop timed out");
+          return successResult(data);
+        }
+        if (outcome.outputExceeded) {
+          return errorResult("nix develop output exceeded 10 MiB", {
+            code: "OUTPUT_LIMIT",
+            ...data,
+          });
+        }
+        return successResult(data);
+      } catch (error) {
+        logger.error({ error: this.errorForLog(error), command: this.commandName(args) }, "nix develop failed");
+        if (error instanceof NixNotFoundError) {
+          return errorResult(
+            `${error.message}; install Nix from https://nixos.org/download or set nix.nixBinary / NIX_SUPER_SKILL_NIX_BINARY`,
+            { code: error.code }
+          );
+        }
         return this.toErrorResult(error);
       }
     });
