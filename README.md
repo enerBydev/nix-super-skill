@@ -40,8 +40,25 @@
 
 ### OpenCode (Primary)
 
+OpenCode v2 has no `opencode skill install` subcommand. Install the skill and the MCP server separately.
+
+1. Install the skill where OpenCode discovers it (global or per project). OpenCode V2 reads `skills/<id>/SKILL.md`. From a checkout of this repository:
+
 ```bash
-opencode skill install github:enerBydev/nix-super-skill
+# Global: available in every project (use .opencode/skills/ for a project-local install)
+mkdir -p ~/.config/opencode/skills/nix-super-skill
+cp .opencode/skills/nix-super-skill/SKILL.md .opencode/skill/nix-super-skill/USAGE.md \
+  ~/.config/opencode/skills/nix-super-skill/
+```
+
+   From the npm package, the same two files live under
+   `node_modules/nix-super-skill/.opencode/skills/nix-super-skill/SKILL.md` and
+   `node_modules/nix-super-skill/.opencode/skill/nix-super-skill/USAGE.md`.
+
+2. Register the MCP server (nothing installs it automatically):
+
+```bash
+opencode mcp add nix-super-skill -- npx -y nix-super-skill mcp
 ```
 
 Then in OpenCode:

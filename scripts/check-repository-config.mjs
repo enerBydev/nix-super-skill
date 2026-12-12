@@ -4,7 +4,7 @@ import { validateCiTriggerWorkflows } from "./ci-trigger-policy.mjs";
 import { validateInstallScriptPolicy } from "./install-script-policy.mjs";
 import { validateChangelog, validateReleaseWorkflow } from "./release-policy.mjs";
 import { validateScheduledMiningWorkflow } from "./scheduled-mining-policy.mjs";
-import { validateSkillManifest } from "./skill-manifest-policy.mjs";
+import { skillMarkdownPath, validateSkillManifest } from "./skill-manifest-policy.mjs";
 import { evaluateTypeScript7Readiness } from "./typescript-toolchain-policy.mjs";
 
 const errors = [];
@@ -78,6 +78,7 @@ errors.push(...validateSkillManifest({
   skillManifest,
   packageManifest,
   usageExists: existsSync(".opencode/skill/nix-super-skill/USAGE.md"),
+  skillMarkdown: existsSync(skillMarkdownPath) ? readFileSync(skillMarkdownPath, "utf8") : undefined,
 }));
 
 const release = JSON.parse(readFileSync("release-please-config.json", "utf8"));
