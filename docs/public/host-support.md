@@ -62,14 +62,19 @@ Version: OpenCode v2.4.3.
 
 - **Discovery: validated.** In a project with an `opencode.json` MCP entry,
   `opencode debug config` resolved the server, including its command array.
-- **Instructions: not tested.** The skill files
-  (`.opencode/skill/nix-super-skill/skill.yaml` and `USAGE.md`) are shipped, but
-  loading them through the OpenCode skill installer was not exercised. OpenCode
-  v2.4.3 has no `opencode skill` subcommand, so the documented
-  `opencode skill install` path cannot run on this version. The server's
+- **Instructions: packaged for discovery, loading not tested.** OpenCode V2
+  discovers skills only from `skills/<id>/SKILL.md` (global
+  `~/.config/opencode/skills`, project `.opencode/skills`, plus the
+  `.claude/skills` and `.agents/skills` compatibility paths). The package now
+  ships `.opencode/skills/nix-super-skill/SKILL.md` with `name` and
+  `description` frontmatter, next to the legacy
+  `.opencode/skill/nix-super-skill/skill.yaml` and `USAGE.md` used by other
+  hosts. A probe confirmed that `skills/<id>/SKILL.md` is discovered while
+  `skills/<id>/skill.yaml` and the singular `skill/<id>/skill.yaml` are not.
+  Whether OpenCode loads the shipped skill end-to-end was not exercised: there
+  is no `opencode skill` subcommand in v2.4.3 to install it, and the server's
   `GET /api/skill` endpoint returned an empty list even with a probe `SKILL.md`
-  in the global skills directory, so it provides no evidence that instructions
-  load.
+  in the global skills directory, so it provides no evidence either way.
 - **MCP and tools: validated by an agent session.** A real agent executed MCP
   tools from this server. The deterministic script does not repeat this because
   it would require an LLM call. `GET /api/mcp` in standalone mode also returned
@@ -184,4 +189,5 @@ fails.
 - Codex instruction loading (no `AGENTS.md` is shipped).
 - Claude Code MCP health or tool execution.
 - Gemini discovery, MCP, tools, or hooks.
-- OpenCode skill installation, hook execution, or slash commands.
+- OpenCode skill loading (the package ships a discoverable `SKILL.md`, but
+  loading it end-to-end was not tested), hook execution, or slash commands.
