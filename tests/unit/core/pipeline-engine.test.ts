@@ -273,6 +273,17 @@ describe("new-project target resolution", () => {
     expect(first.projectDir).not.toBe(second.projectDir);
   });
 
+  it("keeps the parent component short for a long but valid project name", () => {
+    const name = "a".repeat(207);
+    const target = resolveProjectTarget(name);
+    if ("error" in target) throw new Error(target.error);
+    const parent = target.projectDir.split("/").at(-2)!;
+    expect(parent).toMatch(/^nix-project-[0-9a-f-]{36}$/);
+    expect(Buffer.byteLength(parent)).toBeLessThan(255);
+    expect(target.projectDir.endsWith(`/${name}`)).toBe(true);
+    expect(Buffer.byteLength(name)).toBeLessThan(255);
+  });
+
   it("rejects an absolute projectName unless explicitly allowed", () => {
     expect(resolveProjectTarget("/home/someone/demo")).toEqual({
       error: 'projectName must be a bare name, not an absolute path: /home/someone/demo; pass projectDir for an explicit target',
@@ -367,6 +378,30 @@ describe("new-project pipeline target handling", () => {
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error).toContain("projectName must be a bare name");
     for (const tool of tools) expect(tool.execute).not.toHaveBeenCalled();
+  });
+
+  it("leaves a projectDir declared by a custom pipeline untouched", async () => {
+    const tools = recordingTools();
+    const engine = new PipelineEngine(pipelinesDir, tools);
+    await engine.loadPipelines();
+    (engine as any).pipelines.set("validate-existing", {
+      name: "validate-existing",
+      description: "Custom pipeline that validates an existing directory",
+      version: "1.0.0",
+      params: { projectDir: { type: "string", required: true } },
+      steps: [{ id: "check", tool: "nix.devenv.validate", params: { projectDir: "{{projectDir}}" } }],
+      outputs: {},
+    });
+
+    // A relative path is rejected for new-project, but a custom pipeline only
+    // declared the param; it must receive the caller's value unchanged.
+    const result = await engine.run({
+      pipeline: "validate-existing",
+      params: { projectDir: "relative/dir" },
+    });
+
+    expect(result.success, result.success ? undefined : result.error).toBe(true);
+    expect(calledParams(tools, "nix.devenv.validate").projectDir).toBe("relative/dir");
   });
 
   it("accepts an absolute projectName when allowAbsoluteProjectName is true", async () => {

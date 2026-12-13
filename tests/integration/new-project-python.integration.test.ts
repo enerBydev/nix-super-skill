@@ -24,8 +24,32 @@ function executor(): NixExecutor {
   });
 }
 
+// Pass the features on every call instead of relying on the machine's nix
+// configuration: a CI runner may have neither the user nix.conf nor NIX_CONFIG.
+const NIX_FEATURES = ["--extra-experimental-features", "nix-command flakes"];
+
 function nix(args: string[], cwd: string, env?: NodeJS.ProcessEnv) {
-  return spawnSync("nix", args, { cwd, env, encoding: "utf8", timeout: 900000, maxBuffer: 64 * 1024 * 1024 });
+  return spawnSync("nix", [...NIX_FEATURES, ...args], {
+    cwd,
+    env,
+    encoding: "utf8",
+    timeout: 900000,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+}
+
+// The devShell output is per-system; ask nix for the host system instead of
+// hardcoding x86_64-linux so the test also runs on Darwin and aarch64.
+let hostSystem: string | undefined;
+function currentSystem(): string {
+  if (hostSystem === undefined) {
+    const result = nix(["eval", "--raw", "--impure", "--expr", "builtins.currentSystem"], tmpdir());
+    if (result.status !== 0 || !result.stdout.trim()) {
+      throw new Error(`nix eval builtins.currentSystem failed: ${result.stderr}`);
+    }
+    hostSystem = result.stdout.trim();
+  }
+  return hostSystem;
 }
 
 // Isolates HOME for a test instead of ignoring entries in the real home: with
@@ -40,11 +64,6 @@ async function isolateHome(workDir: string): Promise<string> {
   vi.stubEnv("XDG_CACHE_HOME", join(workDir, "xdg", "cache"));
   vi.stubEnv("XDG_DATA_HOME", join(workDir, "xdg", "data"));
   vi.stubEnv("XDG_CONFIG_HOME", join(workDir, "xdg", "config"));
-  // The isolated HOME has no user nix.conf, so enable the features these
-  // tests use explicitly instead of inheriting them from the developer's
-  // machine (CI has no user config either). NIX_CONFIG is inherited by the
-  // NixExecutor's child processes as well.
-  vi.stubEnv("NIX_CONFIG", "experimental-features = nix-command flakes");
   return home;
 }
 
@@ -98,7 +117,7 @@ describe("new-project pipeline for Python with real Nix", () => {
     const check = nix(["flake", "check", "--no-build"], target);
     expect(check.status, check.stderr).toBe(0);
 
-    const devShell = nix(["build", ".#devShells.x86_64-linux.default", "--no-link"], target);
+    const devShell = nix(["build", `.#devShells.${currentSystem()}.default`, "--no-link"], target);
     expect(devShell.status, devShell.stderr).toBe(0);
 
     await expectNothingWrittenToHome(home, "demo-python");
@@ -131,11 +150,9 @@ describe("new-project pipeline for Python with real Nix", () => {
     await Promise.all(
       ["store", "state", "log", "conf", "cache", "config"].map((dir) => mkdir(join(root, dir), { recursive: true }))
     );
-    // The private NIX_CONF_DIR must be self-contained: without a nix.conf,
-    // `nix flake` fails with "experimental Nix feature 'nix-command' is
-    // disabled" (the local run only worked because the user config enabled
-    // it). Declare the features the test uses, plus the binary cache so the
-    // pristine store can fetch inputs.
+    // The private NIX_CONF_DIR is self-contained: it declares the features
+    // the test uses (the helper also passes them on the command line) and the
+    // binary cache so the pristine store can fetch inputs.
     await writeFile(
       join(root, "conf", "nix.conf"),
       [

@@ -78,9 +78,15 @@ describe("nix-flakes tool execution", () => {
     flakeUpdate: vi.fn().mockResolvedValue(successResult("updated")),
   };
 
-  it("forwards flake.init options", async () => {
+  it("forwards flake.init options and reports the resolved target", async () => {
     const params = { template: "github:org/tpl#rust", targetDir: "/tmp/project", overwrite: false };
-    expect(await createFlakeInitTool(executor as any).execute(params)).toEqual(successResult("initialized"));
+    const result = await createFlakeInitTool(executor as any).execute(params);
+    expect(result.success).toBe(true);
+    expect(result.data).toEqual({
+      stdout: "initialized",
+      targetDir: "/tmp/project",
+      flakePath: "/tmp/project/flake.nix",
+    });
     expect(executor.flakeInit).toHaveBeenCalledWith(params);
   });
 
@@ -179,6 +185,25 @@ describe("nix-flakes tool execution", () => {
       expect(executor.flakeInit).not.toHaveBeenCalled();
       expect(await readFile(join(target, "flake.nix"), "utf8")).toContain("Python");
     });
+
+    it("flake.init reports the resolved target for an external template", async () => {
+      const target = await tempTarget("external");
+      const executor = { flakeInit: vi.fn(async () => successResult("initialized from path template")) };
+      const result = await createFlakeInitTool(executor as any).execute({
+        template: "path:/tmp/opencode/fixture-template",
+        targetDir: target,
+      });
+
+      expect(result.success).toBe(true);
+      expect(executor.flakeInit).toHaveBeenCalledOnce();
+      // The executor only returns stdout, but pipeline outputs reference
+      // targetDir/flakePath, so they must be present for external templates too.
+      expect(result.data).toMatchObject({
+        stdout: "initialized from path template",
+        targetDir: target,
+        flakePath: join(target, "flake.nix"),
+      });
+    });
   });
 });
 
@@ -223,6 +248,9 @@ describe("python-pkg template output shape", () => {
     expect(flake).not.toContain("poetry2nix");
     expect(flake).not.toContain("python312Packages.poetry");
     expect(devenv).not.toContain("python312Packages.poetry");
+    // devenv defaults languages.python.package to pkgs.python3; the template
+    // installs pytest from python312Packages, so the interpreter must match.
+    expect(devenv).toContain("languages.python.package = pkgs.python312;");
   });
 
   it("keeps the devShell a plain mkShell that does not force devenv test derivations", async () => {

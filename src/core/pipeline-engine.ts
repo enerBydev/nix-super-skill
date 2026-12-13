@@ -83,7 +83,10 @@ export function resolveProjectTarget(
     };
   }
 
-  return { projectDir: join(tmpdir(), `nix-project-${name}-${randomUUID()}`, name), temporary: true };
+  // The parent stays short: a valid project name can be ~200 characters, and
+  // repeating it in the parent component would exceed the 255-byte filename
+  // limit. The final component is still the project name.
+  return { projectDir: join(tmpdir(), `nix-project-${randomUUID()}`, name), temporary: true };
 }
 
 const PROJECT_TEMPLATES: Record<string, string> = {
@@ -514,9 +517,11 @@ export class PipelineEngine {
 
       // Resolve the project target once (see resolveProjectTarget) and expose
       // it to steps as {{projectDir}}. Every step writes below this directory.
-      // Only pipelines that declare projectDir generate a project; pipelines
-      // that use projectName as a plain label (ci-pipeline) are untouched.
-      if (Object.hasOwn(pipeline.params, "projectDir")) {
+      // Scoped to new-project: a custom pipeline that merely declares a
+      // projectDir param (for example to validate an existing directory) keeps
+      // receiving the caller's value unchanged. Pipelines that use projectName
+      // as a plain label (ci-pipeline) are untouched too.
+      if (pipeline.name === "new-project" && Object.hasOwn(pipeline.params, "projectDir")) {
         const target = resolveProjectTarget(
           String(pipelineParams["projectName"] ?? ""),
           pipelineParams["projectDir"] === undefined ? undefined : String(pipelineParams["projectDir"]),
