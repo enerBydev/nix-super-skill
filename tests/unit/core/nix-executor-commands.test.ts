@@ -95,11 +95,13 @@ describe("NixExecutor command contracts", () => {
     expect(args).not.toContain("--limit");
   });
 
-  it("uses the standalone nixos-option executable", async () => {
-    commandOutput.stdout = "option details\n";
-    const result = await executor.option({ pattern: "services.nginx.enable" });
-    expect(result).toMatchObject({ success: true, data: "option details" });
-    expect(commandCalls()[0]).toEqual(["nixos-option", ["services.nginx.enable"]]);
+  it("rejects selective display flags before running any command", async () => {
+    for (const flag of ["showType", "showDescription", "showDefault", "showExample"] as const) {
+      const result = await executor.option({ pattern: "services.nginx.enable", [flag]: true });
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toContain("selective display flags are not supported");
+    }
+    expect(commandCalls()).toHaveLength(0);
   });
 
   it("rejects unsupported flake overwrite instead of passing --force", async () => {

@@ -254,10 +254,10 @@ The integrations expose the same 30 tools. This is the complete inventory; MCP `
 | `run` | Mutating | Run a package ephemerally (executes the package's code) |
 | `develop` | Mutating | Run an argv command inside a flake devShell (`nix develop <flake> --command <argv...>`); returns exit code, stdout, stderr, timeout and duration |
 | `search` | Read-only | Search nixpkgs packages |
-| `option` | Read-only | Look up NixOS options through the standalone `nixos-option` executable |
+| `option` | Read-only | Look up NixOS options through the standalone `nixos-option` executable, with a local nixpkgs evaluation fallback |
 | `doctor` | Read-only | Run Nix environment diagnostics |
 
-`nix.option` note: `nixos-option` has no selective display, so the executor rejects a call when any display flag (`showType`, `showDescription`, `showDefault`, `showExample`) is `true`. The schema defaults them to `false`; setting one to `true` is rejected with an explanation that `nixos-option` always prints full details. If the executable is missing, the error includes the `nix profile install nixpkgs#nixos-option` hint.
+`nix.option` note: `nixos-option` has no selective display, so the executor rejects a call when any display flag (`showType`, `showDescription`, `showDefault`, `showExample`) is `true`. The schema defaults them to `false`; setting one to `true` is rejected with an explanation that `nixos-option` always prints full details. When the executable is not on `PATH`, the tool falls back to evaluating nixpkgs locally with `nix eval` (nothing is installed) and reports `metadata.backend: "nixpkgs-eval"` with `degraded: true`; if that cannot run either, the error includes the `nix profile install nixpkgs#nixos-option` hint.
 
 ### Flakes (`tools.nix.flake.*`)
 | Tool | Access | Purpose |
@@ -441,7 +441,7 @@ npm run rest
 - **Node.js** ≥ 22.15 (CI also tests Node.js 24)
 - **Nix** with flakes enabled (`nix --version` ≥ 2.18)
 - **Devenv** (optional, for `nix.devenv.up`/`shell`; `nix.devenv.generate` writes `devenv.nix`)
-- **nixos-option** (optional, for exact NixOS option lookup: `nix profile install nixpkgs#nixos-option`)
+- **nixos-option** (optional: `nix.option`/`nix.nixos.option` use it when installed and otherwise fall back to a local nixpkgs evaluation; `nix profile install nixpkgs#nixos-option`)
 - Embedding models are loaded on demand through `@huggingface/transformers`; the first use may download model files
 
 ## Releases
