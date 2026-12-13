@@ -240,11 +240,23 @@ function createFakeContext(overrides: Record<string, unknown> = {}) {
   const sessionHooks: string[] = [];
   const storage = createAsyncStorage();
   let mcpServers: Record<string, unknown> = {};
+  // The real host may run skill.transform callbacks after setup() returns;
+  // queued callbacks run on flushSkillTransforms().
+  const deferredSkillTransforms: Array<() => void> = [];
+  const skillEditor = {
+    get: (id: string) => skills.get(id),
+    add: (entry: Record<string, unknown>) => skills.set(String(entry["id"]), entry),
+    update: (id: string, updater: (entry: Record<string, unknown>) => Record<string, unknown>) => {
+      const current = skills.get(id);
+      if (current) skills.set(id, updater(current));
+    },
+    list: () => [...skills.keys()],
+    remove: (id: string) => skills.delete(id),
+  };
 
   const ctx = {
     skill: {
-      transform: (fn: (editor: { get: (id: string) => Record<string, unknown> | undefined; add: (entry: Record<string, unknown>) => void }) => void) =>
-        fn({ get: (id: string) => skills.get(id), add: (entry: Record<string, unknown>) => skills.set(String(entry["id"]), entry) }),
+      transform: (fn: (editor: typeof skillEditor) => void) => deferredSkillTransforms.push(() => fn(skillEditor)),
     },
     session: {
       hook: (name: string, handler: any) => {
@@ -299,6 +311,10 @@ function createFakeContext(overrides: Record<string, unknown> = {}) {
     sessionHooks,
     storage,
     getMcpServers: () => mcpServers,
+    /** Run skill.transform callbacks now, as the host does after setup(). */
+    flushSkillTransforms: () => {
+      while (deferredSkillTransforms.length > 0) deferredSkillTransforms.shift()?.();
+    },
   };
 }
 
@@ -325,6 +341,7 @@ describe("nix-super-skill activation plugin", () => {
   it("registers the packaged skill as hidden but loadable by id", async () => {
     const fake = createFakeContext();
     await plugin.setup(fake.ctx as any);
+    fake.flushSkillTransforms();
 
     const skill = fake.skills.get(SKILL_ID);
     expect(skill).toBeDefined();
@@ -338,12 +355,14 @@ describe("nix-super-skill activation plugin", () => {
     const fake = createFakeContext();
     fake.skills.set(SKILL_ID, { id: SKILL_ID, name: SKILL_ID, description: "existing", content: "body", autoinvoke: true });
     await plugin.setup(fake.ctx as any);
+    fake.flushSkillTransforms();
     expect(fake.skills.get(SKILL_ID)?.["description"]).toBe("existing");
   });
 
   it("attaches once per session for Nix prompts", async () => {
     const fake = createFakeContext();
     await plugin.setup(fake.ctx as any);
+    fake.flushSkillTransforms();
 
     const first = await admit(fake.promptHandlers, { sessionID: "s1", prompt: { text: "nix build .#hello" } });
     expect(first.prompt.skills).toEqual([{ id: SKILL_ID }]);
@@ -359,6 +378,7 @@ describe("nix-super-skill activation plugin", () => {
   it("hooks compaction and re-attaches after it", async () => {
     const fake = createFakeContext();
     await plugin.setup(fake.ctx as any);
+    fake.flushSkillTransforms();
 
     expect(fake.sessionHooks).toContain("compaction");
     expect(fake.sessionHooks).not.toContain("compacted");
@@ -382,6 +402,7 @@ describe("nix-super-skill activation plugin", () => {
   it("does not duplicate a skill the prompt already carries", async () => {
     const fake = createFakeContext();
     await plugin.setup(fake.ctx as any);
+    fake.flushSkillTransforms();
     const event = await admit(fake.promptHandlers, {
       sessionID: "s1",
       prompt: { text: "nix build", skills: [{ id: SKILL_ID }] },
@@ -402,6 +423,7 @@ describe("nix-super-skill activation plugin", () => {
     try {
       const fake = createFakeContext();
       await plugin.setup(fake.ctx as any);
+      fake.flushSkillTransforms();
       expect(fake.skills.get(SKILL_ID)).toBeUndefined();
       const event = await admit(fake.promptHandlers, { sessionID: "s1", prompt: { text: "nix build" } });
       expect(event.prompt.skills ?? []).toEqual([]);
@@ -417,10 +439,52 @@ describe("nix-super-skill activation plugin", () => {
     expect(event.prompt.skills ?? []).toEqual([]);
   });
 
+  // Regression: the host runs skill.transform callbacks AFTER setup() returns.
+  it("attaches once the deferred skill.transform callback has run", async () => {
+    const fake = createFakeContext();
+    await plugin.setup(fake.ctx as any);
+
+    // Before the host applies the transform, the skill is not registered.
+    expect(fake.skills.get(SKILL_ID)).toBeUndefined();
+    const early = await admit(fake.promptHandlers, { sessionID: "early", prompt: { text: "nix build" } });
+    expect(early.prompt.skills ?? []).toEqual([]);
+
+    // The host applies it later; the same session (and new ones) attach now.
+    fake.flushSkillTransforms();
+    expect(fake.skills.get(SKILL_ID)).toBeDefined();
+    const late = await admit(fake.promptHandlers, { sessionID: "late", prompt: { text: "nix build" } });
+    expect(late.prompt.skills).toEqual([{ id: SKILL_ID }]);
+    const retry = await admit(fake.promptHandlers, { sessionID: "early", prompt: { text: "nix build" } });
+    expect(retry.prompt.skills).toEqual([{ id: SKILL_ID }]);
+  });
+
+  it("still does not attach after the deferred callback when SKILL.md is missing", async () => {
+    fsState.skillMissing = true;
+    try {
+      const fake = createFakeContext();
+      await plugin.setup(fake.ctx as any);
+      fake.flushSkillTransforms();
+      expect(fake.skills.get(SKILL_ID)).toBeUndefined();
+      const event = await admit(fake.promptHandlers, { sessionID: "s1", prompt: { text: "nix build" } });
+      expect(event.prompt.skills ?? []).toEqual([]);
+    } finally {
+      fsState.skillMissing = false;
+    }
+  });
+
+  it("does not attach on a control prompt even after the deferred callback", async () => {
+    const fake = createFakeContext();
+    await plugin.setup(fake.ctx as any);
+    fake.flushSkillTransforms();
+    const event = await admit(fake.promptHandlers, { sessionID: "s1", prompt: { text: "hello there" } });
+    expect(event.prompt.skills ?? []).toEqual([]);
+  });
+
   // Regression: the host context event keys the session as `session`.
   it("injects the directive into context for attached sessions", async () => {
     const fake = createFakeContext();
     await plugin.setup(fake.ctx as any);
+    fake.flushSkillTransforms();
 
     await admit(fake.promptHandlers, { sessionID: "s1", prompt: { text: "nix build" } });
 
@@ -440,6 +504,7 @@ describe("nix-super-skill activation plugin", () => {
   it("does not inject the directive for unattached or unknown sessions", async () => {
     const fake = createFakeContext();
     await plugin.setup(fake.ctx as any);
+    fake.flushSkillTransforms();
 
     const unattached: FakeContextEvent = { session: "s1", system: ["base"] };
     for (const handler of fake.contextHandlers) await handler(unattached);

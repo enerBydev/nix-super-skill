@@ -303,8 +303,18 @@ function hidden(options: NixSuperSkillPluginOptions): boolean {
 }
 
 /**
+ * Whether the host can resolve the skill. The host may run the
+ * skill.transform callback after setup() returns, so this is a mutable ref
+ * updated inside the callback and read by the prompt hook at call time -
+ * never a value captured when setup() finishes.
+ */
+interface SkillAvailability {
+  available: boolean;
+}
+
+/**
  * Register the packaged skill (when the host does not already know it) and
- * report whether it is available. The prompt hook only attaches the id when
+ * record whether it is available. The prompt hook only attaches the id when
  * this is true, so a missing SKILL.md degrades to no attachment instead of a
  * prompt that fails with skill-not-found.
  */
@@ -313,38 +323,41 @@ function registerSkill(
   options: NixSuperSkillPluginOptions,
   log: PluginLogger | undefined,
   loadSkill: () => SkillEntry | undefined,
-): boolean {
+  availability: SkillAvailability,
+): void {
   const skill = ctx.skill;
-  if (!skill || typeof skill.transform !== "function") return false;
-  let available = false;
+  if (!skill || typeof skill.transform !== "function") return;
   skill.transform((editor) => {
-    if (!editor || typeof editor.get !== "function") return;
-    let existing: SkillEntry | undefined;
     try {
-      existing = editor.get(SKILL_ID);
-    } catch {
-      existing = undefined;
-    }
-    if (existing) {
-      available = true;
-      // Already discovered from .opencode/skills: only tune autoinvoke.
-      if (hidden(options) && existing.autoinvoke !== false) {
-        const update = (editor as SkillEditor & { update?: (id: string, fn: (skill: SkillEntry) => SkillEntry) => void }).update;
-        if (typeof update === "function") update.call(editor, SKILL_ID, (skill) => ({ ...skill, autoinvoke: false }));
+      if (!editor || typeof editor.get !== "function") return;
+      let existing: SkillEntry | undefined;
+      try {
+        existing = editor.get(SKILL_ID);
+      } catch {
+        existing = undefined;
       }
-      return;
+      if (existing) {
+        availability.available = true;
+        // Already discovered from .opencode/skills: only tune autoinvoke.
+        if (hidden(options) && existing.autoinvoke !== false) {
+          const update = (editor as SkillEditor & { update?: (id: string, fn: (skill: SkillEntry) => SkillEntry) => void }).update;
+          if (typeof update === "function") update.call(editor, SKILL_ID, (skill) => ({ ...skill, autoinvoke: false }));
+        }
+        return;
+      }
+      const packaged = loadSkill();
+      if (!packaged) {
+        log?.debug(`[${PLUGIN_ID}] packaged SKILL.md not found; skill not registered`);
+        return;
+      }
+      // autoinvoke=false keeps it out of the model's skill list (no double
+      // advertisement next to the MCP tools) while it stays loadable by id.
+      editor.add({ ...packaged, autoinvoke: !hidden(options) });
+      availability.available = true;
+    } catch {
+      // Never throw from the host's transform callback.
     }
-    const packaged = loadSkill();
-    if (!packaged) {
-      log?.debug(`[${PLUGIN_ID}] packaged SKILL.md not found; skill not registered`);
-      return;
-    }
-    // autoinvoke=false keeps it out of the model's skill list (no double
-    // advertisement next to the MCP tools) while it stays loadable by id.
-    editor.add({ ...packaged, autoinvoke: !hidden(options) });
-    available = true;
   });
-  return available;
 }
 
 function registerSessionHooks(
@@ -568,12 +581,12 @@ export function createNixSuperSkillPlugin(options: Partial<NixSuperSkillPluginOp
           packagedSkill ??= loadPackagedSkill();
           return packagedSkill;
         };
-        let skillAvailable = false;
-        attempt(log, "skill.transform", () => {
-          skillAvailable = registerSkill(ctx, merged, log, loadSkill);
-        });
+        const skillAvailability: SkillAvailability = { available: false };
+        attempt(log, "skill.transform", () => registerSkill(ctx, merged, log, loadSkill, skillAvailability));
 
-        attempt(log, "session hooks", () => registerSessionHooks(ctx, merged, sessions, log, () => skillAvailable));
+        // The hook reads the ref at call time: the transform callback may
+        // only run after setup() has returned.
+        attempt(log, "session hooks", () => registerSessionHooks(ctx, merged, sessions, log, () => skillAvailability.available));
         attempt(log, "command.transform", () => registerCommand(ctx, log));
         attempt(log, "tool hooks", () => registerToolAccounting(ctx, merged, log));
         attempt(log, "shell hook", () => registerShellHook(ctx, merged, log));
