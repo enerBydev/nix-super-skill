@@ -10,7 +10,7 @@ Prefer the `nix` CLI for ordinary Nix work. Use these tools when you need mined 
 ## Examples
 
 - Run in a devShell: `nix.develop` `{ "flake": ".", "command": ["jq", "--version"] }`
-- NixOS option: `nix.option` `{ "pattern": "services.postgresql.enable" }`
+- NixOS option (needs nixos-option): `nix.option` `{ "pattern": "services.postgresql.enable" }`
 - Mined knowledge: `nix.knowledge.query` `{ "question": "how to configure postgresql in nixos" }`
 - Flake outputs: `nix.flake.show` `{ "flake": "." }`
 
@@ -18,6 +18,6 @@ Code Mode: `tools["nix-super-skill"].nix_develop({ flake: ".", command: ["jq", "
 
 ## Safety
 
-Read-only tools (`nix.eval`, `nix.search`, `nix.option`, `nix.flake.show`, `nix.flake.check`, `nix.pipeline.list`) are safe. `nix.build`, `nix.run`, `nix.develop`, `nix.nixos.*`, `nix.hm.switch`, `nix.devenv.up` and `nix.pipeline.run` are high-risk: require explicit user intent and a concrete target, and never run them speculatively. Invalid arguments return validation errors describing the schema issue - fix and retry. USAGE.md has the full contract (pipelines, error recovery) when needed.
+Read-only tools (`nix.eval`, `nix.search`, `nix.option`, `nix.flake.show`, `nix.flake.check`, `nix.pipeline.list`) are safe. Mutating/high-risk: `nix.build`, `nix.run`, `nix.develop`, `nix.devenv.*`, `nix.nixos.*`, `nix.hm.switch`, `nix.pipeline.run` - require explicit user intent and a concrete target; never run them speculatively. Invalid arguments return validation errors describing the schema issue - fix and retry. USAGE.md has the full contract (pipelines, error recovery) when needed.
 
 If the `nix.*` tools are missing: `opencode mcp add nix-super-skill -- npx -y nix-super-skill mcp`
