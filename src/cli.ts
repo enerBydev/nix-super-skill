@@ -18,6 +18,14 @@ import { DEFAULT_DOC_SOURCES } from "./updaters/docs-sync.js";
 import { DEFAULT_WIKI_URL } from "./updaters/wiki-sync.js";
 import { scheduler } from "./updaters/scheduler.js";
 import { SourceMiningConfig } from "./updaters/source-mining.js";
+import {
+  InstallOptions,
+  defaultInstallOptions,
+  formatReport,
+  isTransientInstallPath,
+  parseInstallArgs,
+  runInstall,
+} from "./install/installer.js";
 
 function printUsage(): void {
   console.log(`Usage: nix-super-skill <command> [options]
@@ -26,9 +34,16 @@ Commands:
   mcp                         Start the MCP server over stdio
   rest [--port N] [--host H]  Start the REST API (defaults: port 3000, host 127.0.0.1)
   update [--list] [--job N]   Start the updater scheduler, list jobs, or run one job now
+  install [options]           Install the skill and register the MCP server for a host
   knowledge [--status] [--force]
                               (Re)build the local knowledge index from packaged knowledge
   help                        Show this help
+
+install options:
+  --host opencode|claude|codex  Target host (default: opencode)
+  --global | --project         Install scope (default: --global)
+  --dry-run                    Print planned changes without writing
+  --force                      Overwrite skill files that differ
 
 Non-loopback REST hosts require NIX_SUPER_SKILL_AUTH_TOKEN.
 NIX_SUPER_SKILL_REST_ACCESS may be read-only, read-write, or admin.
@@ -163,6 +178,32 @@ async function runUpdateCommand(args: string[]): Promise<void> {
   }
 }
 
+export async function runInstallCommand(
+  args: string[],
+  overrides: Partial<Pick<InstallOptions, "home" | "cwd" | "cliPath" | "execPath">> = {}
+): Promise<void> {
+  const parsed = parseInstallArgs(args);
+  const entry = process.argv[1];
+  let cliPath = fileURLToPath(import.meta.url);
+  if (entry) {
+    try {
+      cliPath = realpathSync(entry);
+    } catch {
+      // Keep the module path when argv[1] is not a real file.
+    }
+  }
+  const options = { ...defaultInstallOptions(parsed, cliPath), ...overrides };
+  if (isTransientInstallPath(options.cliPath)) {
+    console.error(
+      "warning: " + options.cliPath + " is inside an npx/bunx cache, which may be removed.\n" +
+        "The host would then point at a deleted file. For a durable install run:\n" +
+        "  npm install -g nix-super-skill && nix-super-skill install"
+    );
+  }
+  const report = await runInstall(options);
+  console.log(formatReport(report));
+}
+
 /**
  * Explicit knowledge index path: bootstrap the packaged knowledge (idempotent)
  * and report the store counts before and after, so first use and refresh are
@@ -255,6 +296,11 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
 
   if (command === "update") {
     await runUpdateCommand(args);
+    return;
+  }
+
+  if (command === "install") {
+    await runInstallCommand(args);
     return;
   }
 

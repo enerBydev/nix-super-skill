@@ -38,28 +38,47 @@
 
 ## Quick Start
 
-### OpenCode (Primary)
+### Install with the CLI
 
-OpenCode v2 has no `opencode skill install` subcommand. Install the skill and the MCP server separately.
-
-1. Install the skill where OpenCode discovers it (global or per project). OpenCode V2 reads `skills/<id>/SKILL.md`. From a checkout of this repository:
-
-```bash
-# Global: available in every project (use .opencode/skills/ for a project-local install)
-mkdir -p ~/.config/opencode/skills/nix-super-skill
-cp .opencode/skills/nix-super-skill/SKILL.md .opencode/skill/nix-super-skill/USAGE.md \
-  ~/.config/opencode/skills/nix-super-skill/
-```
-
-   From the npm package, the same two files live under
-   `node_modules/nix-super-skill/.opencode/skills/nix-super-skill/SKILL.md` and
-   `node_modules/nix-super-skill/.opencode/skill/nix-super-skill/USAGE.md`.
-
-2. Register the MCP server (nothing installs it automatically):
+`nix-super-skill install` copies the skill files to the host's discovery
+location and registers the MCP server in the host's own configuration file. It
+merges into existing configuration instead of replacing it, backs up any file
+it modifies (`<file>.bak`), and is idempotent: a second run reports
+`unchanged`.
 
 ```bash
-opencode mcp add nix-super-skill -- npx -y nix-super-skill mcp
+# OpenCode, global (~/.config/opencode), the default
+npx -y nix-super-skill install
+
+# Choose the host and scope
+npx -y nix-super-skill install --host claude --project
+npx -y nix-super-skill install --host codex
+
+# Preview without writing anything
+npx -y nix-super-skill install --dry-run
 ```
+
+| Option | Values | Default |
+|--------|--------|---------|
+| `--host` | `opencode`, `claude`, `codex` | `opencode` |
+| `--global` / `--project` | Install scope | `--global` |
+| `--dry-run` | Print the planned changes, write nothing | off |
+| `--force` | Overwrite skill files that differ from the packaged ones | off |
+
+What each host gets:
+
+| Host | Skill files | MCP registration |
+|------|-------------|------------------|
+| OpenCode | `~/.config/opencode/skills/nix-super-skill/` (global) or `.opencode/skills/nix-super-skill/` (project) | `mcp.servers.nix-super-skill` in `opencode.json`/`opencode.jsonc` |
+| Claude Code | `~/.claude/skills/nix-super-skill/` or `.claude/skills/nix-super-skill/` | `mcpServers.nix-super-skill` in `~/.claude.json` (global) or `.mcp.json` (project) |
+| Codex | `~/.codex/skills/nix-super-skill/` or `.codex/skills/nix-super-skill/` | `[mcp_servers.nix-super-skill]` in `config.toml`, plus a managed block in `AGENTS.md` |
+
+The registered server launches this CLI with `node <absolute path to cli.js> mcp`;
+no npx or network lookup happens at MCP startup. OpenCode and Codex are verified
+(deterministic host checks resolve the generated configuration and connect);
+Claude Code's `.mcp.json` is read by the host but the server stays pending until
+the directory is trusted. See the
+[host support and execution matrix](./docs/public/host-support.md).
 
 Then in OpenCode:
 ```
@@ -68,38 +87,26 @@ Then in OpenCode:
 > Use tools.nix.knowledge.query to ask "how to configure postgresql in nixos"
 ```
 
-### Claude Code (MCP)
+### Manual registration
 
-Add the server to the project `.mcp.json`, or register it with the CLI:
+If you prefer to register the server yourself, each host also accepts a plain
+MCP entry:
 
 ```bash
+opencode mcp add nix-super-skill -- npx -y nix-super-skill mcp
 claude mcp add --scope project nix-super-skill -- npx -y nix-super-skill mcp
 ```
 
-```json
-{
-  "mcpServers": {
-    "nix-super-skill": {
-      "command": "npx",
-      "args": ["-y", "nix-super-skill", "mcp"]
-    }
-  }
-}
-```
-
-Claude Code must trust the working directory before it health-checks the server. Slash commands such as `/nix:flake init` are available only when the host-specific integration files are installed.
-
-### Codex (MCP)
-
-Add to `~/.codex/config.toml` (Codex does not use the JSON `mcpServers` format):
-
 ```toml
+# ~/.codex/config.toml (Codex does not use the JSON mcpServers format)
 [mcp_servers.nix-super-skill]
 command = "npx"
 args = ["-y", "nix-super-skill", "mcp"]
 ```
 
 Verify discovery with `codex mcp list`.
+
+Claude Code must trust the working directory before it health-checks the server. Slash commands such as `/nix:flake init` are available only when the host-specific integration files are installed.
 
 ### Standalone MCP Server
 
