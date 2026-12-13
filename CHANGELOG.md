@@ -5,6 +5,34 @@ All notable changes to the Nix Super Skill will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0](https://github.com/enerBydev/nix-super-skill/compare/v0.6.0...v0.7.0) (2026-12-13)
+
+
+### Features
+
+* **cli:** add nix-super-skill install for plug-and-play setup ([#152](https://github.com/enerBydev/nix-super-skill/issues/152)) ([2f0c2df](https://github.com/enerBydev/nix-super-skill/commit/2f0c2df74073c97d8eabd6f4c2c15df0142c21ad))
+* **knowledge:** bootstrap the packaged knowledge index on first use ([#153](https://github.com/enerBydev/nix-super-skill/issues/153)) ([e7df0f2](https://github.com/enerBydev/nix-super-skill/commit/e7df0f2bbfc58e2cd2f72ed7cce34fcc41902855))
+* **nix:** add nix.develop to run commands inside nix develop ([#148](https://github.com/enerBydev/nix-super-skill/issues/148)) ([31582c1](https://github.com/enerBydev/nix-super-skill/commit/31582c1bdf115fe78833a0a5d614c71d1b1e442a))
+* **option:** fall back to a local nixpkgs evaluation when nixos-option is missing ([#150](https://github.com/enerBydev/nix-super-skill/issues/150)) ([15118be](https://github.com/enerBydev/nix-super-skill/commit/15118be6b199c0682fdc92e5cced332460198ba2))
+
+
+### Bug Fixes
+
+* **pipeline:** make new-project Python work end-to-end with safe target paths ([#151](https://github.com/enerBydev/nix-super-skill/issues/151)) ([118c67d](https://github.com/enerBydev/nix-super-skill/commit/118c67d29d07301add8091200a5d40fae2769c5e))
+* **skill:** ship OpenCode-discoverable SKILL.md and document real install ([#146](https://github.com/enerBydev/nix-super-skill/issues/146)) ([#146](https://github.com/enerBydev/nix-super-skill/issues/146)) ([bc358ee](https://github.com/enerBydev/nix-super-skill/commit/bc358ee01b333a4572c77e9f96070f0099550858))
+
+
+### Documentation
+
+* **skill:** rewrite SKILL.md as an actionable MCP quickstart ([#149](https://github.com/enerBydev/nix-super-skill/issues/149)) ([2c7393c](https://github.com/enerBydev/nix-super-skill/commit/2c7393cec41c1924c12291797d6137ce592084f0))
+
+
+### Maintenance
+
+* merge main into develop after v0.6.0 ([e928d1c](https://github.com/enerBydev/nix-super-skill/commit/e928d1c30fa3f3bfa8f2c1a9156269443cfcef86))
+* prepare 0.7.0 release ([29dc997](https://github.com/enerBydev/nix-super-skill/commit/29dc99764dc958c4c93ae477f3490121b7e72779))
+* sync main into develop after v0.6.0 ([e2f6740](https://github.com/enerBydev/nix-super-skill/commit/e2f674016bd5234f68dd84c4e86ac46bdf7fdf0b))
+
 ## [0.6.0](https://github.com/enerBydev/nix-super-skill/compare/v0.5.0...v0.6.0) (2026-12-11)
 
 
