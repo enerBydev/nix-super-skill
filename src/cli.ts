@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 
 import { realpathSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { createOpenCodeSkill } from "./integrations/opencode/index.js";
 import { GenericMCPServer } from "./integrations/generic/mcp-server.js";
@@ -8,6 +10,7 @@ import { RestAPI } from "./integrations/generic/rest-api.js";
 import { loadConfig, FullConfig } from "./core/config.js";
 import { NixExecutor } from "./core/nix-executor.js";
 import { KnowledgeGraph } from "./core/knowledge-graph.js";
+import { KnowledgeBootstrap } from "./core/knowledge-bootstrap.js";
 import { VectorStore } from "./core/vector-store.js";
 import { GraphDB } from "./core/graph-db.js";
 import { UpdaterConfig, UpdaterRegistry } from "./updaters/index.js";
@@ -23,6 +26,8 @@ Commands:
   mcp                         Start the MCP server over stdio
   rest [--port N] [--host H]  Start the REST API (defaults: port 3000, host 127.0.0.1)
   update [--list] [--job N]   Start the updater scheduler, list jobs, or run one job now
+  knowledge [--status] [--force]
+                              (Re)build the local knowledge index from packaged knowledge
   help                        Show this help
 
 Non-loopback REST hosts require NIX_SUPER_SKILL_AUTH_TOKEN.
@@ -158,6 +163,88 @@ async function runUpdateCommand(args: string[]): Promise<void> {
   }
 }
 
+/**
+ * Explicit knowledge index path: bootstrap the packaged knowledge (idempotent)
+ * and report the store counts before and after, so first use and refresh are
+ * observable instead of implicit. --status only reports.
+ */
+function countIndexFile(file: string, sql: string): number | undefined {
+  // Read-only: opening a missing file in read-only mode fails, so a status
+  // check never creates empty databases as a side effect.
+  try {
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      const row = db.prepare(sql).get() as { count?: number } | undefined;
+      return row?.count ?? 0;
+    } finally {
+      db.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+function reportIndexStatus(dataDir: string): void {
+  const vectorFile = join(dataDir, "vector-store.sqlite");
+  const graphFile = join(dataDir, "graph.sqlite");
+  const vectorItems = countIndexFile(vectorFile, "SELECT COUNT(*) AS count FROM items");
+  const nodes = countIndexFile(graphFile, "SELECT COUNT(*) AS count FROM nodes");
+  const edges = countIndexFile(graphFile, "SELECT COUNT(*) AS count FROM edges");
+  console.log(
+    `index: vector items ${vectorItems ?? "0 (no store)"}, graph nodes ${nodes ?? "0 (no store)"}, graph edges ${edges ?? 0}`
+  );
+  console.log(`data directory: ${dataDir}`);
+}
+
+async function runKnowledgeCommand(args: string[]): Promise<void> {
+  const statusOnly = args.includes("--status");
+  const force = args.includes("--force");
+  const config = loadConfig();
+  const dataDir = config.knowledgeGraph.dataDir;
+  if (statusOnly) {
+    reportIndexStatus(dataDir);
+    return;
+  }
+  const vectorStore = new VectorStore({
+    dataDir,
+    dimension: 768,
+    minScore: config.knowledgeGraph.minScore,
+    backend: config.knowledgeGraph.vectorBackend,
+  });
+  const graphDb = new GraphDB({ dataDir });
+  const knowledgeGraph = new KnowledgeGraph(vectorStore, graphDb, {
+    model: config.knowledgeGraph.embeddingsModel,
+    chunkSize: config.knowledgeGraph.chunkSize,
+    chunkOverlap: config.knowledgeGraph.chunkOverlap,
+    batchSize: 32,
+  }, {
+    topK: config.knowledgeGraph.topK,
+    graphDepth: config.knowledgeGraph.graphDepth,
+  });
+
+  try {
+    const before = { vectorItems: await vectorStore.count(), graph: graphDb.getStats() };
+    const report = (label: string, counts: { vectorItems: number; graph: { nodes: number; edges: number } }): void => {
+      console.log(`${label}: vector items ${counts.vectorItems}, graph nodes ${counts.graph.nodes}, graph edges ${counts.graph.edges}`);
+    };
+    report("before", before);
+
+    const bootstrap = new KnowledgeBootstrap(knowledgeGraph, {
+      dataDir,
+      model: config.knowledgeGraph.embeddingsModel,
+      chunkSize: config.knowledgeGraph.chunkSize,
+      chunkOverlap: config.knowledgeGraph.chunkOverlap,
+    });
+    const result = await bootstrap.ensure({ force });
+    console.log(`bootstrap: ${result.status}${result.reason ? ` (${result.reason})` : ""}, ${result.documentsIndexed} documents, ${result.chunksIndexed} chunks in ${result.tookMs}ms`);
+    report("after", { vectorItems: await vectorStore.count(), graph: graphDb.getStats() });
+    console.log(`data directory: ${dataDir}`);
+  } finally {
+    vectorStore.close();
+    graphDb.close();
+  }
+}
+
 export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
   const [command, ...args] = argv;
 
@@ -168,6 +255,11 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
 
   if (command === "update") {
     await runUpdateCommand(args);
+    return;
+  }
+
+  if (command === "knowledge") {
+    await runKnowledgeCommand(args);
     return;
   }
 

@@ -184,6 +184,36 @@ describe("VectorStore", () => {
     }
   });
 
+  it("searches stored items lexically without embeddings", async () => {
+    await store.upsert([
+      {
+        id: "pg",
+        type: "pattern",
+        title: "PostgreSQL on NixOS",
+        content: "Enable services.postgresql.enable and create databases",
+        source: "packaged:nix-knowledge/postgresql",
+        score: 0,
+        metadata: {},
+      },
+      {
+        id: "nginx",
+        type: "pattern",
+        title: "nginx web server",
+        content: "services.nginx.enable starts the web server",
+        source: "packaged:nix-nixos/nginx",
+        score: 0,
+        metadata: {},
+      },
+    ]);
+
+    const results = await store.searchText("PostgreSQL");
+    expect(results.map((result) => result.id)).toEqual(["pg"]);
+    expect(results[0]?.score).toBeGreaterThan(0);
+
+    expect(await store.searchText("postgresql", { filter: { type: "package" } })).toEqual([]);
+    expect(await store.searchText("   ")).toEqual([]);
+  });
+
   it("should reject invalid item embeddings", async () => {
     const item: KnowledgeItem = {
       id: "invalid",

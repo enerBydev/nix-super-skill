@@ -4,6 +4,7 @@ import { Tool } from "../../core/types.js";
 import { NixExecutor } from "../../core/nix-executor.js";
 import { NixIndexer } from "../../core/nix-indexer.js";
 import { KnowledgeGraph } from "../../core/knowledge-graph.js";
+import { KnowledgeBootstrap } from "../../core/knowledge-bootstrap.js";
 import { PipelineEngine } from "../../core/pipeline-engine.js";
 import { VectorStore } from "../../core/vector-store.js";
 import { GraphDB } from "../../core/graph-db.js";
@@ -63,8 +64,18 @@ export async function createOpenCodeSkill(): Promise<OpenCodeSkillContext> {
     createCoreHealthChecks({ vectorStore, graphDb, indexer })
   );
 
+  // Bootstrap the packaged knowledge index on first knowledge use, so a fresh
+  // install returns real results without knowing about updaters. The work is
+  // bounded and happens inside the first knowledge tool call, never at startup.
+  const bootstrap = new KnowledgeBootstrap(knowledgeGraph, {
+    dataDir: config.knowledgeGraph.dataDir,
+    model: config.knowledgeGraph.embeddingsModel,
+    chunkSize: config.knowledgeGraph.chunkSize,
+    chunkOverlap: config.knowledgeGraph.chunkOverlap,
+  });
+
   // Create tools and make them available to pipeline steps.
-  const tools = createOpenCodeTools(executor, knowledgeGraph, pipelineEngine);
+  const tools = createOpenCodeTools(executor, knowledgeGraph, pipelineEngine, { bootstrap });
   for (const tool of tools) pipelineEngine.registerTool(tool);
 
   activeSkill = {
