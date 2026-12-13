@@ -20,4 +20,4 @@ Code Mode: `tools["nix-super-skill"].nix_develop({ flake: ".", command: ["jq", "
 
 Read-only tools (`nix.eval`, `nix.search`, `nix.option`, `nix.flake.show`, `nix.flake.check`, `nix.pipeline.list`) are safe. Mutating/high-risk: `nix.build`, `nix.run`, `nix.develop`, `nix.devenv.*`, `nix.nixos.*`, `nix.hm.switch`, `nix.pipeline.run` - require explicit user intent and a concrete target; never run them speculatively. Invalid arguments return validation errors describing the schema issue - fix and retry. USAGE.md has the full contract (pipelines, error recovery) when needed.
 
-If the `nix.*` tools are missing: `opencode mcp add nix-super-skill -- npx -y nix-super-skill mcp`
+If the `nix.*` tools are missing, register the MCP server yourself (`nix-super-skill install` does this automatically): `opencode mcp add nix-super-skill -- npx -y nix-super-skill mcp`

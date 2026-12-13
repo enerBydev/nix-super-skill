@@ -36,6 +36,24 @@ Tested on 2026-12-09 with Node.js v24.22.3, Nix 2.35.6, OpenCode v2.4.3,
 Claude Code 2.1.337, and codex-cli 0.167.2. The Gemini CLI was not installed.
 Versions matter: host behavior changes between releases.
 
+## Installer (`nix-super-skill install`)
+
+The installer writes the skill files and the MCP entry for a host. Hosts are
+marked **verified** only when the generated configuration was resolved or
+connected by the host itself during the checks below; everything else is
+**generated config** (correct for the documented format, but not executed).
+
+| Host | Generated config | Status |
+|------|------------------|--------|
+| OpenCode | `mcp.servers.nix-super-skill` (`type: local`, `command: [node, <abs cli.js>, mcp]`) in `opencode.json`/`opencode.jsonc`, skill files in `skills/nix-super-skill/` | **Verified**: `opencode debug config --standalone` resolved the installed entry with an isolated `HOME` |
+| Codex | `[mcp_servers.nix-super-skill]` in `config.toml`, managed block in `AGENTS.md`, skill files in `skills/nix-super-skill/` | **Verified registration**: `codex mcp list --json` with an isolated `CODEX_HOME` returned the server as enabled stdio. Instruction loading from `AGENTS.md` was not exercised |
+| Claude Code | `mcpServers.nix-super-skill` in `.mcp.json` (project) or `~/.claude.json` (global), skill files in `skills/nix-super-skill/` | **Generated config**: `claude mcp list` reads the entry but reports `Pending approval` until the directory is trusted; the server was not health-checked |
+
+The installer never edits a config in a way that drops other settings. JSONC
+comments and formatting are preserved by editing only the affected span;
+invalid JSON/JSONC/TOML fails with a clear message and leaves the file
+untouched. Modified files get a `<file>.bak` backup first.
+
 ## Host details
 
 ### Generic MCP stdio client
