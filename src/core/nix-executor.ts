@@ -9,6 +9,7 @@ import {
   ToolResult, successResult, errorResult,
 } from "./types.js";
 import { NixError, NixTimeoutError, NixNotFoundError } from "./errors.js";
+import { lookupNixosOption } from "./nix-option.js";
 import { withSpan } from "./tracing.js";
 import { toolDuration } from "./metrics.js";
 import { getLogger, truncateForLog } from "./logger.js";
@@ -451,21 +452,14 @@ export class NixExecutor {
       if (options.showType || options.showDescription || options.showDefault || options.showExample) {
         return errorResult("nixos-option always prints type, description, default and example together; selective display flags are not supported (set them to false)");
       }
-      const args = [options.pattern];
-
-      try {
-        const { stdout } = await this.runCommand(args, {}, this.config.maxBuildTime, "nixos-option");
-        return successResult(stdout.trim());
-      } catch (error) {
-        logger.error({ error: this.errorForLog(error), command: this.commandName(args) }, "nix option failed");
-        if (error instanceof NixNotFoundError) {
-          return errorResult(
-            `${error.message}; install it with: nix profile install nixpkgs#nixos-option`,
-            { code: error.code, pattern: options.pattern }
-          );
-        }
-        return this.toErrorResult(error);
-      }
+      // nixos-option is not part of Nix; lookupNixosOption uses it when present
+      // and otherwise evaluates nixpkgs locally, reporting the backend.
+      return lookupNixosOption({
+        pattern: options.pattern,
+        nixBinary: this.config.nixBinary,
+        nixpkgsPath: this.config.nixpkgsPath || undefined,
+        directTimeoutMs: this.config.maxBuildTime,
+      });
     });
   }
 

@@ -38,8 +38,18 @@ or fails with a clear error; the limits below are what still depends on the host
   type, description, default and example together and has no flags to hide
   them.
 - `nixos-option` is a separate binary (`nixpkgs#nixos-option`) that is not part
-  of Nix. Without it on `PATH` the tool fails with
-  `Nix binary not found: nixos-option; install it with: nix profile install nixpkgs#nixos-option`.
+  of Nix. When it is not on `PATH`, `nix.option` and `nix.nixos.option` fall
+  back to evaluating nixpkgs locally with `nix eval` (an empty NixOS
+  configuration, `--impure`, 5 minute timeout, nothing installed) and return
+  structured data with `metadata.backend: "nixpkgs-eval"` and
+  `degraded: true`. The fallback uses `nix.nixpkgsPath` when configured and the
+  `nixpkgs` flake otherwise. When neither nixos-option nor the fallback can
+  run (no `nix`, no nixpkgs, no network), the tool returns an actionable error
+  including the `nix profile install nixpkgs#nixos-option` hint - never a
+  fabricated answer.
+- Fallback data describes an empty configuration, not the host's
+  `/etc/nixos` configuration, so values that depend on user modules can differ.
+  `metadata.backend` distinguishes the two sources.
 - `exact` is accepted for schema compatibility but has no effect: the
   executable resolves one exact option path, so wildcard patterns are not
   supported.
