@@ -107,7 +107,7 @@ describe("nix-nixos tool execution", () => {
     expect(failed.success).toBe(false);
     if (!failed.success) {
       expect(failed.error).toContain("unknown option");
-      expect(failed.metadata).toEqual({ pattern: "missing.option" });
+      expect(failed.metadata).toMatchObject({ backend: "nixos-option", pattern: "missing.option", exitCode: 1 });
     }
   });
 

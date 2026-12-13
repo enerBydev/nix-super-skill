@@ -38,28 +38,47 @@
 
 ## Quick Start
 
-### OpenCode (Primary)
+### Install with the CLI
 
-OpenCode v2 has no `opencode skill install` subcommand. Install the skill and the MCP server separately.
-
-1. Install the skill where OpenCode discovers it (global or per project). OpenCode V2 reads `skills/<id>/SKILL.md`. From a checkout of this repository:
-
-```bash
-# Global: available in every project (use .opencode/skills/ for a project-local install)
-mkdir -p ~/.config/opencode/skills/nix-super-skill
-cp .opencode/skills/nix-super-skill/SKILL.md .opencode/skill/nix-super-skill/USAGE.md \
-  ~/.config/opencode/skills/nix-super-skill/
-```
-
-   From the npm package, the same two files live under
-   `node_modules/nix-super-skill/.opencode/skills/nix-super-skill/SKILL.md` and
-   `node_modules/nix-super-skill/.opencode/skill/nix-super-skill/USAGE.md`.
-
-2. Register the MCP server (nothing installs it automatically):
+`nix-super-skill install` copies the skill files to the host's discovery
+location and registers the MCP server in the host's own configuration file. It
+merges into existing configuration instead of replacing it, backs up any file
+it modifies (`<file>.bak`), and is idempotent: a second run reports
+`unchanged`.
 
 ```bash
-opencode mcp add nix-super-skill -- npx -y nix-super-skill mcp
+# OpenCode, global (~/.config/opencode), the default
+npx -y nix-super-skill install
+
+# Choose the host and scope
+npx -y nix-super-skill install --host claude --project
+npx -y nix-super-skill install --host codex
+
+# Preview without writing anything
+npx -y nix-super-skill install --dry-run
 ```
+
+| Option | Values | Default |
+|--------|--------|---------|
+| `--host` | `opencode`, `claude`, `codex` | `opencode` |
+| `--global` / `--project` | Install scope | `--global` |
+| `--dry-run` | Print the planned changes, write nothing | off |
+| `--force` | Overwrite skill files that differ from the packaged ones | off |
+
+What each host gets:
+
+| Host | Skill files | MCP registration |
+|------|-------------|------------------|
+| OpenCode | `~/.config/opencode/skills/nix-super-skill/` (global) or `.opencode/skills/nix-super-skill/` (project) | `mcp.servers.nix-super-skill` in `opencode.json`/`opencode.jsonc` |
+| Claude Code | `~/.claude/skills/nix-super-skill/` or `.claude/skills/nix-super-skill/` | `mcpServers.nix-super-skill` in `~/.claude.json` (global) or `.mcp.json` (project) |
+| Codex | `~/.codex/skills/nix-super-skill/` or `.codex/skills/nix-super-skill/` | `[mcp_servers.nix-super-skill]` in `config.toml`, plus a managed block in `AGENTS.md` |
+
+The registered server launches this CLI with `node <absolute path to cli.js> mcp`;
+no npx or network lookup happens at MCP startup. OpenCode and Codex are verified
+(deterministic host checks resolve the generated configuration and connect);
+Claude Code's `.mcp.json` is read by the host but the server stays pending until
+the directory is trusted. See the
+[host support and execution matrix](./docs/public/host-support.md).
 
 Then in OpenCode:
 ```
@@ -68,38 +87,26 @@ Then in OpenCode:
 > Use tools.nix.knowledge.query to ask "how to configure postgresql in nixos"
 ```
 
-### Claude Code (MCP)
+### Manual registration
 
-Add the server to the project `.mcp.json`, or register it with the CLI:
+If you prefer to register the server yourself, each host also accepts a plain
+MCP entry:
 
 ```bash
+opencode mcp add nix-super-skill -- npx -y nix-super-skill mcp
 claude mcp add --scope project nix-super-skill -- npx -y nix-super-skill mcp
 ```
 
-```json
-{
-  "mcpServers": {
-    "nix-super-skill": {
-      "command": "npx",
-      "args": ["-y", "nix-super-skill", "mcp"]
-    }
-  }
-}
-```
-
-Claude Code must trust the working directory before it health-checks the server. Slash commands such as `/nix:flake init` are available only when the host-specific integration files are installed.
-
-### Codex (MCP)
-
-Add to `~/.codex/config.toml` (Codex does not use the JSON `mcpServers` format):
-
 ```toml
+# ~/.codex/config.toml (Codex does not use the JSON mcpServers format)
 [mcp_servers.nix-super-skill]
 command = "npx"
 args = ["-y", "nix-super-skill", "mcp"]
 ```
 
 Verify discovery with `codex mcp list`.
+
+Claude Code must trust the working directory before it health-checks the server. Slash commands such as `/nix:flake init` are available only when the host-specific integration files are installed.
 
 ### Standalone MCP Server
 
@@ -254,10 +261,10 @@ The integrations expose the same 30 tools. This is the complete inventory; MCP `
 | `run` | Mutating | Run a package ephemerally (executes the package's code) |
 | `develop` | Mutating | Run an argv command inside a flake devShell (`nix develop <flake> --command <argv...>`); returns exit code, stdout, stderr, timeout and duration |
 | `search` | Read-only | Search nixpkgs packages |
-| `option` | Read-only | Look up NixOS options through the standalone `nixos-option` executable |
+| `option` | Read-only | Look up NixOS options through the standalone `nixos-option` executable, with a local nixpkgs evaluation fallback |
 | `doctor` | Read-only | Run Nix environment diagnostics |
 
-`nix.option` note: `nixos-option` has no selective display, so the executor rejects a call when any display flag (`showType`, `showDescription`, `showDefault`, `showExample`) is `true`. The schema defaults them to `false`; setting one to `true` is rejected with an explanation that `nixos-option` always prints full details. If the executable is missing, the error includes the `nix profile install nixpkgs#nixos-option` hint.
+`nix.option` note: `nixos-option` has no selective display, so the executor rejects a call when any display flag (`showType`, `showDescription`, `showDefault`, `showExample`) is `true`. The schema defaults them to `false`; setting one to `true` is rejected with an explanation that `nixos-option` always prints full details. When the executable is not on `PATH`, the tool falls back to evaluating nixpkgs locally with `nix eval` (nothing is installed) and reports `metadata.backend: "nixpkgs-eval"` with `degraded: true`; if that cannot run either, the error includes the `nix profile install nixpkgs#nixos-option` hint.
 
 ### Flakes (`tools.nix.flake.*`)
 | Tool | Access | Purpose |
@@ -301,6 +308,14 @@ The integrations expose the same 30 tools. This is the complete inventory; MCP `
 | `example` | Read-only | Find mined code examples explicitly linked to a package (`EXAMPLE_OF`); requires declared package metadata and a matching `Package` node |
 
 Vector search returns at most `k` items ordered by descending cosine similarity. A hit is kept only when its score is **strictly greater** than `knowledgeGraph.minScore` (default `0.1`, the historical fixed cutoff; valid range `-1..1`). Set `minScore: -1` to always return the top k, or raise it to keep only strong matches. Items without a usable embedding score `0`, so a positive cutoff excludes them. The same default applies when `VectorStore` is constructed directly without `minScore`.
+
+**First use bootstraps itself.** On the first `nix.knowledge.query` call, an empty index is filled from the knowledge documents shipped with the package (the `knowledge/` directory in the installed package). Each call indexes a bounded slice of the packaged chunks that match the question and are not indexed yet (at most 12 by default), so first use stays fast and the index grows as topics are asked about. The bootstrap is idempotent (indexed chunks are recognized by id, content hash, and stored embedding), runs under a cross-process file lock, and is bounded by file, size, and chunk limits, with its time budget enforced between embedding batches. It never delays non-knowledge tools. If the embedding model cannot run (offline with no cached model), the documents are indexed without embeddings and queries use keyword search instead: the result reports `mode: "lexical"` with `degradedReason: "embedding_unavailable"`, and is never presented as hybrid.
+
+```bash
+npx nix-super-skill knowledge            # build the complete packaged knowledge index, showing counts before/after
+npx nix-super-skill knowledge --status   # only report the current index and data directory
+npx nix-super-skill knowledge --force    # rebuild even when everything is already indexed
+```
 
 ### Pipelines (`tools.nix.pipeline.*`)
 | Tool | Access | Purpose |
@@ -443,7 +458,7 @@ npm run rest
 - **Node.js** ≥ 22.15 (CI also tests Node.js 24)
 - **Nix** with flakes enabled (`nix --version` ≥ 2.18)
 - **Devenv** (optional, for `nix.devenv.up`/`shell`; `nix.devenv.generate` writes `devenv.nix`)
-- **nixos-option** (optional, for exact NixOS option lookup: `nix profile install nixpkgs#nixos-option`)
+- **nixos-option** (optional: `nix.option`/`nix.nixos.option` use it when installed and otherwise fall back to a local nixpkgs evaluation; `nix profile install nixpkgs#nixos-option`)
 - Embedding models are loaded on demand through `@huggingface/transformers`; the first use may download model files
 
 ## Releases

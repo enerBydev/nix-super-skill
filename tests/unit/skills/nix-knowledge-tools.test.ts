@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { KnowledgeGraph } from "../../../src/core/knowledge-graph.js";
 import { successResult } from "../../../src/core/types.js";
 import { createKnowledgeQueryTool } from "../../../src/skills/nix-knowledge/tools/knowledge-query.js";
@@ -50,5 +53,38 @@ describe("nix-knowledge tools", () => {
 
     expect(await createKnowledgeQueryTool(graph as unknown as KnowledgeGraph).execute({ question: "q" }))
       .toEqual({ success: false, error: "graph offline" });
+  });
+});
+
+// The packaged knowledge is what a fresh install answers from, so a wrong
+// statement there is served as fact. These checks pin the claims that were
+// verified wrong against nixpkgs once already.
+describe("packaged knowledge content", () => {
+  const knowledgeRoot = join(dirname(fileURLToPath(import.meta.url)), "../../../src/skills/nix-knowledge/knowledge");
+  const postgres = readFileSync(join(knowledgeRoot, "postgresql.md"), "utf8");
+  const codeBlocks = [...postgres.matchAll(/```nix\n([\s\S]*?)```/g)].map((match) => match[1]!);
+
+  it("ships markdown documents", () => {
+    expect(readdirSync(knowledgeRoot).filter((name) => name.endsWith(".md"))).toContain("postgresql.md");
+  });
+
+  it("does not assign listen_addresses without mkForce (the NixOS module defines it)", () => {
+    // postgresql.nix sets listen_addresses = if enableTCPIP then "*" else
+    // "localhost"; a plain assignment conflicts and fails to evaluate.
+    for (const block of codeBlocks) {
+      for (const match of block.matchAll(/listen_addresses\s*=\s*([^;]+);/g)) {
+        expect(match[1], "listen_addresses needs lib.mkForce when overriding the module").toMatch(/mkForce/);
+      }
+    }
+    expect(postgres).toMatch(/enableTCPIP/);
+  });
+
+  it("describes TCP on localhost as the default, not socket-only", () => {
+    expect(postgres).not.toMatch(/only on local Unix sockets|listens only on local Unix/i);
+    expect(postgres).toMatch(/localhost is available by default|listens on localhost/i);
+  });
+
+  it("describes pg_dumpall for the default backupAll backup", () => {
+    expect(postgres).toMatch(/pg_dumpall/);
   });
 });
