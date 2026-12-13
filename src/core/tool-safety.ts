@@ -22,6 +22,7 @@ export const TOOL_SAFETY: Readonly<Record<string, ToolSafety>> = Object.freeze({
   "nix.eval": { level: "read-only", summary: "Evaluates an expression; no project or machine state is written" },
   "nix.build": { level: "mutating", summary: "Builds a derivation, writes store paths and a result symlink" },
   "nix.run": { level: "high-risk", summary: "Executes an arbitrary package" },
+  "nix.develop": { level: "high-risk", summary: "Runs arbitrary commands inside a flake devShell" },
   "nix.search": { level: "read-only", summary: "Searches nixpkgs" },
   "nix.option": { level: "read-only", summary: "Reads NixOS option metadata" },
   "nix.doctor": { level: "read-only", summary: "Runs environment diagnostics" },

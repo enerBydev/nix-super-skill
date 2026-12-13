@@ -10,7 +10,7 @@
 
 ## Features
 
-- **Nix Operations**: `eval`, `build`, `run`, `search`, `option`, `doctor` with timeouts; the Nix build sandbox is not a general execution security boundary
+- **Nix Operations**: `eval`, `build`, `run`, `develop`, `search`, `option`, `doctor` with timeouts; the Nix build sandbox is not a general execution security boundary
 - **Flakes Management**: `init`, `show`, `check`, `update`, `template` from packaged or remote templates
 - **Devenv Integration**: `up`, `shell`, `generate`, `validate`, `export` to CI
 - **Knowledge Search (MVP)**: Vector search persisted as SQLite (default) or JSON, plus an embedded SQLite graph backend with bounded traversal
@@ -242,7 +242,7 @@ gh variable set MINING_NIXPKGS_QUERY --body postgresql
 
 ## Tools Reference
 
-The integrations expose the same 29 tools. This is the complete inventory; MCP `tools/list` (or `GET /tools` on the REST API) is authoritative for each tool's JSON Schema and argument names.
+The integrations expose the same 30 tools. This is the complete inventory; MCP `tools/list` (or `GET /tools` on the REST API) is authoritative for each tool's JSON Schema and argument names.
 
 **Access** marks whether a tool is read-only or can mutate state. Mutating tools write files, store paths, processes, or system configuration, so they need explicit user intent and a concrete target.
 
@@ -252,6 +252,7 @@ The integrations expose the same 29 tools. This is the complete inventory; MCP `
 | `eval` | Read-only | Evaluate a Nix expression or file (exactly one of `expression` or `file`) with timeout and output limits |
 | `build` | Mutating | Build a derivation and return its store paths |
 | `run` | Mutating | Run a package ephemerally (executes the package's code) |
+| `develop` | Mutating | Run an argv command inside a flake devShell (`nix develop <flake> --command <argv...>`); returns exit code, stdout, stderr, timeout and duration |
 | `search` | Read-only | Search nixpkgs packages |
 | `option` | Read-only | Look up NixOS options through the standalone `nixos-option` executable |
 | `doctor` | Read-only | Run Nix environment diagnostics |

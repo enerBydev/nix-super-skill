@@ -29,7 +29,7 @@ function namedTool(name: string): Tool {
 
 describe("tool safety classification", () => {
   it("classifies every tool in the packaged manifest", () => {
-    expect(manifest.tools.length).toBe(29);
+    expect(manifest.tools.length).toBe(30);
     for (const name of manifest.tools) {
       expect(TOOL_SAFETY[name], `missing classification for ${name}`).toBeDefined();
       expect(["read-only", "mutating", "high-risk"]).toContain(toolSafety(name).level);
@@ -53,6 +53,7 @@ describe("tool safety classification", () => {
     expect(toolSafety("nix.build").level).toBe("mutating");
     expect(toolSafety("nix.hm.generate").level).toBe("mutating");
     expect(toolSafety("nix.run").level).toBe("high-risk");
+    expect(toolSafety("nix.develop").level).toBe("high-risk");
     expect(toolSafety("nix.hm.switch").level).toBe("high-risk");
     // A pipeline can reach any step tool, including system activation.
     expect(toolSafety("nix.pipeline.run").level).toBe("high-risk");
