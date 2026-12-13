@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
-import { PipelineEngine } from "../../../src/core/pipeline-engine.js";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PipelineEngine, resolveProjectTarget } from "../../../src/core/pipeline-engine.js";
 import { Tool, ToolResult, successResult } from "../../../src/core/types.js";
 
 describe("PipelineEngine", () => {
@@ -224,5 +226,165 @@ describe("PipelineEngine", () => {
     if (!result.success) {
       expect(result.error).toContain("Pipeline not found");
     }
+  });
+});
+
+describe("new-project target resolution", () => {
+  it("uses an explicit absolute projectDir as-is", () => {
+    expect(resolveProjectTarget("demo", "/tmp/opencode/target-demo")).toEqual({
+      projectDir: "/tmp/opencode/target-demo",
+      temporary: false,
+    });
+  });
+
+  it("normalizes an explicit projectDir with a trailing separator", () => {
+    expect(resolveProjectTarget("demo", "/tmp/opencode/target-demo/")).toEqual({
+      projectDir: "/tmp/opencode/target-demo",
+      temporary: false,
+    });
+  });
+
+  it("rejects a relative projectDir", () => {
+    expect(resolveProjectTarget("demo", "relative/dir")).toEqual({
+      error: 'projectDir must be an absolute path: relative/dir',
+    });
+  });
+
+  it("rejects .. escaping in projectDir", () => {
+    expect(resolveProjectTarget("demo", "/tmp/opencode/../escape")).toEqual({
+      error: 'projectDir must not contain "..": /tmp/opencode/../escape',
+    });
+  });
+
+  it("never treats a bare projectName as a path into the home directory", () => {
+    const target = resolveProjectTarget("demo");
+    expect("error" in target).toBe(false);
+    if (!("error" in target)) {
+      expect(target.temporary).toBe(true);
+      expect(target.projectDir.startsWith(tmpdir())).toBe(true);
+      expect(target.projectDir.endsWith("/demo")).toBe(true);
+    }
+  });
+
+  it("gives every bare-name call a fresh directory", () => {
+    const first = resolveProjectTarget("demo");
+    const second = resolveProjectTarget("demo");
+    if ("error" in first || "error" in second) throw new Error("unexpected error");
+    expect(first.projectDir).not.toBe(second.projectDir);
+  });
+
+  it("rejects an absolute projectName unless explicitly allowed", () => {
+    expect(resolveProjectTarget("/home/someone/demo")).toEqual({
+      error: 'projectName must be a bare name, not an absolute path: /home/someone/demo; pass projectDir for an explicit target',
+    });
+  });
+
+  it("keeps legacy absolute projectName behavior behind allowAbsoluteName", () => {
+    expect(resolveProjectTarget("/tmp/opencode/legacy-demo", undefined, { allowAbsoluteName: true })).toEqual({
+      projectDir: "/tmp/opencode/legacy-demo",
+      temporary: false,
+    });
+  });
+
+  it("rejects relative paths and .. in projectName", () => {
+    expect(resolveProjectTarget("../escape")).toEqual({ error: 'projectName must not contain "..": ../escape' });
+    expect(resolveProjectTarget("nested/demo")).toEqual({
+      error: 'projectName must be a bare name (letters, digits, ".", "_", "-") without a path separator: nested/demo; pass projectDir for an explicit target',
+    });
+    expect(resolveProjectTarget("/tmp/../escape", undefined, { allowAbsoluteName: true })).toEqual({
+      error: 'projectName must not contain "..": /tmp/../escape',
+    });
+  });
+});
+
+describe("new-project pipeline target handling", () => {
+  const pipelinesDir = new URL("../../../src/pipelines/", import.meta.url).pathname;
+
+  function recordingTools(): Tool[] {
+    return ["nix.flake.init", "nix.devenv.generate", "nix.devenv.validate", "nix.build"].map((name) => ({
+      name,
+      description: "Recording tool",
+      parameters: { type: "object", properties: {}, required: [], additionalProperties: true },
+      execute: vi.fn(async (params: Record<string, unknown>) => successResult({
+        targetDir: params.targetDir,
+        flakePath: params.targetDir ? join(String(params.targetDir), "flake.nix") : undefined,
+        path: params.projectDir ? join(String(params.projectDir), "devenv.yaml") : undefined,
+      })),
+    }));
+  }
+
+  function calledParams(tools: Tool[], name: string, index = 0): Record<string, unknown> {
+    const tool = tools.find((candidate) => candidate.name === name)!;
+    return vi.mocked(tool.execute).mock.calls[index]![0];
+  }
+
+  it("uses the same resolved projectDir in every step when projectDir is given", async () => {
+    const tools = recordingTools();
+    const engine = new PipelineEngine(pipelinesDir, tools);
+    await engine.loadPipelines();
+
+    const result = await engine.run({
+      pipeline: "new-project",
+      params: { language: "python", projectName: "demo", projectDir: "/tmp/opencode/uniform-target" },
+    });
+
+    expect(result.success, result.success ? undefined : result.error).toBe(true);
+    expect(calledParams(tools, "nix.flake.init").targetDir).toBe("/tmp/opencode/uniform-target");
+    expect(calledParams(tools, "nix.devenv.generate").projectDir).toBe("/tmp/opencode/uniform-target");
+    expect(calledParams(tools, "nix.devenv.validate").projectDir).toBe("/tmp/opencode/uniform-target");
+    expect(calledParams(tools, "nix.build").path).toBe("/tmp/opencode/uniform-target");
+    if (result.success) expect(result.data.outputs.projectDir).toBe("/tmp/opencode/uniform-target");
+  });
+
+  it("resolves a bare projectName once into a temp directory instead of a relative path", async () => {
+    const tools = recordingTools();
+    const engine = new PipelineEngine(pipelinesDir, tools);
+    await engine.loadPipelines();
+
+    const result = await engine.run({
+      pipeline: "new-project",
+      params: { language: "python", projectName: "bare-demo" },
+    });
+
+    expect(result.success, result.success ? undefined : result.error).toBe(true);
+    const target = calledParams(tools, "nix.flake.init").targetDir as string;
+    expect(target.startsWith(tmpdir())).toBe(true);
+    expect(target.endsWith("/bare-demo")).toBe(true);
+    expect(calledParams(tools, "nix.build").path).toBe(target);
+    if (result.success) expect(result.data.outputs.projectDir).toBe(target);
+  });
+
+  it("rejects an absolute projectName without allowAbsoluteProjectName before any step runs", async () => {
+    const tools = recordingTools();
+    const engine = new PipelineEngine(pipelinesDir, tools);
+    await engine.loadPipelines();
+
+    const result = await engine.run({
+      pipeline: "new-project",
+      params: { language: "python", projectName: "/home/someone/demo" },
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toContain("projectName must be a bare name");
+    for (const tool of tools) expect(tool.execute).not.toHaveBeenCalled();
+  });
+
+  it("accepts an absolute projectName when allowAbsoluteProjectName is true", async () => {
+    const tools = recordingTools();
+    const engine = new PipelineEngine(pipelinesDir, tools);
+    await engine.loadPipelines();
+
+    const result = await engine.run({
+      pipeline: "new-project",
+      params: {
+        language: "python",
+        projectName: "/tmp/opencode/legacy-target",
+        allowAbsoluteProjectName: true,
+      },
+    });
+
+    expect(result.success, result.success ? undefined : result.error).toBe(true);
+    expect(calledParams(tools, "nix.flake.init").targetDir).toBe("/tmp/opencode/legacy-target");
+    expect(calledParams(tools, "nix.build").path).toBe("/tmp/opencode/legacy-target");
   });
 });

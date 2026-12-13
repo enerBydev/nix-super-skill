@@ -57,7 +57,9 @@ export function createDevenvGenerateTool(): Tool {
 
         const services = options.services ?? ["postgresql", "redis"];
         const packages = new Set<string>();
-        if (options.language === "python") packages.add("python312Packages.poetry");
+        // poetry lives at the top level of nixpkgs; python312Packages.poetry
+        // no longer exists there and made the generated devenv.nix fail to evaluate.
+        if (options.language === "python") packages.add("poetry");
         for (const pkg of framework?.packages ?? []) packages.add(pkg);
 
         const projectDir = resolve(options.projectDir);

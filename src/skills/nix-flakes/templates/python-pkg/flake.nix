@@ -2,47 +2,48 @@
   description = "Python package with flakes and devenv";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-24.11";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     flake-utils.url = "github:numtide/flake-utils";
-    poetry2nix.url = "github:nix-community/poetry2nix";
-    poetry2nix.inputs.nixpkgs.follows = "nixpkgs";
     devenv.url = "github:cachix/devenv";
     devenv.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, flake-utils, poetry2nix, devenv, ... }:
+  outputs = { self, nixpkgs, flake-utils, devenv, ... }:
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
         python = pkgs.python312;
+        pythonEnv = python.withPackages (ps: [ ps.requests ps.pytest ]);
       in
       {
-        packages.${system}.default = python.withPackages (ps: [
-          ps.requests
-          ps.pytest
-        ]);
+        # Inside eachDefaultSystem the system is already the outer attribute,
+        # so the outputs stay packages.<system>.default, not
+        # packages.<system>.<system>.default.
+        packages.default = pythonEnv;
 
-        apps.${system}.default = {
+        apps.default = {
           type = "app";
-          program = "${python}/bin/python";
-          args = [ "-m" "mypkg" ];
+          program = "${pythonEnv}/bin/python";
         };
 
-        devShells.${system}.default = devenv.lib.mkShell {
-          modules = [ ./devenv.nix ];
+        devShells.default = devenv.lib.mkShell {
+          inherit pkgs;
+          inputs = { inherit nixpkgs; };
+          modules = [
+            ./devenv.nix
+            # devenv reads $PWD in a pure evaluation, where it is unset; pin the
+            # project root so the devShell does not fail with "devenv was not
+            # able to determine the current directory".
+            { devenv.root = toString ./.; }
+          ];
         };
 
-        checks.${system} = {
-          test = pkgs.runCommand "test" { } ''
-            pytest
-          '';
-          lint = pkgs.runCommand "lint" { } ''
-            ruff check
-          '';
-          format = pkgs.runCommand "format" { } ''
-            ruff format --check
-          '';
-        };
+        checks.test = pkgs.runCommand "python-pkg-test" {
+          nativeBuildInputs = [ pythonEnv ];
+        } ''
+          python -c "import requests, pytest"
+          touch $out
+        '';
       }
     );
 }

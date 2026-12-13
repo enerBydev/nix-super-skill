@@ -182,6 +182,58 @@ describe("nix-flakes tool execution", () => {
   });
 });
 
+describe("python-pkg template output shape", () => {
+  let workDir: string | undefined;
+
+  afterEach(async () => {
+    if (workDir) await rm(workDir, { recursive: true, force: true });
+    workDir = undefined;
+  });
+
+  async function scaffoldPython(): Promise<{ dir: string; flake: string; devenv: string }> {
+    workDir = await mkdtemp(join(tmpdir(), "python-pkg-shape-"));
+    const dir = join(workDir, "python-project");
+    const result = await createFlakeInitTool({ flakeInit: vi.fn() } as any)
+      .execute({ template: "python-pkg", targetDir: dir });
+    expect(result.success, result.success ? undefined : result.error).toBe(true);
+    return {
+      dir,
+      flake: await readFile(join(dir, "flake.nix"), "utf8"),
+      devenv: await readFile(join(dir, "devenv.nix"), "utf8"),
+    };
+  }
+
+  it("does not nest the system attribute twice inside eachDefaultSystem", async () => {
+    const { flake } = await scaffoldPython();
+    expect(flake).toContain("flake-utils.lib.eachDefaultSystem");
+    expect(flake).not.toMatch(/packages\.\$\{system\}\.default/);
+    expect(flake).not.toMatch(/apps\.\$\{system\}\.default/);
+    expect(flake).not.toMatch(/devShells\.\$\{system\}\.default/);
+    expect(flake).toMatch(/^\s+packages\.default = /m);
+    expect(flake).toMatch(/^\s+apps\.default = /m);
+    expect(flake).toMatch(/^\s+devShells\.default = /m);
+    expect(flake).toMatch(/^\s+checks\.test = /m);
+  });
+
+  it("has no unsupported app args, no unbound pytest, and no removed poetry package", async () => {
+    const { flake, devenv } = await scaffoldPython();
+    expect(flake).not.toMatch(/\bargs\s*=/);
+    expect(flake).not.toContain("pytest\n");
+    expect(flake).toContain("nativeBuildInputs = [ pythonEnv ]");
+    expect(flake).not.toContain("poetry2nix");
+    expect(flake).not.toContain("python312Packages.poetry");
+    expect(devenv).not.toContain("python312Packages.poetry");
+  });
+
+  it("pins the devenv root and declares the expected inputs", async () => {
+    const { flake } = await scaffoldPython();
+    expect(flake).toContain("devenv.root = toString ./.;");
+    expect(flake).toContain("inherit pkgs;");
+    expect(flake).toContain("inputs = { inherit nixpkgs; };");
+    expect(flake).not.toContain("nixos-24.11");
+  });
+});
+
 describe("nix.flake.lock", () => {
   let binDir: string | undefined;
 

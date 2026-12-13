@@ -347,7 +347,7 @@ A dry-run is a plan, not an execution: the top-level result and every step carry
 
 | Pipeline | Required parameters | Optional parameters | Steps (tools) |
 |----------|---------------------|---------------------|---------------|
-| `new-project` | `language` (`rust`, `python`, `nodejs`, `go`, `haskell`), `projectName` | `framework`, `template`, `useNixosModule` (default `false`) | `nix.flake.init` → `nix.devenv.generate` → `nix.devenv.validate` → `nix.build` |
+| `new-project` | `language` (`rust`, `python`, `nodejs`, `go`, `haskell`), `projectName` | `projectDir`, `allowAbsoluteProjectName` (default `false`), `framework`, `template`, `useNixosModule` (default `false`) | `nix.flake.init` → `nix.devenv.generate` → `nix.devenv.validate` → `nix.build` |
 | `migrate-shell` | `shellPath`, `targetDir` | `template` | `nix.eval` → `nix.flake.init` → `nix.devenv.generate` |
 | `debug-build` | `buildPath`, `errorLog` | — | `nix.eval` (error/deps/nixpkgs) → `nix.knowledge.query` |
 | `optimize-closure` | `flakePath` | `targetSize` | `nix.eval` (closure/large packages/report) → `nix.knowledge.query` |
@@ -356,6 +356,8 @@ A dry-run is a plan, not an execution: the top-level result and every step carry
 | `generate-module` | `moduleType` (`nixos`, `home-manager`), `moduleName`, `outputDir` | — | `nix.nixos.module.gen` |
 
 The same table is in USAGE.md, shipped with the skill manifest.
+
+For `new-project`, the target directory is resolved once and reused by every step. Pass an absolute `projectDir` for an explicit target. With only a bare `projectName`, the project is created in a fresh directory under the OS temp directory (never in `$HOME`) and the real location is returned in the `projectDir` output. An absolute `projectName` is rejected unless `allowAbsoluteProjectName: true` is passed, and any `..` path segment is rejected.
 
 ### Validation reports every error
 

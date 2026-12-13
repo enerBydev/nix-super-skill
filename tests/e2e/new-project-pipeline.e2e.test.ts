@@ -31,7 +31,8 @@ describe("New Project Pipeline E2E", () => {
       pipeline: "new-project",
       params: {
         language: "rust",
-        projectName: projectDir,
+        projectName: "generated",
+        projectDir,
         template: `path:${fixture}`,
         useNixosModule: false,
       },
