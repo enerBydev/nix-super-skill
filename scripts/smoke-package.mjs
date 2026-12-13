@@ -23,6 +23,10 @@ try {
   ]) {
     if (!packedPaths.includes(required)) throw new Error(`Missing packed file: ${required}`);
   }
+  // The packaged knowledge bootstrap indexes these documents on first use.
+  if (!packedPaths.some((path) => path.startsWith("dist/knowledge/"))) {
+    throw new Error("Missing packed knowledge documents (dist/knowledge/)");
+  }
   // scripts/ holds development-only checks (host matrix, repository policies);
   // every script lives under dist/ when the runtime needs it, so a shipped
   // scripts/ entry means test tooling leaked into the package.

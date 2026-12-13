@@ -54,17 +54,42 @@ export class KnowledgeGraph {
       const startTime = Date.now();
 
       try {
-        // 1. Generate query embedding
-        const embedder = await getEmbedder(this.embeddingConfig.model);
-        const output = await embedder(options.question, { pooling: "mean", normalize: true });
-        const queryEmbedding = Array.from(output.data) as number[];
-
-        // 2. Vector search
         const limit = options.limit ?? this.topK;
-        const vectorResults = await this.vectorStore.search(queryEmbedding, {
-          k: limit,
-          filter: { type: options.type },
-        });
+
+        // 1. Generate the query embedding. When the model cannot run (offline
+        // without a cached model, missing runtime) the query falls back to
+        // keyword search instead of failing, and says so in degradedReason.
+        let queryEmbedding: number[] | undefined;
+        let embeddingError: string | undefined;
+        try {
+          const embedder = await getEmbedder(this.embeddingConfig.model);
+          const output = await embedder(options.question, { pooling: "mean", normalize: true });
+          queryEmbedding = Array.from(output.data) as number[];
+        } catch (error) {
+          embeddingError = error instanceof Error ? error.message : String(error);
+          logger.warn({ error: embeddingError }, "Query embedding unavailable; using lexical search");
+        }
+
+        // 2. Vector search, or the explicit lexical fallback.
+        let vectorResults: KnowledgeItem[];
+        if (queryEmbedding) {
+          try {
+            vectorResults = await this.vectorStore.search(queryEmbedding, { k: limit, filter: { type: options.type } });
+          } catch (error) {
+            // A query embedding the store cannot use (for example a model with
+            // another dimension) degrades like a missing model instead of failing.
+            embeddingError = error instanceof Error ? error.message : String(error);
+            vectorResults = await this.vectorStore.searchText(options.question, {
+              k: limit,
+              filter: { type: options.type },
+            });
+          }
+        } else {
+          vectorResults = await this.vectorStore.searchText(options.question, {
+            k: limit,
+            filter: { type: options.type },
+          });
+        }
 
         // 3. Graph expansion (get related nodes)
         const nodeIds = vectorResults.map((r) => r.id);
@@ -77,21 +102,35 @@ export class KnowledgeGraph {
           });
         }
 
-        // 4. Fuse vector and graph candidates with reciprocal rank fusion.
+        // 4. Fuse the candidates with reciprocal rank fusion.
         const ranked = reciprocalRankFusion(vectorResults, graphContext, { limit });
-        const degradedReason = !this.graphDb.isAvailable()
-          ? "graph_unavailable"
-          : graphContext.length === 0 ? "no_graph_matches" : undefined;
+        const results = embeddingError
+          // The fusion labels every vector-side candidate "vector"; in the
+          // lexical fallback that label would be wrong.
+          ? ranked.results.map((item) => {
+              const sources = item.metadata["rankSources"];
+              return Array.isArray(sources)
+                ? { ...item, metadata: { ...item.metadata, rankSources: sources.map((source) => (source === "vector" ? "lexical" : source)) } }
+                : item;
+            })
+          : ranked.results;
+        const degradedReason = embeddingError
+          ? "embedding_unavailable"
+          : !this.graphDb.isAvailable()
+            ? "graph_unavailable"
+            : graphContext.length === 0 ? "no_graph_matches" : undefined;
 
         const tookMs = Date.now() - startTime;
         knowledgeQueryDuration.observe({ type: options.type ?? "all" }, tookMs / 1000);
 
         return successResult({
-          results: ranked.results,
+          results,
           query: options.question,
           tookMs,
-          mode: ranked.graphContributed ? "hybrid" : "vector",
+          // Never claim hybrid success: without embeddings this is lexical.
+          mode: embeddingError ? "lexical" : ranked.graphContributed ? "hybrid" : "vector",
           ...(degradedReason ? { degradedReason } : {}),
+          ...(embeddingError ? { degradedDetail: embeddingError } : {}),
         });
       } catch (error) {
         logger.error({ error, question: options.question }, "Knowledge query failed");
@@ -161,23 +200,66 @@ export class KnowledgeGraph {
     });
   }
 
-  async indexItems(items: KnowledgeItem[]): Promise<void> {
+  /**
+   * Index items with embeddings. When `deadline` is given, work stops before
+   * the next batch once it has passed and the remaining items are returned
+   * unindexed, so a caller's time budget is actually enforced instead of only
+   * checked before the work starts.
+   */
+  async indexItems(
+    items: KnowledgeItem[],
+    options: { deadline?: number } = {}
+  ): Promise<{ indexed: number; remaining: KnowledgeItem[] }> {
     return withSpan("knowledge.index", async (_span) => {
-      // 1. Generate embeddings
-      const itemsWithEmbeddings = await embedKnowledgeItems(items, this.embeddingConfig);
-
-      // 2. Store in vector DB
-      await this.vectorStore.upsert(itemsWithEmbeddings);
-
-      // 3. Store in graph DB: all nodes first, then relationships, so an edge
-      // never points to a node that appears later in the same batch.
-      for (const item of itemsWithEmbeddings) {
-        await this.indexNodesToGraph(item);
+      // Process in batches so the deadline can stop the work between them.
+      const batchSize = this.embeddingConfig.batchSize;
+      let indexed = 0;
+      for (let start = 0; start < items.length; start += batchSize) {
+        if (start > 0 && options.deadline !== undefined && Date.now() > options.deadline) {
+          return { indexed, remaining: items.slice(start) };
+        }
+        const batch = items.slice(start, start + batchSize);
+        const itemsWithEmbeddings = await embedKnowledgeItems(batch, this.embeddingConfig);
+        await this.storeItems(itemsWithEmbeddings);
+        indexed += batch.length;
       }
-      for (const item of itemsWithEmbeddings) {
-        await this.indexRelationshipsToGraph(item);
-      }
+      return { indexed, remaining: [] };
     });
+  }
+
+  /**
+   * Index items without embeddings, for the documented fallback when the
+   * embedding model cannot run. The vector store keeps them (they score 0 in
+   * vector search) and lexical search plus graph traversal stay usable.
+   */
+  async indexItemsWithoutEmbeddings(items: KnowledgeItem[]): Promise<void> {
+    return withSpan("knowledge.index_lexical", async (_span) => {
+      await this.storeItems(items);
+    });
+  }
+
+  /** Current persisted index size, without loading any model. */
+  async indexStats(): Promise<{ vectorItems: number; graph: { nodes: number; edges: number } }> {
+    return { vectorItems: await this.vectorStore.count(), graph: this.graphDb.getStats() };
+  }
+
+  /** Stored items among `ids`, for idempotent bootstrap decisions. */
+  async storedItems(ids: string[]): Promise<KnowledgeItem[]> {
+    return this.vectorStore.stored(ids);
+  }
+
+  private async storeItems(items: KnowledgeItem[]): Promise<void> {
+    // 1. Store in vector DB
+    await this.vectorStore.upsert(items);
+
+    // 2. Store in graph DB: all nodes first, then relationships, so an edge
+    // never points to a node that appears later in the same batch.
+    for (const item of items) {
+      await this.indexNodesToGraph(item);
+    }
+    for (const item of items) {
+      await this.indexRelationshipsToGraph(item);
+    }
   }
 
   private async indexNodesToGraph(item: KnowledgeItem): Promise<void> {
@@ -215,6 +297,17 @@ export class KnowledgeGraph {
           name: item.metadata["moduleName"] as string,
           description: item.content,
           file: item.metadata["file"] as string,
+        });
+        break;
+
+      case "pattern":
+        await this.graphDb.upsertNode("Pattern", {
+          id: item.id,
+          itemId: item.id,
+          name: item.title,
+          description: item.content,
+          source: item.source,
+          ...(typeof item.metadata["path"] === "string" ? { file: item.metadata["path"] } : {}),
         });
         break;
 

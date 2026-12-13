@@ -23,7 +23,7 @@ import { createDevenvShellTool } from "../../skills/nix-devenv/tools/devenv-shel
 import { createDevenvGenerateTool } from "../../skills/nix-devenv/tools/devenv-generate.js";
 import { createDevenvValidateTool } from "../../skills/nix-devenv/tools/devenv-validate.js";
 import { createDevenvExportTool } from "../../skills/nix-devenv/tools/devenv-export.js";
-import { createKnowledgeQueryTool } from "../../skills/nix-knowledge/tools/knowledge-query.js";
+import { createKnowledgeQueryTool, KnowledgeQueryToolOptions } from "../../skills/nix-knowledge/tools/knowledge-query.js";
 import { createKnowledgeGraphTool } from "../../skills/nix-knowledge/tools/knowledge-graph.js";
 import { createKnowledgeExamplesTool } from "../../skills/nix-knowledge/tools/knowledge-examples.js";
 import { createPipelineRunTool } from "../../skills/nix-pipeline/tools/pipeline-run.js";
@@ -40,7 +40,8 @@ import { createHmNewsTool } from "../../skills/nix-home-manager/tools/hm-news.js
 export function createOpenCodeTools(
   executor: NixExecutor,
   knowledgeGraph: KnowledgeGraph,
-  pipelineEngine: PipelineEngine
+  pipelineEngine: PipelineEngine,
+  knowledgeOptions: KnowledgeQueryToolOptions = {}
 ): Tool[] {
   return [
     // Core Nix tools
@@ -77,7 +78,7 @@ export function createOpenCodeTools(
     createHmNewsTool(),
 
     // Knowledge Graph tools
-    createKnowledgeQueryTool(knowledgeGraph),
+    createKnowledgeQueryTool(knowledgeGraph, knowledgeOptions),
     createKnowledgeGraphTool(knowledgeGraph),
     createKnowledgeExamplesTool(knowledgeGraph),
 
