@@ -88,4 +88,15 @@ describe("install CLI smoke test", () => {
     await writeFile(configPath, broken);
     expect(() => runCli(["install", "--host", "codex", "--project"])).toThrow();
     expect(await readFile(configPath, "utf8")).toBe(broken);
+  });
+
+  it("installs into an existing opencode.jsonc with comments and trailing commas", async () => {
+    const configPath = join(home, ".config", "opencode", "opencode.jsonc");
+    await mkdir(join(home, ".config", "opencode"), { recursive: true });
+    await writeFile(configPath, '{\n  // keep this comment\n  "theme": "dark",\n}\n');
+    runCli(["install"]);
+    const updated = await readFile(configPath, "utf8");
+    expect(updated).toContain("// keep this comment");
+    expect(updated).not.toContain(",,");
+    expect(updated).toContain('"nix-super-skill"');
   });});

@@ -19,6 +19,7 @@ import {
   InstallOptions,
   defaultInstallOptions,
   formatReport,
+  isTransientInstallPath,
   parseInstallArgs,
   runInstall,
 } from "./install/installer.js";
@@ -187,6 +188,13 @@ export async function runInstallCommand(
     }
   }
   const options = { ...defaultInstallOptions(parsed, cliPath), ...overrides };
+  if (isTransientInstallPath(options.cliPath)) {
+    console.error(
+      "warning: " + options.cliPath + " is inside an npx/bunx cache, which may be removed.\n" +
+        "The host would then point at a deleted file. For a durable install run:\n" +
+        "  npm install -g nix-super-skill && nix-super-skill install"
+    );
+  }
   const report = await runInstall(options);
   console.log(formatReport(report));
 }

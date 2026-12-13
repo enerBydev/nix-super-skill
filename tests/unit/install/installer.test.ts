@@ -1,10 +1,11 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   InstallOptions,
+  isTransientInstallPath,
   mergeClaudeConfig,
   mergeCodexToml,
   mergeManagedBlock,
@@ -388,5 +389,183 @@ describe("config merge helpers", () => {
     const merged = mergeManagedBlock(original, block);
     expect(merged.content).toBe("# Notes\n\n" + block + "\n");
     expect(mergeManagedBlock(merged.content, block).changed).toBe(false);
+  });
+});
+
+describe("review regressions", () => {
+  it("rejects non-string object keys", () => {
+    expect(() => mergeOpenCodeConfig("{ true: 1 }\n", "nix-super-skill", { type: "local" })).toThrow(
+      "Object keys must be strings"
+    );
+  });
+
+  it("accepts trailing commas only in JSONC mode and never doubles the separator", () => {
+    const jsonc = '{\n  "a": 1,\n}\n';
+    expect(() => mergeOpenCodeConfig(jsonc, "probe", { y: 1 })).toThrow();
+    const merged = mergeOpenCodeConfig(jsonc, "probe", { y: 1 }, { jsonc: true });
+    expect(merged.content).not.toContain(",,");
+    expect(parseJsonc<any>(merged.content, { allowTrailingCommas: true })).toEqual({
+      a: 1,
+      mcp: { servers: { probe: { y: 1 } } },
+    });
+  });
+
+  it("installs into opencode.jsonc with trailing commas but keeps opencode.json strict", async () => {
+    const base = join(home, ".config", "opencode");
+    await mkdir(base, { recursive: true });
+    await writeFile(join(base, "opencode.jsonc"), '{\n  // keep\\n  "theme": "dark",\n}\n'.replace("\\\\n", "\n"));
+    const report = await install();
+    const jsoncPath = join(base, "opencode.jsonc");
+    expect(report.changes.find((change) => change.path === jsoncPath)?.action).toBe("updated");
+    const updated = await readFile(jsoncPath, "utf8");
+    expect(updated).toContain("// keep");
+    expect(updated).toContain('"nix-super-skill"');
+
+    const other = join(tempDir, "strict");
+    await mkdir(join(other, ".config", "opencode"), { recursive: true });
+    await writeFile(join(other, ".config", "opencode", "opencode.json"), '{ "theme": "dark", }\n');
+    await expect(
+      runInstall(
+        options({ home: other }),
+        { sourceDir }
+      )
+    ).rejects.toThrow(/Cannot update .*opencode\.json safely/);
+    expect(await readFile(join(other, ".config", "opencode", "opencode.json"), "utf8")).toBe('{ "theme": "dark", }\n');
+  });
+
+  it("preserves unmanaged OpenCode fields and stays unchanged on a second run", async () => {
+    const configPath = join(home, ".config", "opencode", "opencode.json");
+    await mkdir(join(home, ".config", "opencode"), { recursive: true });
+    await writeFile(
+      configPath,
+      JSON.stringify(
+        { mcp: { servers: { "nix-super-skill": { type: "local", command: ["node", "cli.js", "mcp"], disabled: true } } } },
+        null,
+        2
+      ) + "\n"
+    );
+    const first = await install();
+    expect(first.changes.find((change) => change.path === configPath)?.action).toBe("updated");
+    const config = await readJson(configPath);
+    expect((config["mcp"] as any).servers["nix-super-skill"]).toEqual({
+      type: "local",
+      command: ["/usr/bin/node", join(tempDir, "package", "dist", "cli.js"), "mcp"],
+      disabled: true,
+    });
+    const second = await install();
+    expect(second.changes.find((change) => change.path === configPath)?.action).toBe("unchanged");
+  });
+
+  it("preserves unmanaged Claude server fields", async () => {
+    const configPath = join(project, ".mcp.json");
+    await writeFile(
+      configPath,
+      JSON.stringify(
+        { mcpServers: { "nix-super-skill": { type: "stdio", command: "/usr/bin/node", args: ["old", "mcp"], env: { TOKEN: "x" } } } },
+        null,
+        2
+      ) + "\n"
+    );
+    await install({ host: "claude", scope: "project" });
+    const config = await readJson(configPath);
+    expect((config["mcpServers"] as any)["nix-super-skill"]).toEqual({
+      type: "stdio",
+      command: "/usr/bin/node",
+      args: [join(tempDir, "package", "dist", "cli.js"), "mcp"],
+      env: { TOKEN: "x" },
+    });
+  });
+
+  it("does not replace a table whose name is one quoted segment", () => {
+    const original = '["mcp_servers.nix-super-skill"]\ncommand = "flat"\n';
+    const { content } = mergeCodexToml(original, "nix-super-skill", "/usr/bin/node", ["/cli.js"]);
+    expect(content).toContain('["mcp_servers.nix-super-skill"]\ncommand = "flat"');
+    expect(content).toContain('[mcp_servers.nix-super-skill]\ncommand = "/usr/bin/node"');
+  });
+
+  it("rejects a TOML key without a value but accepts a commented value", () => {
+    expect(() => mergeCodexToml("model = # comment\n", "nix-super-skill", "/usr/bin/node", ["/cli.js"])).toThrow(
+      /missing TOML value/
+    );
+    const { content } = mergeCodexToml('model = "gpt-5" # keep\n', "nix-super-skill", "/usr/bin/node", ["/cli.js"]);
+    expect(content).toContain('model = "gpt-5" # keep');
+  });
+
+  it("rejects a single-quoted server key under [mcp_servers]", () => {
+    expect(() =>
+      mergeCodexToml("[mcp_servers]\n'nix-super-skill' = { command = 'x' }\n", "nix-super-skill", "/usr/bin/node", ["/cli.js"])
+    ).toThrow(/move it to its own/);
+  });
+
+  it("replaces quoted command and args keys without duplicates", () => {
+    const original = '[mcp_servers.nix-super-skill]\n"command" = "old"\n"args" = ["old"]\n';
+    const { content } = mergeCodexToml(original, "nix-super-skill", "/usr/bin/node", ["/cli.js"]);
+    expect(content.match(/command\s*=/g)).toHaveLength(1);
+    expect(content.match(/args\s*=/g)).toHaveLength(1);
+    expect(content).toContain('command = "/usr/bin/node"');
+  });
+
+  it("respects CODEX_HOME for global Codex installs", async () => {
+    const codexHome = join(tempDir, "custom-codex");
+    await install({ host: "codex", codexHome });
+    expect(existsSync(join(codexHome, "config.toml"))).toBe(true);
+    expect(existsSync(join(codexHome, "skills", "nix-super-skill", "SKILL.md"))).toBe(true);
+    expect(existsSync(join(home, ".codex"))).toBe(false);
+  });
+
+  it("refuses incomplete or duplicated AGENTS.md markers without writing", async () => {
+    const agents = join(home, ".codex", "AGENTS.md");
+    await mkdir(join(home, ".codex"), { recursive: true });
+    const broken = "prefix\n<!-- nix-super-skill:begin -->\nold\n";
+    await writeFile(agents, broken);
+    await expect(install({ host: "codex" })).rejects.toThrow(/1 begin and 0 end markers/);
+    expect(await readFile(agents, "utf8")).toBe(broken);
+
+    const doubled =
+      "<!-- nix-super-skill:begin -->a<!-- nix-super-skill:end -->\n<!-- nix-super-skill:begin -->b<!-- nix-super-skill:end -->\n";
+    await writeFile(agents, doubled);
+    await expect(install({ host: "codex" })).rejects.toThrow(/keep exactly one/);
+    expect(await readFile(agents, "utf8")).toBe(doubled);
+  });
+
+  it("writes the project AGENTS.md at the project root", async () => {
+    await install({ host: "codex", scope: "project" });
+    expect(existsSync(join(project, "AGENTS.md"))).toBe(true);
+    expect(existsSync(join(project, ".codex", "AGENTS.md"))).toBe(false);
+    expect(existsSync(join(project, ".codex", "config.toml"))).toBe(true);
+  });
+
+  it("backs up a skill file only when --force overwrites it", async () => {
+    await install();
+    const skillPath = join(home, ".config", "opencode", "skills", "nix-super-skill", "SKILL.md");
+    await writeFile(skillPath, "customized");
+    const dry = await install({ force: true, dryRun: true });
+    expect(dry.changes.find((change) => change.path === skillPath)?.action).toBe("updated");
+    expect(existsSync(skillPath + ".bak")).toBe(false);
+    const skipped = await install();
+    expect(skipped.changes.find((change) => change.path === skillPath)?.action).toBe("skipped");
+    expect(existsSync(skillPath + ".bak")).toBe(false);
+    await install({ force: true });
+    expect(await readFile(skillPath + ".bak", "utf8")).toBe("customized");
+    expect(await readFile(skillPath, "utf8")).toBe(SKILL_MD);
+  });
+
+  it("preserves the config file mode when rewriting", async () => {
+    await install();
+    const configPath = join(home, ".config", "opencode", "opencode.json");
+    const config = await readJson(configPath);
+    ((config["mcp"] as any).servers["nix-super-skill"] as any).command = ["old"];
+    await writeFile(configPath, JSON.stringify(config, null, 2) + "\n");
+    await chmod(configPath, 0o600);
+    const report = await install();
+    expect(report.changes.find((change) => change.path === configPath)?.action).toBe("updated");
+    expect(((await stat(configPath)).mode & 0o777).toString(8)).toBe("600");
+  });
+
+  it("detects transient npx and bunx install paths", () => {
+    expect(isTransientInstallPath("/home/u/.npm/_npx/abc/node_modules/nix-super-skill/dist/cli.js")).toBe(true);
+    expect(isTransientInstallPath("/home/u/.bun/install/cache/_bunx/x/dist/cli.js")).toBe(true);
+    expect(isTransientInstallPath("/usr/lib/node_modules/nix-super-skill/dist/cli.js")).toBe(false);
+    expect(isTransientInstallPath("/home/u/project/node_modules/nix-super-skill/dist/cli.js")).toBe(false);
   });
 });
