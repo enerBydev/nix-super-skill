@@ -14,6 +14,10 @@
       "types": "./dist/integrations/opencode/opencode-tools.d.ts",
       "import": "./dist/integrations/opencode/opencode-tools.js"
     },
+    "./server": {
+      "types": "./dist/integrations/opencode/plugin.d.ts",
+      "import": "./dist/integrations/opencode/plugin.js"
+    },
     "./mcp": {
       "types": "./dist/integrations/generic/mcp-server.d.ts",
       "import": "./dist/integrations/generic/mcp-server.js"
@@ -76,6 +80,14 @@
   "homepage": "https://github.com/enerBydev/nix-super-skill#readme",
   "engines": {
     "node": ">=22.15.0 <25.0.0"
+  },
+  "peerDependencies": {
+    "@opencode/plugin": ">=2.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@opencode/plugin": {
+      "optional": true
+    }
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
