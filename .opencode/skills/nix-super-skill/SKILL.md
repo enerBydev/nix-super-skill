@@ -5,19 +5,32 @@ description: Use for Nix work - flakes, devenv, NixOS, Home Manager, nixpkgs, bu
 
 # Nix Super Skill
 
-Prefer the `nix` CLI for ordinary Nix work. Use these tools when you need mined Nix knowledge, NixOS option lookup, structured validation, or a pipeline.
+For Nix work, call a Nix tool before running the `nix` CLI: tools return structured results, enforce safety classifications, and validate arguments. Use the CLI only when no tool covers the operation (e.g. `nix store gc`, daemon operations) or the command is interactive (e.g. `nix repl`), and say why.
+
+## Tool names by host
+
+Hosts rename the same tool - the suffix identifies it:
+
+| Host | `nix.eval` appears as |
+|------|----------------------|
+| Codex / generic MCP | `nix.eval` |
+| OpenCode (direct) | `nix-super-skill_nix_eval` |
+| OpenCode Code Mode | `tools["nix-super-skill"].nix_eval` |
+| Claude Code | `mcp__nix-super-skill__nix_eval` (expected, not verified here) |
 
 ## Examples
 
-- Run in a devShell: `nix.develop` `{ "flake": ".", "command": ["jq", "--version"] }`
-- NixOS option: `nix.option` `{ "pattern": "services.postgresql.enable" }` (uses nixos-option when installed, otherwise evaluates nixpkgs locally; check `metadata.backend`)
+- Dev shell: `nix.develop` `{ "flake": ".", "command": ["jq", "--version"] }`
+- NixOS option: `nix.option` `{ "pattern": "services.postgresql.enable" }` (check `metadata.backend`)
 - Mined knowledge: `nix.knowledge.query` `{ "question": "how to configure postgresql in nixos" }`
 - Flake outputs: `nix.flake.show` `{ "flake": "." }`
 
-Code Mode: `tools["nix-super-skill"].nix_develop({ flake: ".", command: ["jq", "--version"] })`
+Read USAGE.md before mutating tools or running pipelines.
+
+## direnv
+
+`.envrc` loads a per-directory environment: `use flake` for a flake devShell, `use devenv` for devenv. `direnv allow` trusts that file to run shell code - it is a user trust decision, so ask instead of running it yourself.
 
 ## Safety
 
-Read-only tools (`nix.eval`, `nix.search`, `nix.option`, `nix.flake.show`, `nix.flake.check`, `nix.pipeline.list`) are safe. Mutating/high-risk: `nix.build`, `nix.run`, `nix.develop`, `nix.devenv.*`, `nix.nixos.*`, `nix.hm.switch`, `nix.pipeline.run` - require explicit user intent and a concrete target; never run them speculatively. Invalid arguments return validation errors describing the schema issue - fix and retry. USAGE.md has the full contract (pipelines, error recovery) when needed.
-
-If the `nix.*` tools are missing, register the MCP server yourself (`nix-super-skill install` does this automatically): `opencode mcp add nix-super-skill -- npx -y nix-super-skill mcp`
+Read-only tools (`nix.eval`, `nix.search`, `nix.option`, `nix.flake.show`, `nix.flake.check`, `nix.pipeline.list`) are safe. Mutating/high-risk: `nix.build`, `nix.run`, `nix.develop`, `nix.devenv.*`, `nix.nixos.*`, `nix.hm.switch`, `nix.pipeline.run` - require explicit user intent and a concrete target; never run them speculatively. Invalid arguments return validation errors describing the schema issue - fix and retry.
