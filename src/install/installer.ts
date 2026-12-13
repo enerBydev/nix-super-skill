@@ -348,10 +348,10 @@ interface TomlHeader {
   array: boolean;
 }
 
-/** Normalize a TOML table name, accepting quoted segments. */
+/** Normalize a TOML table name, accepting single- and double-quoted segments. */
 function normalizeTomlName(name: string): string {
   return name
-    .replace(/"/g, "")
+    .replace(/["']/g, "")
     .split(".")
     .map((segment) => segment.trim())
     .filter((segment) => segment.length > 0)

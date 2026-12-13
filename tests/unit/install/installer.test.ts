@@ -342,6 +342,15 @@ describe("config merge helpers", () => {
     expect(content).toContain('command = "/usr/bin/node"');
   });
 
+  it("updates a single-quoted table header in place instead of duplicating it", () => {
+    const original = "[mcp_servers.'nix-super-skill'] # single-quoted\ncommand = 'old'\n";
+    const { content, changed } = mergeCodexToml(original, "nix-super-skill", "/usr/bin/node", ["/cli.js", "mcp"]);
+    expect(changed).toBe(true);
+    expect(content.match(/\[mcp_servers\./g)).toHaveLength(1);
+    expect(content).toContain("[mcp_servers.nix-super-skill]");
+    expect(content).toContain('command = "/usr/bin/node"');
+    expect(mergeCodexToml(content, "nix-super-skill", "/usr/bin/node", ["/cli.js", "mcp"]).changed).toBe(false);
+  });
   it("rejects an inline root mcp_servers key without rewriting", () => {
     const original = 'mcp_servers = { "nix-super-skill" = { command = "old" } }\n';
     expect(() => mergeCodexToml(original, "nix-super-skill", "/usr/bin/node", ["/cli.js", "mcp"])).toThrow(
