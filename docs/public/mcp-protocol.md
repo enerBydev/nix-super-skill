@@ -65,8 +65,10 @@ issueCount, truncated }`.
 
 `initialize` returns `serverInfo: { name: "nix-super-skill", version }`, where
 `version` is read from `package.json` at runtime (`src/core/version.ts`), plus
-`instructions` describing the `nix.*` tool naming and the error contract. The
-same version feeds the health check and the wiki updater `User-Agent`.
+`instructions` telling the host to call a Nix tool before the nix CLI for Nix
+work, describing the `nix.*` tool naming (hosts may prefix it with the server
+name) and the error contract. The same version feeds the health check and the
+wiki updater `User-Agent`.
 
 ## Logging
 
