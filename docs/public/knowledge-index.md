@@ -1,5 +1,37 @@
 # Knowledge Index Artifacts
 
+## First use and refresh
+
+A fresh install ships with knowledge documents but an empty index. The first
+`nix.knowledge.query` call bootstraps it: the packaged `knowledge/` documents are
+chunked, and a bounded slice of the chunks that match the question (at most 12 by
+default) is embedded and written to the vector store and graph database. Later
+questions index their own matching chunks, so the index grows with use while
+every call stays bounded. The bootstrap is idempotent (already-indexed chunk ids
+are skipped, and a marker in the data directory records the packaged content
+fingerprint), runs under a cross-process file lock, and is bounded by file,
+size, chunk, and time limits. It runs inside the knowledge tool call only, never
+at server startup, so other tools are unaffected.
+
+If the embedding model cannot run (offline with no cached model), the same
+documents are indexed without embeddings and queries use keyword search. Such a
+result reports `mode: "lexical"` and `degradedReason: "embedding_unavailable"`;
+it is never reported as hybrid. Once the model is available, the next query in
+that process upgrades the index, or run the CLI explicitly:
+
+```bash
+nix-super-skill knowledge --status   # current vector items, graph nodes/edges, data directory
+nix-super-skill knowledge            # bootstrap if needed, showing counts before and after
+nix-super-skill knowledge --force    # rebuild even if the marker matches
+```
+
+The `knowledge` command indexes only the packaged knowledge and needs no
+network (the embedding model may need to be fetched once). Synced documentation,
+wiki pages, and mined sources are indexed separately by
+`nix-super-skill update --job embedding-rebuild` into the same stores.
+
+## Published index artifact
+
 The **Knowledge Index Updaters** workflow downloads NixOS documentation and wiki pages, creates chunks and 768-dimensional embeddings, and publishes `nix-knowledge-index` containing `vector-store.json`.
 
 ## Download locally

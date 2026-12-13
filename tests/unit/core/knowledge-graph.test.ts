@@ -1,7 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { KnowledgeGraph } from "../../../src/core/knowledge-graph.js";
-import type { GraphDB } from "../../../src/core/graph-db.js";
-import type { VectorStore } from "../../../src/core/vector-store.js";
+import { GraphDB } from "../../../src/core/graph-db.js";
+import { VectorStore } from "../../../src/core/vector-store.js";
 import type { KnowledgeItem } from "../../../src/core/types.js";
 
 const vectorResults: KnowledgeItem[] = Array.from({ length: 10 }, (_, index) => ({
@@ -74,5 +77,55 @@ describe("KnowledgeGraph query defaults", () => {
     await knowledgeGraph.query({ question: "postgresql" });
 
     expect(expand).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({ depth: 1 }));
+  });
+});
+
+describe("KnowledgeGraph lexical fallback", () => {
+  let dataDir: string | undefined;
+  let store: VectorStore | undefined;
+  let graphDb: GraphDB | undefined;
+
+  afterEach(async () => {
+    store?.close();
+    graphDb?.close();
+    if (dataDir) await rm(dataDir, { recursive: true, force: true });
+    dataDir = undefined;
+    store = undefined;
+    graphDb = undefined;
+  });
+
+  it("reports an explicit lexical mode when the query embedding cannot be used", async () => {
+    dataDir = await mkdtemp(join(tmpdir(), "knowledge-graph-fallback-"));
+    // The embedder produces 768 dimensions, so a 4-dimension store rejects the
+    // query embedding; the query must degrade instead of failing.
+    store = new VectorStore({ dataDir, dimension: 4 });
+    graphDb = new GraphDB({ dataDir });
+    const knowledgeGraph = new KnowledgeGraph(store, graphDb, {
+      model: "test-model",
+      chunkSize: 512,
+      chunkOverlap: 50,
+      batchSize: 32,
+    });
+    await knowledgeGraph.indexItemsWithoutEmbeddings([
+      {
+        id: "postgresql-doc",
+        type: "pattern",
+        title: "PostgreSQL on NixOS",
+        content: "services.postgresql.enable starts the database",
+        source: "packaged:nix-knowledge/postgresql",
+        score: 0,
+        metadata: {},
+      },
+    ]);
+
+    const result = await knowledgeGraph.query({ question: "postgresql nixos" });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data.mode).toBe("lexical");
+    expect(result.data.degradedReason).toBe("embedding_unavailable");
+    expect(result.data.degradedDetail).toBeTruthy();
+    expect(result.data.results.length).toBeGreaterThan(0);
+    expect(result.data.results[0]?.metadata["rankSources"]).toEqual(["lexical"]);
   });
 });

@@ -17,6 +17,7 @@ import { getLogger } from "./logger.js";
 import { withFileLock, withFileLockSync, FileLockOptions } from "./file-lock.js";
 import { enableWal } from "./sqlite.js";
 import { withSpan } from "./tracing.js";
+import { lexicalScore, lexicalTerms } from "./lexical.js";
 
 const logger = getLogger();
 const STORAGE_VERSION = 1;
@@ -967,6 +968,36 @@ export class VectorStore {
     });
   }
 
+  /**
+   * Keyword search over the stored items, independent of embeddings. It exists
+   * for the documented fallback when the embedding model cannot run (offline,
+   * missing model): results are honest lexical matches, never vector scores.
+   * Items indexed without embeddings remain findable here.
+   */
+  async searchText(
+    text: string,
+    options: { k?: number; filter?: { type?: string } } = {}
+  ): Promise<KnowledgeItem[]> {
+    return withSpan("vector.search_text", async (_span) => {
+      const terms = lexicalTerms(text);
+      const k = options.k ?? 10;
+      if (!Number.isInteger(k) || k <= 0) throw new RangeError("k must be a positive integer");
+      if (terms.length === 0) return [];
+
+      this.backend.sync();
+      const filterType = options.filter?.type;
+      const scored: KnowledgeItem[] = [];
+      for (const item of this.backend.items.values()) {
+        if (filterType && item.type !== filterType) continue;
+        const score = lexicalScore(item, terms);
+        if (score > 0) scored.push({ ...item, score });
+      }
+      return scored
+        .sort((left, right) => right.score - left.score || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
+        .slice(0, k);
+    });
+  }
+
   private cosineSimilarity(a: readonly number[], b: readonly number[]): number {
     if (a.length !== b.length) return 0;
     let dot = 0;
@@ -986,6 +1017,15 @@ export class VectorStore {
 
   async delete(ids: string[]): Promise<void> {
     return this.backend.remove(ids);
+  }
+
+  /**
+   * Ids from `ids` that are already stored. It syncs with other processes
+   * first, so it is safe for idempotency checks in a cross-process bootstrap.
+   */
+  async existing(ids: string[]): Promise<Set<string>> {
+    this.backend.sync();
+    return new Set(ids.filter((id) => this.backend.items.has(id)));
   }
 
   async count(): Promise<number> {
