@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { PipelineEngine } from "../../src/core/pipeline-engine.js";
@@ -24,8 +24,8 @@ function executor(): NixExecutor {
   });
 }
 
-function nix(args: string[], cwd: string) {
-  return spawnSync("nix", args, { cwd, encoding: "utf8", timeout: 900000, maxBuffer: 64 * 1024 * 1024 });
+function nix(args: string[], cwd: string, env?: NodeJS.ProcessEnv) {
+  return spawnSync("nix", args, { cwd, env, encoding: "utf8", timeout: 900000, maxBuffer: 64 * 1024 * 1024 });
 }
 
 describe("new-project pipeline for Python with real Nix", () => {
@@ -74,6 +74,49 @@ describe("new-project pipeline for Python with real Nix", () => {
     const homeAfter = new Set(await readdir(homedir()).catch(() => []));
     const created = [...homeAfter].filter((entry) => !homeBefore.has(entry));
     expect(created).toEqual([]);
+  }, 1200000);
+
+  // Regression for the CI failure where the local store already had devenv's
+  // fixed-output source but a clean runner did not: `nix flake check --no-build`
+  // on the generated project must pass in a store that has never built devenv.
+  it.skipIf(!nixAvailable)("passes nix flake check --no-build in a pristine store", async () => {
+    const target = join(workDir, "pristine-python");
+    const engine = new PipelineEngine(pipelinesDir, [
+      createFlakeInitTool(executor()),
+      createDevenvGenerateTool(),
+      createDevenvValidateTool(executor()),
+      createNixBuildTool(executor()),
+    ]);
+    await engine.loadPipelines();
+
+    const result = await engine.run({
+      pipeline: "new-project",
+      params: { language: "python", projectName: "pristine-python", projectDir: target },
+    });
+    expect(result.success, result.success ? undefined : result.error).toBe(true);
+
+    // A private, empty store: nothing from the local cache is visible, so a
+    // template that forces devenv's task/test derivations fails here exactly
+    // like it did on CI. The check only evaluates, so inputs are fetched but
+    // nothing is built.
+    const root = join(workDir, "pristine-store");
+    await Promise.all(
+      ["store", "state", "log", "conf", "cache"].map((dir) => mkdir(join(root, dir), { recursive: true }))
+    );
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      NIX_REMOTE: "local",
+      NIX_STORE_DIR: join(root, "store"),
+      NIX_STATE_DIR: join(root, "state"),
+      NIX_LOG_DIR: join(root, "log"),
+      NIX_CONF_DIR: join(root, "conf"),
+      XDG_CACHE_HOME: join(root, "cache"),
+    };
+    const check = nix(["flake", "check", "--no-build"], target, env);
+    // Store paths are read-only; make the private store removable before the
+    // assertion so a failing check still reports its stderr, not a cleanup error.
+    spawnSync("chmod", ["-R", "u+w", root]);
+    expect(check.status, check.stderr).toBe(0);
   }, 1200000);
 
   it.skipIf(!nixAvailable)("creates a bare projectName under the temp directory, not in HOME", async () => {

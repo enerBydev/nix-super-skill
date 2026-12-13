@@ -225,11 +225,11 @@ describe("python-pkg template output shape", () => {
     expect(devenv).not.toContain("python312Packages.poetry");
   });
 
-  it("pins the devenv root and declares the expected inputs", async () => {
+  it("keeps the devShell a plain mkShell that does not force devenv test derivations", async () => {
     const { flake } = await scaffoldPython();
-    expect(flake).toContain("devenv.root = toString ./.;");
-    expect(flake).toContain("inherit pkgs;");
-    expect(flake).toContain("inputs = { inherit nixpkgs; };");
+    expect(flake).toContain("devShells.default = pkgs.mkShell {");
+    expect(flake).not.toContain("devenv.lib.mkShell");
+    expect(flake).not.toContain("devenv.url");
     expect(flake).not.toContain("nixos-24.11");
   });
 });
