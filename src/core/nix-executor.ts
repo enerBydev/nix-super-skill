@@ -365,6 +365,7 @@ export class NixExecutor {
       // imports inside the flake work. Remote references (github:user/repo) and
       // registry names (nixpkgs) inherit the workspace cwd.
       const localPath = flake.split("#")[0]!;
+      const fragment = flake.slice(localPath.length);
       const pathLike = localPath === "" || localPath.startsWith(".") || localPath.startsWith("/");
       let cwd: string | undefined;
       if (localPath !== "") {
@@ -374,10 +375,14 @@ export class NixExecutor {
         }
         if (existsSync(candidate) && statSync(candidate).isDirectory()) cwd = candidate;
       }
+      // The cwd is the resolved directory, so nix must receive that same
+      // absolute path: a relative "./proj" would be resolved a second time
+      // against the new cwd (proj/proj). Non-path references stay untouched.
+      const flakeArg = cwd ? `${cwd}${fragment}` : flake;
 
       // argv only: "--command" takes the remaining tokens verbatim, so no
       // token is ever shell-interpreted.
-      const args = ["--extra-experimental-features", "nix-command flakes", "develop", flake];
+      const args = ["--extra-experimental-features", "nix-command flakes", "develop", flakeArg];
       if (options.system !== undefined) args.push("--system", options.system);
       args.push("--command", ...command);
 

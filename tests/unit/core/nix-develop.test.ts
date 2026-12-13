@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { spawn } from "child_process";
 import { NixExecutor } from "../../../src/core/nix-executor.js";
@@ -68,9 +68,11 @@ describe("nix.develop executor", () => {
     expect(result.success).toBe(true);
     const [binary, args, options] = nixCalls()[0]!;
     expect(binary).toBe("nix");
+    // "." resolves to a directory, so nix receives that absolute path (never
+    // a relative path that would be resolved twice against the new cwd).
     expect(args).toEqual([
       "--extra-experimental-features", "nix-command flakes",
-      "develop", ".",
+      "develop", resolve("."),
       "--command", "sh", "-c", hostile,
     ]);
     // The token reaches the child as one array element, untouched.
@@ -96,6 +98,26 @@ describe("nix.develop executor", () => {
       expect(options).not.toHaveProperty("cwd");
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("passes the resolved path for a relative flake instead of resolving it twice", async () => {
+    const parent = mkdtempSync(join(tmpdir(), "nix-develop-relative-"));
+    try {
+      mkdirSync(join(parent, "proj"));
+      const previousCwd = process.cwd();
+      process.chdir(parent);
+      try {
+        await executor().develop({ flake: "./proj#devShell", command: ["jq"] });
+      } finally {
+        process.chdir(previousCwd);
+      }
+      const [, args, options] = nixCalls()[0]!;
+      expect(args).toContain(`${join(parent, "proj")}#devShell`);
+      expect(args).not.toContain("./proj#devShell");
+      expect(options).toMatchObject({ cwd: join(parent, "proj") });
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
     }
   });
 

@@ -73,7 +73,9 @@ or fails with a clear error; the limits below are what still depends on the host
   1000 and 3600000 (default 600000). `--system` is passed only when
   `system` is provided.
 - A local flake reference that resolves to a directory (`.`, `/tmp/proj`,
-  `./proj#devShell`) runs with that directory as the working directory;
+  `./proj#devShell`) runs with that directory as the working directory, and
+  nix receives the same resolved absolute path (never the original relative
+  string, which nix would resolve a second time against the new cwd);
   remote references (`github:user/repo`) and registry names (`nixpkgs`)
   inherit the server working directory.
 - The result is structured: `{ exitCode, stdout, stderr, signal?, timedOut,

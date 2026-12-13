@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NixExecutor } from "../../src/core/nix-executor.js";
@@ -74,6 +74,30 @@ describe("nix.develop integration", () => {
     // expanded the substitution to "" and created the marker file.
     expect(data.stdout.trim()).toBe(token);
     expect(existsSync(marker)).toBe(false);
+  }, 320000);
+
+  it.skipIf(!nixAvailable)("runs a relative flake path from its parent directory", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "nix-develop-parent-"));
+    created.push(parent);
+    const project = join(parent, "proj");
+    await mkdir(project);
+    await writeFile(join(project, "flake.nix"), await readFile(join(await flakeDir(), "flake.nix")));
+
+    const previousCwd = process.cwd();
+    process.chdir(parent);
+    try {
+      const result = await createNixDevelopTool(executor()).execute({
+        flake: "./proj",
+        command: ["jq", "--version"],
+        timeoutMs: 300000,
+      });
+      expect(result.success, result.success ? undefined : result.error).toBe(true);
+      const data = result.data as { exitCode: number | null; stdout: string; stderr: string };
+      expect(data.exitCode, data.stderr).toBe(0);
+      expect(data.stdout).toMatch(/^jq-\d+\.\d+/);
+    } finally {
+      process.chdir(previousCwd);
+    }
   }, 320000);
 
   it.skipIf(!nixAvailable)("returns the devShell exit code of a failing command", async () => {
