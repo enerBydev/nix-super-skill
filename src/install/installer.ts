@@ -16,6 +16,8 @@ export interface InstallOptions {
   scope: InstallScope;
   dryRun: boolean;
   force: boolean;
+  /** Skip activation plugin registration; MCP registration still happens. */
+  noPlugin?: boolean;
   /** Directory that project-scope installs write into. */
   cwd: string;
   home: string;
@@ -62,10 +64,11 @@ export interface ParsedInstallArgs {
   scope: InstallScope;
   dryRun: boolean;
   force: boolean;
+  noPlugin: boolean;
 }
 
 export function parseInstallArgs(args: string[]): ParsedInstallArgs {
-  const parsed: ParsedInstallArgs = { host: "opencode", scope: "global", dryRun: false, force: false };
+  const parsed: ParsedInstallArgs = { host: "opencode", scope: "global", dryRun: false, force: false, noPlugin: false };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!;
     if (arg === "--host") {
@@ -83,6 +86,8 @@ export function parseInstallArgs(args: string[]): ParsedInstallArgs {
       parsed.dryRun = true;
     } else if (arg === "--force") {
       parsed.force = true;
+    } else if (arg === "--no-plugin") {
+      parsed.noPlugin = true;
     } else {
       throw new Error("Unknown install option: " + arg);
     }
@@ -671,6 +676,13 @@ export function mergeCodexToml(
 interface SkillCopy {
   from: string;
   to: string;
+  /**
+   * Managed artifacts (the activation plugin) are refreshed whenever the
+   * packaged content differs, with a .bak backup: they must stay
+   * version-locked to the CLI that installed them. Skill files keep the
+   * conservative --force behavior because users may customize them.
+   */
+  managed?: boolean;
 }
 
 interface PlannedConfig {
@@ -710,18 +722,57 @@ function openCodeConfigPath(options: InstallOptions): string {
 const AGENTS_BEGIN = "<!-- nix-super-skill:begin -->";
 const AGENTS_END = "<!-- nix-super-skill:end -->";
 
-export function codexAgentsBlock(skillDirectory: string): string {
+/**
+ * Instructions file written for a host. The markers are shared by every host,
+ * so one file never holds two unrelated nix-super-skill blocks.
+ */
+function instructionsPath(options: InstallOptions): string {
+  if (options.host === "opencode") {
+    // OpenCode loads ~/.config/opencode/AGENTS.md globally and every
+    // AGENTS.md from the workspace up to the project root.
+    return options.scope === "global"
+      ? join(options.home, ".config", "opencode", "AGENTS.md")
+      : join(options.cwd, "AGENTS.md");
+  }
+  if (options.host === "claude") {
+    return options.scope === "global" ? join(options.home, ".claude", "CLAUDE.md") : join(options.cwd, "CLAUDE.md");
+  }
+  // Codex discovers AGENTS.md at the project root; config.toml stays in .codex.
+  return options.scope === "global" ? join(hostRoot(options), "AGENTS.md") : join(options.cwd, "AGENTS.md");
+}
+
+function toolFirstDirective(host: InstallHost): string {
+  const name =
+    host === "opencode"
+      ? "nix-super-skill_nix_* (for example nix-super-skill_nix_eval)"
+      : host === "claude"
+        ? "mcp__nix-super-skill__nix_* (for example mcp__nix-super-skill__nix_eval)"
+        : "nix.* (for example nix.eval)";
+  return (
+    "For Nix work, call a Nix tool before running the nix CLI: the tools are " +
+    name +
+    ". Use the CLI only when no tool covers the operation or the command is interactive, and say why."
+  );
+}
+
+export function instructionsBlock(host: InstallHost, skillDirectory: string): string {
   return [
     AGENTS_BEGIN,
     "## Nix Super Skill",
     "",
-    "For Nix work (flakes, devenv, NixOS, Home Manager), use the nix-super-skill MCP server",
-    "tools (namespace nix). The skill instructions are at:",
+    toolFirstDirective(host),
+    "",
+    "The skill instructions are at:",
     "",
     "- " + join(skillDirectory, "SKILL.md"),
     "- " + join(skillDirectory, "USAGE.md"),
     AGENTS_END,
   ].join("\n");
+}
+
+/** Backwards-compatible Codex block. */
+export function codexAgentsBlock(skillDirectory: string): string {
+  return instructionsBlock("codex", skillDirectory);
 }
 
 function countOccurrences(text: string, needle: string): number {
@@ -732,28 +783,75 @@ function countOccurrences(text: string, needle: string): number {
   return count;
 }
 
-export function mergeManagedBlock(text: string, block: string): { content: string; changed: boolean } {
+export function mergeManagedBlock(
+  text: string,
+  block: string,
+  label = "AGENTS.md"
+): { content: string; changed: boolean } {
   const begins = countOccurrences(text, AGENTS_BEGIN);
   const ends = countOccurrences(text, AGENTS_END);
   if (begins !== ends) {
     throw new Error(
-      "AGENTS.md has " + begins + " begin and " + ends + " end markers for the nix-super-skill block; fix or remove them first"
+      label + " has " + begins + " begin and " + ends + " end markers for the nix-super-skill block; fix or remove them first"
     );
   }
   if (begins > 1) {
-    throw new Error("AGENTS.md has " + begins + " nix-super-skill blocks; keep exactly one");
+    throw new Error(label + " has " + begins + " nix-super-skill blocks; keep exactly one");
   }
   if (begins === 1) {
     const start = text.indexOf(AGENTS_BEGIN);
     const end = text.indexOf(AGENTS_END);
     if (end < start) {
-      throw new Error("AGENTS.md has an end marker before the begin marker for the nix-super-skill block");
+      throw new Error(label + " has an end marker before the begin marker for the nix-super-skill block");
     }
     const updated = text.slice(0, start) + block + text.slice(end + AGENTS_END.length);
     return { content: updated, changed: updated !== text };
   }
   const prefix = text.length === 0 ? "" : text.endsWith("\n") ? "\n" : "\n\n";
   return { content: text + prefix + block + "\n", changed: true };
+}
+
+/**
+ * OpenCode V2 loads plugins from `plugins/` directories: direct .ts/.js files
+ * and immediate package directories, under the global config directory
+ * (~/.config/opencode/plugins) and the project .opencode/plugins. Verified
+ * against opencode v2.4.3 with an isolated HOME.
+ */
+function openCodePluginDir(options: InstallOptions): string {
+  return join(hostRoot(options), "plugins", SKILL_ID);
+}
+
+/** Entry re-export: a plugin directory loads its root server/index module. */
+function pluginEntrySource(): string {
+  return [
+    "// Generated by nix-super-skill install. Do not edit; re-run install instead.",
+    'export { default } from "./dist/integrations/opencode/plugin.js";',
+    "",
+  ].join("\n");
+}
+
+function pluginCopies(options: InstallOptions, sourceDir: string): SkillCopy[] {
+  const pluginDir = openCodePluginDir(options);
+  const integration = join("integrations", "opencode");
+  return [
+    {
+      from: join(sourceDir, "dist", integration, "plugin.js"),
+      to: join(pluginDir, "dist", integration, "plugin.js"),
+      managed: true,
+    },
+    {
+      from: join(sourceDir, "dist", integration, "activation.js"),
+      to: join(pluginDir, "dist", integration, "activation.js"),
+      managed: true,
+    },
+    {
+      // The plugin resolves its packaged skill three levels above its own
+      // directory, so SKILL.md must sit under the plugin directory root.
+      from: join(sourceDir, ".opencode", "skills", SKILL_ID, "SKILL.md"),
+      to: join(pluginDir, ".opencode", "skills", SKILL_ID, "SKILL.md"),
+      managed: true,
+    },
+  ];
 }
 
 function plan(options: InstallOptions, sourceDir: string): InstallPlan {
@@ -771,6 +869,17 @@ function plan(options: InstallOptions, sourceDir: string): InstallPlan {
       merge: (current) =>
         mergeOpenCodeConfig(current ?? "{}\n", SKILL_ID, server, { jsonc: configPath.endsWith(".jsonc") }),
     });
+    if (!options.noPlugin) {
+      files.push(...pluginCopies(options, sourceDir));
+      configs.push({
+        path: join(openCodePluginDir(options), "index.js"),
+        backup: true,
+        merge: (current) => {
+          const content = pluginEntrySource();
+          return { content, changed: current !== content };
+        },
+      });
+    }
   } else if (options.host === "claude") {
     const server = { type: "stdio", command: options.execPath, args: [options.cliPath, "mcp"] };
     configs.push({
@@ -784,15 +893,14 @@ function plan(options: InstallOptions, sourceDir: string): InstallPlan {
       backup: true,
       merge: (current) => mergeCodexToml(current ?? "", SKILL_ID, options.execPath, [options.cliPath, "mcp"]),
     });
-    const block = codexAgentsBlock(skillDir(options));
-    // Codex discovers AGENTS.md at the project root; config.toml stays in .codex.
-    const agentsPath = options.scope === "global" ? join(hostRoot(options), "AGENTS.md") : join(options.cwd, "AGENTS.md");
-    configs.push({
-      path: agentsPath,
-      backup: true,
-      merge: (current) => mergeManagedBlock(current ?? "", block),
-    });
   }
+  const instructions = instructionsPath(options);
+  const block = instructionsBlock(options.host, skillDir(options));
+  configs.push({
+    path: instructions,
+    backup: true,
+    merge: (current) => mergeManagedBlock(current ?? "", block, instructions),
+  });
   return { files, configs };
 }
 
@@ -805,7 +913,9 @@ async function planFileCopy(file: SkillCopy, force: boolean): Promise<InstallCha
   if (!existsSync(file.to)) return { path: file.to, action: "created" };
   const [source, existing] = await Promise.all([readFile(file.from, "utf8"), readFile(file.to, "utf8")]);
   if (existing === source) return { path: file.to, action: "unchanged" };
-  if (!force) return { path: file.to, action: "skipped", detail: "exists with different content; use --force to overwrite" };
+  if (!force && !file.managed) {
+    return { path: file.to, action: "skipped", detail: "exists with different content; use --force to overwrite" };
+  }
   return { path: file.to, action: "updated" };
 }
 
@@ -815,7 +925,7 @@ async function applyFileCopy(file: SkillCopy, force: boolean): Promise<InstallCh
     await mkdir(dirname(file.to), { recursive: true });
     await copyFile(file.from, file.to);
   } else if (planned.action === "updated") {
-    // Only a forced overwrite replaces an existing file; keep its previous content.
+    // Replacing an existing file keeps its previous content as a backup.
     await copyFile(file.to, file.to + ".bak");
     await writeFile(file.to, await readFile(file.from, "utf8"), "utf8");
   }

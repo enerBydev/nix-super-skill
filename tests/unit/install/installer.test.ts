@@ -22,6 +22,8 @@ let project: string;
 
 const SKILL_MD = "---\nname: nix-super-skill\ndescription: test skill\n---\n\n# Skill\n";
 const USAGE_MD = "# Agent Usage Contract\n\nTest usage.\n";
+const PLUGIN_JS = "export default { id: \"nix-super-skill\", async setup() {} };\n";
+const ACTIVATION_JS = "export const detectNixIntent = () => ({ match: false, reasons: [] });\n";
 
 beforeEach(async () => {
   tempDir = await mkdtemp(join(tmpdir(), "installer-test-"));
@@ -32,6 +34,9 @@ beforeEach(async () => {
   await mkdir(join(sourceDir, ".opencode", "skill", "nix-super-skill"), { recursive: true });
   await writeFile(join(sourceDir, ".opencode", "skills", "nix-super-skill", "SKILL.md"), SKILL_MD);
   await writeFile(join(sourceDir, ".opencode", "skill", "nix-super-skill", "USAGE.md"), USAGE_MD);
+  await mkdir(join(sourceDir, "dist", "integrations", "opencode"), { recursive: true });
+  await writeFile(join(sourceDir, "dist", "integrations", "opencode", "plugin.js"), PLUGIN_JS);
+  await writeFile(join(sourceDir, "dist", "integrations", "opencode", "activation.js"), ACTIVATION_JS);
   await mkdir(home, { recursive: true });
   await mkdir(project, { recursive: true });
 });
@@ -78,15 +83,22 @@ async function snapshotTree(root: string): Promise<string[]> {
 
 describe("parseInstallArgs", () => {
   it("defaults to opencode, global, no dry run", () => {
-    expect(parseInstallArgs([])).toEqual({ host: "opencode", scope: "global", dryRun: false, force: false });
+    expect(parseInstallArgs([])).toEqual({
+      host: "opencode",
+      scope: "global",
+      dryRun: false,
+      force: false,
+      noPlugin: false,
+    });
   });
 
   it("parses every supported flag", () => {
-    expect(parseInstallArgs(["--host", "codex", "--project", "--dry-run", "--force"])).toEqual({
+    expect(parseInstallArgs(["--host", "codex", "--project", "--dry-run", "--force", "--no-plugin"])).toEqual({
       host: "codex",
       scope: "project",
       dryRun: true,
       force: true,
+      noPlugin: true,
     });
   });
 
@@ -120,9 +132,71 @@ describe("OpenCode install", () => {
     await install();
     const configPath = join(home, ".config", "opencode", "opencode.json");
     const first = await readFile(configPath, "utf8");
+    const pluginDir = join(home, ".config", "opencode", "plugins", "nix-super-skill");
+    const pluginTree = await snapshotTree(pluginDir);
     const second = await install();
     expect(await readFile(configPath, "utf8")).toBe(first);
+    expect(await snapshotTree(pluginDir)).toEqual(pluginTree);
     expect(second.changes.every((change) => change.action === "unchanged")).toBe(true);
+    expect(second.changes.filter((change) => change.path.startsWith(pluginDir))).toHaveLength(4);
+  });
+
+  it("installs the activation plugin where OpenCode scans it", async () => {
+    const report = await install();
+    const pluginDir = join(home, ".config", "opencode", "plugins", "nix-super-skill");
+    // OpenCode V2 discovers immediate plugin directories under plugins/ and
+    // loads their root index module; the entry re-exports the packaged plugin.
+    expect(await readFile(join(pluginDir, "index.js"), "utf8")).toContain(
+      'export { default } from "./dist/integrations/opencode/plugin.js";'
+    );
+    expect(await readFile(join(pluginDir, "dist", "integrations", "opencode", "plugin.js"), "utf8")).toBe(PLUGIN_JS);
+    expect(await readFile(join(pluginDir, "dist", "integrations", "opencode", "activation.js"), "utf8")).toBe(ACTIVATION_JS);
+    // The plugin resolves its packaged SKILL.md three levels above itself.
+    expect(await readFile(join(pluginDir, ".opencode", "skills", "nix-super-skill", "SKILL.md"), "utf8")).toBe(SKILL_MD);
+    expect(report.changes.find((change) => change.path === join(pluginDir, "index.js"))?.action).toBe("created");
+  });
+
+  it("refreshes a stale managed plugin copy without --force and keeps a backup", async () => {
+    await install();
+    const pluginPath = join(
+      home,
+      ".config",
+      "opencode",
+      "plugins",
+      "nix-super-skill",
+      "dist",
+      "integrations",
+      "opencode",
+      "plugin.js"
+    );
+    await writeFile(pluginPath, "stale");
+    const report = await install();
+    expect(report.changes.find((change) => change.path === pluginPath)?.action).toBe("updated");
+    expect(await readFile(pluginPath + ".bak", "utf8")).toBe("stale");
+    expect(await readFile(pluginPath, "utf8")).toBe(PLUGIN_JS);
+  });
+
+  it("preserves other plugins and plugin entries in the config", async () => {
+    const pluginsDir = join(home, ".config", "opencode", "plugins");
+    await mkdir(join(pluginsDir, "other-plugin"), { recursive: true });
+    await writeFile(join(pluginsDir, "other-plugin", "index.js"), "export default {};\n");
+    const configPath = join(home, ".config", "opencode", "opencode.json");
+    await mkdir(join(home, ".config", "opencode"), { recursive: true });
+    await writeFile(configPath, '{ "plugins": ["./plugins/other-plugin"] }\n');
+
+    await install();
+
+    expect(await readFile(join(pluginsDir, "other-plugin", "index.js"), "utf8")).toBe("export default {};\n");
+    const config = await readJson(configPath);
+    expect(config["plugins"]).toEqual(["./plugins/other-plugin"]);
+  });
+
+  it("skips plugin registration with --no-plugin but still registers MCP", async () => {
+    const report = await install({ noPlugin: true });
+    expect(existsSync(join(home, ".config", "opencode", "plugins"))).toBe(false);
+    expect(report.changes.some((change) => change.path.includes(join(".config", "opencode", "plugins")))).toBe(false);
+    const config = await readJson(join(home, ".config", "opencode", "opencode.json"));
+    expect((config["mcp"] as any).servers["nix-super-skill"].type).toBe("local");
   });
 
   it("preserves unrelated settings and backs up the config", async () => {
@@ -215,12 +289,32 @@ describe("write confinement", () => {
     await install();
     const configRoot = join(home, ".config", "opencode");
     expect(await snapshotTree(home)).toEqual([
+      ".config/opencode/AGENTS.md",
       ".config/opencode/opencode.json",
+      ".config/opencode/plugins/nix-super-skill/.opencode/skills/nix-super-skill/SKILL.md",
+      ".config/opencode/plugins/nix-super-skill/dist/integrations/opencode/activation.js",
+      ".config/opencode/plugins/nix-super-skill/dist/integrations/opencode/plugin.js",
+      ".config/opencode/plugins/nix-super-skill/index.js",
       ".config/opencode/skills/nix-super-skill/SKILL.md",
       ".config/opencode/skills/nix-super-skill/USAGE.md",
     ]);
     expect(existsSync(configRoot)).toBe(true);
     expect(await snapshotTree(project)).toEqual([]);
+  });
+
+  it("keeps the project install inside the project directory", async () => {
+    await install({ scope: "project" });
+    expect(await snapshotTree(project)).toEqual([
+      ".opencode/plugins/nix-super-skill/.opencode/skills/nix-super-skill/SKILL.md",
+      ".opencode/plugins/nix-super-skill/dist/integrations/opencode/activation.js",
+      ".opencode/plugins/nix-super-skill/dist/integrations/opencode/plugin.js",
+      ".opencode/plugins/nix-super-skill/index.js",
+      ".opencode/skills/nix-super-skill/SKILL.md",
+      ".opencode/skills/nix-super-skill/USAGE.md",
+      "AGENTS.md",
+      "opencode.json",
+    ]);
+    expect(existsSync(join(home, ".config"))).toBe(false);
   });
 });
 
@@ -270,6 +364,70 @@ describe("Claude and Codex installs", () => {
     const second = await install({ host: "codex" });
     expect(second.changes.every((change) => change.action === "unchanged")).toBe(true);
     expect(await readFile(join(codexHome, "config.toml"), "utf8")).toBe(toml);
+  });
+});
+
+describe("instruction blocks", () => {
+  it("appends a managed block to an existing OpenCode AGENTS.md and is idempotent", async () => {
+    const agents = join(home, ".config", "opencode", "AGENTS.md");
+    await mkdir(join(home, ".config", "opencode"), { recursive: true });
+    await writeFile(agents, "# House rules\n\nKeep the build green.\n");
+
+    await install();
+    const first = await readFile(agents, "utf8");
+    expect(first).toContain("# House rules");
+    expect(first).toContain("Keep the build green.");
+    expect(first).toContain("<!-- nix-super-skill:begin -->");
+    expect(first).toContain("nix-super-skill_nix_*");
+    expect(first.match(/<!-- nix-super-skill:begin -->/g)).toHaveLength(1);
+
+    const second = await install();
+    expect(await readFile(agents, "utf8")).toBe(first);
+    expect(second.changes.find((change) => change.path === agents)?.action).toBe("unchanged");
+  });
+
+  it("updates a stale managed block in place", async () => {
+    const agents = join(home, ".config", "opencode", "AGENTS.md");
+    await mkdir(join(home, ".config", "opencode"), { recursive: true });
+    await writeFile(
+      agents,
+      "# Mine\n<!-- nix-super-skill:begin -->\nold directive\n<!-- nix-super-skill:end -->\n# After\n"
+    );
+    const report = await install();
+    const updated = await readFile(agents, "utf8");
+    expect(report.changes.find((change) => change.path === agents)?.action).toBe("updated");
+    expect(updated).toContain("# Mine");
+    expect(updated).toContain("# After");
+    expect(updated).not.toContain("old directive");
+    expect(updated.match(/<!-- nix-super-skill:begin -->/g)).toHaveLength(1);
+  });
+
+  it("rejects ambiguous markers without writing", async () => {
+    const agents = join(home, ".config", "opencode", "AGENTS.md");
+    await mkdir(join(home, ".config", "opencode"), { recursive: true });
+    const broken = "prefix\n<!-- nix-super-skill:begin -->\nold\n";
+    await writeFile(agents, broken);
+    await expect(install()).rejects.toThrow(/AGENTS\.md has 1 begin and 0 end markers/);
+    expect(await readFile(agents, "utf8")).toBe(broken);
+    expect(existsSync(agents + ".bak")).toBe(false);
+
+    const doubled =
+      "<!-- nix-super-skill:begin -->a<!-- nix-super-skill:end -->\n<!-- nix-super-skill:begin -->b<!-- nix-super-skill:end -->\n";
+    await writeFile(agents, doubled);
+    await expect(install()).rejects.toThrow(/keep exactly one/);
+    expect(await readFile(agents, "utf8")).toBe(doubled);
+  });
+
+  it("writes CLAUDE.md for Claude Code global and project installs", async () => {
+    await install({ host: "claude" });
+    const global = await readFile(join(home, ".claude", "CLAUDE.md"), "utf8");
+    expect(global).toContain("<!-- nix-super-skill:begin -->");
+    expect(global).toContain("mcp__nix-super-skill__nix_*");
+
+    await install({ host: "claude", scope: "project" });
+    const projectFile = await readFile(join(project, "CLAUDE.md"), "utf8");
+    expect(projectFile).toContain("<!-- nix-super-skill:begin -->");
+    expect(existsSync(join(project, ".claude", "CLAUDE.md"))).toBe(false);
   });
 });
 

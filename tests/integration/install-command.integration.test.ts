@@ -65,13 +65,32 @@ describe("install CLI smoke test", () => {
     );
     expect(existsSync(join(home, ".config", "opencode", "skills", "nix-super-skill", "USAGE.md"))).toBe(true);
 
+    const pluginDir = join(home, ".config", "opencode", "plugins", "nix-super-skill");
+    expect(await readFile(join(pluginDir, "index.js"), "utf8")).toContain("./dist/integrations/opencode/plugin.js");
+    expect(existsSync(join(pluginDir, "dist", "integrations", "opencode", "plugin.js"))).toBe(true);
+    expect(existsSync(join(pluginDir, ".opencode", "skills", "nix-super-skill", "SKILL.md"))).toBe(true);
+    const agents = await readFile(join(home, ".config", "opencode", "AGENTS.md"), "utf8");
+    expect(agents).toContain("<!-- nix-super-skill:begin -->");
+    expect(agents).toContain("nix-super-skill_nix_*");
+
     const second = runCli(["install"]);
     expect(second).not.toContain("created");
+    expect(second).toContain("unchanged");
     expect(JSON.parse(await readFile(configPath, "utf8")).mcp.servers["nix-super-skill"].command).toEqual([
       process.execPath,
       cli,
       "mcp",
     ]);
+    expect(await readFile(join(home, ".config", "opencode", "AGENTS.md"), "utf8")).toBe(agents);
+  });
+
+  it("registers MCP but skips the plugin with --no-plugin", async () => {
+    runCli(["install", "--no-plugin"]);
+    expect(existsSync(join(home, ".config", "opencode", "plugins"))).toBe(false);
+    const config = JSON.parse(await readFile(join(home, ".config", "opencode", "opencode.json"), "utf8"));
+    expect(config.mcp.servers["nix-super-skill"].type).toBe("local");
+    // The instruction block is independent of plugin registration.
+    expect(existsSync(join(home, ".config", "opencode", "AGENTS.md"))).toBe(true);
   });
 
   it("installs a project-scope Codex config", async () => {

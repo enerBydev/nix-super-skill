@@ -64,20 +64,30 @@ npx -y nix-super-skill install --dry-run
 | `--global` / `--project` | Install scope | `--global` |
 | `--dry-run` | Print the planned changes, write nothing | off |
 | `--force` | Overwrite skill files that differ from the packaged ones | off |
+| `--no-plugin` | Skip the OpenCode activation plugin; MCP is still registered | off |
 
 What each host gets:
 
-| Host | Skill files | MCP registration |
-|------|-------------|------------------|
-| OpenCode | `~/.config/opencode/skills/nix-super-skill/` (global) or `.opencode/skills/nix-super-skill/` (project) | `mcp.servers.nix-super-skill` in `opencode.json`/`opencode.jsonc` |
-| Claude Code | `~/.claude/skills/nix-super-skill/` or `.claude/skills/nix-super-skill/` | `mcpServers.nix-super-skill` in `~/.claude.json` (global) or `.mcp.json` (project) |
-| Codex | `~/.codex/skills/nix-super-skill/` or `.codex/skills/nix-super-skill/` | `[mcp_servers.nix-super-skill]` in `config.toml`, plus a managed block in `AGENTS.md` |
+| Host | Skill files | MCP registration | Activation plugin | Instruction block |
+|------|-------------|------------------|-------------------|-------------------|
+| OpenCode | `~/.config/opencode/skills/nix-super-skill/` (global) or `.opencode/skills/nix-super-skill/` (project) | `mcp.servers.nix-super-skill` in `opencode.json`/`opencode.jsonc` | `~/.config/opencode/plugins/nix-super-skill/` (global) or `.opencode/plugins/nix-super-skill/` (project); skip with `--no-plugin` | managed block in `~/.config/opencode/AGENTS.md` or `./AGENTS.md` |
+| Claude Code | `~/.claude/skills/nix-super-skill/` or `.claude/skills/nix-super-skill/` | `mcpServers.nix-super-skill` in `~/.claude.json` (global) or `.mcp.json` (project) | - | managed block in `~/.claude/CLAUDE.md` or `./CLAUDE.md` |
+| Codex | `~/.codex/skills/nix-super-skill/` or `.codex/skills/nix-super-skill/` | `[mcp_servers.nix-super-skill]` in `config.toml` | - | managed block in `~/.codex/AGENTS.md` or `./AGENTS.md` |
+
+The OpenCode plugin is copied from the same package as the CLI (version-locked,
+no npm resolution at host startup) into the `plugins/` directory that OpenCode
+V2 scans, so its auto-attach hook loads without a `plugins` config entry. The
+managed instruction block (markers `<!-- nix-super-skill:begin/end -->`) tells
+the agent to prefer the Nix tools over the `nix` CLI. Both are idempotent, and a
+pre-existing `AGENTS.md`/`CLAUDE.md` keeps its unrelated content.
 
 The registered server launches this CLI with `node <absolute path to cli.js> mcp`;
 no npx or network lookup happens at MCP startup. OpenCode and Codex are verified
-(deterministic host checks resolve the generated configuration and connect);
-Claude Code's `.mcp.json` is read by the host but the server stays pending until
-the directory is trusted. See the
+(deterministic host checks resolve the generated configuration and connect),
+and the installed OpenCode plugin was observed loading and attaching the skill
+to a Nix prompt in a real `opencode serve` (no model call); Claude Code's
+`.mcp.json` is read by the host but the server stays pending until the
+directory is trusted. See the
 [host support and execution matrix](./docs/public/host-support.md).
 
 Then in OpenCode:
@@ -123,7 +133,7 @@ Layers: **discovery** (host finds the configuration), **instructions** (skill or
 | Host | Discovery | Instructions | MCP | Tools | Hooks / slash commands |
 |------|-----------|--------------|-----|-------|------------------------|
 | Generic MCP client | N/A | N/A | Validated | Validated | N/A |
-| OpenCode | Validated | Not tested | Validated (agent session) | Validated (agent session) | Not tested |
+| OpenCode | Validated | Validated (skill expanded on plugin attach) | Validated (agent session) | Validated (agent session) | Validated (plugin load + prompt hook) |
 | Claude Code | Validated (registration) | Not tested | Blocked (directory trust) | Not tested | Not tested |
 | Codex | Validated | Not tested | Validated | Validated | N/A |
 | Gemini | Not tested | Not tested | Not tested | Not tested | Not tested |
