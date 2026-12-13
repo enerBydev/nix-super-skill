@@ -338,9 +338,127 @@ function tomlString(value: string): string {
   return JSON.stringify(value);
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+interface TomlHeader {
+  line: number;
+  name: string;
+  array: boolean;
+}
+
+/** Normalize a TOML table name, accepting quoted segments. */
+function normalizeTomlName(name: string): string {
+  return name
+    .replace(/"/g, "")
+    .split(".")
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0)
+    .join(".");
+}
+
+function parseTomlHeader(line: string, lineNumber: number): TomlHeader | undefined {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("[")) return undefined;
+  const array = trimmed.startsWith("[[");
+  const match = array
+    ? /^\[\[([^\[\]]+)\]\]\s*(?:#.*)?$/.exec(trimmed)
+    : /^\[([^\[\]]+)\]\s*(?:#.*)?$/.exec(trimmed);
+  if (!match) throw new Error("invalid TOML table header on line " + lineNumber + ": " + trimmed);
+  return { line: lineNumber, name: normalizeTomlName(match[1]!), array };
+}
+
+/** Track bracket depth of a TOML value so multi-line arrays are not misread. */
+function scanTomlValue(text: string, initialDepth: number): number {
+  let depth = initialDepth;
+  let quote: string | undefined;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (quote) {
+      if (char === "\\" && quote === '"') index += 1;
+      else if (char === quote) quote = undefined;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === "[" || char === "{") {
+      depth += 1;
+    } else if (char === "]" || char === "}") {
+      depth -= 1;
+    } else if (char === "#") {
+      break;
+    }
+  }
+  return depth;
+}
+
+interface TomlStructure {
+  headers: TomlHeader[];
+  /** Root-level key paths defined before any table header. */
+  rootKeys: string[][];
+}
+
+/**
+ * Minimal TOML structure validation: every line must be a table header, a
+ * key/value pair, a comment or blank; tables may not repeat; values must be
+ * balanced. This is not a full TOML parser, but it rejects the malformed or
+ * conflicting files that would make a merge unsafe.
+ */
+function inspectCodexToml(text: string): TomlStructure {
+  const headers: TomlHeader[] = [];
+  const rootKeys: string[][] = [];
+  const tables = new Set<string>();
+  const arrays = new Set<string>();
+  let current: string | undefined;
+  let depth = 0;
+  for (const [index, line] of text.split(/\r?\n/).entries()) {
+    const lineNumber = index + 1;
+    if (depth > 0) {
+      depth = scanTomlValue(line, depth);
+      if (depth < 0) throw new Error("unbalanced TOML value on line " + lineNumber);
+      continue;
+    }
+    const trimmed = line.trim();
+    if (trimmed === "" || trimmed.startsWith("#")) continue;
+    if (trimmed.startsWith("[")) {
+      const header = parseTomlHeader(line, lineNumber)!;
+      headers.push(header);
+      current = header.name;
+      if (header.array) {
+        if (tables.has(header.name)) throw new Error("[[ " + header.name + " ]] on line " + lineNumber + " conflicts with a table of the same name");
+        arrays.add(header.name);
+      } else {
+        if (tables.has(header.name)) throw new Error("duplicate TOML table [" + header.name + "] on line " + lineNumber);
+        if (arrays.has(header.name)) throw new Error("[" + header.name + "] on line " + lineNumber + " conflicts with an array of tables");
+        tables.add(header.name);
+      }
+      continue;
+    }
+    const keyMatch = /^("[^"]*"|'[^']*'|[A-Za-z0-9_-]+)(?:\.(?:[A-Za-z0-9_-]+|"[^"]*"|'[^']*'))*\s*=\s*(.+)$/.exec(trimmed);
+    if (!keyMatch) throw new Error("invalid TOML line " + lineNumber + ": " + trimmed);
+    if (current === undefined) rootKeys.push(keyMatch[1]!.split("."));
+    depth = scanTomlValue(keyMatch[2]!, 0);
+    if (depth < 0) throw new Error("unbalanced TOML value on line " + lineNumber + ": " + trimmed);
+  }
+  if (depth > 0) throw new Error("unterminated TOML value at end of file");
+  return { headers, rootKeys };
+}
+
+export function validateCodexToml(text: string): void {
+  inspectCodexToml(text);
+}
+
+/** Lines of a table body (header excluded), keyed by the header's normalized name. */
+function tableBody(lines: string[], headers: TomlHeader[], header: TomlHeader): string[] {
+  const next = headers.find((candidate) => candidate.line > header.line);
+  return lines.slice(header.line, next ? next.line - 1 : lines.length);
+}
+
 /**
  * Merge the [mcp_servers.<id>] table into a Codex config.toml, preserving all
- * other tables and comments.
+ * other tables and comments. An existing table is found with or without a
+ * trailing comment (and with quoted names) and rewritten in a normalized form,
+ * so it is never duplicated. The merged result is validated before it is
+ * returned; an unsafe file throws instead of being rewritten.
  */
 export function mergeCodexToml(
   text: string,
@@ -348,26 +466,62 @@ export function mergeCodexToml(
   command: string,
   args: string[]
 ): { content: string; changed: boolean } {
-  const block =
-    "[mcp_servers." + serverName + "]\ncommand = " + tomlString(command) + "\nargs = [" + args.map(tomlString).join(", ") + "]\n";
-  const escaped = serverName.split("").map((char) => (".[]{}()*+?^$|\\".includes(char) ? "\\" + char : char)).join("");
-  const header = new RegExp("^\\[mcp_servers\\." + escaped + "\\][ \\t]*$", "m");
-  const match = header.exec(text);
-  if (!match) {
-    const prefix = text.length === 0 ? "" : text.endsWith("\n") ? "\n" : "\n\n";
-    return { content: text + prefix + block, changed: true };
+  const structure = inspectCodexToml(text);
+  const target = "mcp_servers." + serverName;
+  for (const key of structure.rootKeys) {
+    if (key[0] === "mcp_servers") {
+      throw new Error(
+        "mcp_servers is defined as a root-level key (" + key.join(".") + "); convert it to [mcp_servers.<name>] tables first"
+      );
+    }
   }
-  const start = match.index;
-  const rest = text.slice(start + match[0].length);
-  const nextTable = /\n\[/.exec(rest);
-  const end = nextTable ? start + match[0].length + nextTable.index + 1 : text.length;
-  const normalized = text.slice(start, end).replace(/\r\n/g, "\n").trimEnd() + "\n";
-  if (normalized === block) return { content: text, changed: false };
-  const trailing = text.slice(end);
-  const separator = trailing.length > 0 && !trailing.startsWith("\n") ? "\n" : "";
-  return { content: text.slice(0, start) + block + separator + trailing, changed: true };
-}
+  const lines = text.split(/\r?\n/);
+  const parent = structure.headers.find((header) => header.name === "mcp_servers" && !header.array);
+  if (parent) {
+    const keyPattern = new RegExp("^\\s*\"?" + escapeRegExp(serverName) + "\"?\\s*(?:\\.|=)");
+    if (tableBody(lines, structure.headers, parent).some((line) => keyPattern.test(line))) {
+      throw new Error(
+        serverName + " is defined under [mcp_servers]; move it to its own [mcp_servers." + serverName + "] table first"
+      );
+    }
+  }
 
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const blockLines = [
+    "[mcp_servers." + serverName + "]",
+    "command = " + tomlString(command),
+    "args = [" + args.map(tomlString).join(", ") + "]",
+  ];
+  const existing = structure.headers.find((header) => header.name === target && !header.array);
+  if (!existing) {
+    const prefix = text.length === 0 ? "" : text.endsWith("\n") ? eol : eol + eol;
+    const content = text + prefix + blockLines.join(eol) + eol;
+    validateCodexToml(content);
+    return { content, changed: true };
+  }
+
+  const start = existing.line - 1;
+  const section = tableBody(lines, structure.headers, existing);
+  let lastContent = section.length - 1;
+  while (lastContent >= 0 && section[lastContent]!.trim() === "") lastContent -= 1;
+  const trailingBlank = section.slice(lastContent + 1);
+  // Keep keys the installer does not manage (for example env) and comments.
+  const extras = section
+    .slice(0, lastContent + 1)
+    .filter((line) => !/^\s*(command|args)\s*=/.test(line));
+  const body = section.slice(0, lastContent + 1);
+  const normalizedBody = [...blockLines.slice(1), ...extras];
+  if (normalizedBody.join(eol) === body.join(eol)) {
+    return { content: text, changed: false };
+  }
+  const content = [...lines.slice(0, start), ...blockLines, ...extras, ...trailingBlank, ...lines.slice(existing.line + section.length)].join(eol);
+  validateCodexToml(content);
+  const merged = inspectCodexToml(content).headers.filter((header) => header.name === target && !header.array);
+  if (merged.length !== 1) {
+    throw new Error("merged TOML would contain " + merged.length + " [mcp_servers." + serverName + "] tables");
+  }
+  return { content, changed: true };
+}
 // --- Planning ---------------------------------------------------------------
 
 interface SkillCopy {

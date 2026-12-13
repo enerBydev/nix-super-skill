@@ -81,4 +81,11 @@ describe("install CLI smoke test", () => {
     expect(toml).toContain('command = ' + JSON.stringify(process.execPath));
     expect(existsSync(join(project, ".codex", "skills", "nix-super-skill", "SKILL.md"))).toBe(true);
   });
-});
+  it("rejects a malformed Codex config through the real CLI and leaves it untouched", async () => {
+    const configPath = join(project, ".codex", "config.toml");
+    await mkdir(join(project, ".codex"), { recursive: true });
+    const broken = "[mcp_servers.other\ncommand = \"x\"\n";
+    await writeFile(configPath, broken);
+    expect(() => runCli(["install", "--host", "codex", "--project"])).toThrow();
+    expect(await readFile(configPath, "utf8")).toBe(broken);
+  });});

@@ -50,9 +50,14 @@ connected by the host itself during the checks below; everything else is
 | Claude Code | `mcpServers.nix-super-skill` in `.mcp.json` (project) or `~/.claude.json` (global), skill files in `skills/nix-super-skill/` | **Generated config**: `claude mcp list` reads the entry but reports `Pending approval` until the directory is trusted; the server was not health-checked |
 
 The installer never edits a config in a way that drops other settings. JSONC
-comments and formatting are preserved by editing only the affected span;
-invalid JSON/JSONC/TOML fails with a clear message and leaves the file
-untouched. Modified files get a `<file>.bak` backup first.
+comments and formatting are preserved by editing only the affected span.
+Malformed configs fail with a clear message and are left untouched: JSON/JSONC
+must parse, and TOML is structurally checked (closed table headers, no duplicate
+tables, balanced values, no root-level `mcp_servers` key) before and after the
+merge. This TOML check is intentionally minimal, not a full TOML parser.
+Modified files get a `<file>.bak` backup first, and Codex's
+`[mcp_servers.nix-super-skill]` table is updated in place even when its header
+has a trailing comment.
 
 ## Host details
 

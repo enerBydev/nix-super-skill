@@ -235,6 +235,26 @@ describe("Claude and Codex installs", () => {
     expect(existsSync(join(project, ".claude", "skills", "nix-super-skill", "SKILL.md"))).toBe(true);
   });
 
+  it("leaves a malformed Codex config byte-identical", async () => {
+    const configPath = join(home, ".codex", "config.toml");
+    await mkdir(join(home, ".codex"), { recursive: true });
+    const broken = "[mcp_servers.other\ncommand = \"x\"\n";
+    await writeFile(configPath, broken);
+    await expect(install({ host: "codex" })).rejects.toThrow(/Cannot update .*config\.toml safely/);
+    expect(await readFile(configPath, "utf8")).toBe(broken);
+    expect(existsSync(configPath + ".bak")).toBe(false);
+  });
+
+  it("updates a commented Codex table without duplicating it", async () => {
+    const configPath = join(home, ".codex", "config.toml");
+    await mkdir(join(home, ".codex"), { recursive: true });
+    await writeFile(configPath, '[mcp_servers.nix-super-skill] # mine\ncommand = "old"\n');
+    await install({ host: "codex" });
+    const toml = await readFile(configPath, "utf8");
+    expect(toml.match(/\[mcp_servers\.nix-super-skill\]/g)).toHaveLength(1);
+    expect(toml).toContain('command = "/usr/bin/node"');
+    expect(await readFile(configPath + ".bak", "utf8")).toBe('[mcp_servers.nix-super-skill] # mine\ncommand = "old"\n');
+  });
   it("writes Codex config.toml and AGENTS.md", async () => {
     await install({ host: "codex" });
     const codexHome = join(home, ".codex");
@@ -302,6 +322,57 @@ describe("config merge helpers", () => {
     expect(updated.content).toContain("[mcp_servers.other]");
   });
 
+  it("updates a table whose header has a trailing comment instead of duplicating it", () => {
+    const original = '[mcp_servers.other]\ncommand = "other"\n\n[mcp_servers.nix-super-skill] # my comment\ncommand = "old"\nenv = { FOO = "bar" }\n';
+    const { content, changed } = mergeCodexToml(original, "nix-super-skill", "/usr/bin/node", ["/cli.js", "mcp"]);
+    expect(changed).toBe(true);
+    expect(content.match(/\[mcp_servers\.nix-super-skill\]/g)).toHaveLength(1);
+    expect(content).not.toContain("# my comment");
+    expect(content).toContain('command = "/usr/bin/node"');
+    expect(content).toContain('args = ["/cli.js", "mcp"]');
+    expect(content).toContain('env = { FOO = "bar" }');
+    expect(content).toContain("[mcp_servers.other]");
+    expect(mergeCodexToml(content, "nix-super-skill", "/usr/bin/node", ["/cli.js", "mcp"]).changed).toBe(false);
+  });
+
+  it("updates a quoted table header with a trailing comment", () => {
+    const original = '[mcp_servers."nix-super-skill"] # quoted\ncommand = "old"\n';
+    const { content } = mergeCodexToml(original, "nix-super-skill", "/usr/bin/node", ["/cli.js", "mcp"]);
+    expect(content.match(/mcp_servers\."?nix-super-skill"?\]/g)).toHaveLength(1);
+    expect(content).toContain('command = "/usr/bin/node"');
+  });
+
+  it("rejects an inline root mcp_servers key without rewriting", () => {
+    const original = 'mcp_servers = { "nix-super-skill" = { command = "old" } }\n';
+    expect(() => mergeCodexToml(original, "nix-super-skill", "/usr/bin/node", ["/cli.js", "mcp"])).toThrow(
+      /root-level key/
+    );
+  });
+
+  it("rejects a server defined as a key under [mcp_servers]", () => {
+    const original = '[mcp_servers]\nnix-super-skill = { command = "old" }\n';
+    expect(() => mergeCodexToml(original, "nix-super-skill", "/usr/bin/node", ["/cli.js", "mcp"])).toThrow(
+      /move it to its own/
+    );
+  });
+
+  it("rejects an unclosed table header", () => {
+    expect(() => mergeCodexToml("[mcp_servers.other\ncommand = \"x\"\n", "nix-super-skill", "/usr/bin/node", ["/cli.js"])).toThrow(
+      /invalid TOML table header on line 1/
+    );
+  });
+
+  it("rejects a TOML file with an existing duplicate table", () => {
+    const original = "[mcp_servers.other]\ncommand = \"x\"\n[mcp_servers.other]\ncommand = \"y\"\n";
+    expect(() => mergeCodexToml(original, "nix-super-skill", "/usr/bin/node", ["/cli.js"])).toThrow(/duplicate TOML table/);
+  });
+
+  it("keeps CRLF line endings when rewriting", () => {
+    const original = "[mcp_servers.nix-super-skill]\r\ncommand = \"old\"\r\n";
+    const { content } = mergeCodexToml(original, "nix-super-skill", "/usr/bin/node", ["/cli.js", "mcp"]);
+    expect(content).toContain("\r\n");
+    expect(content).not.toMatch(/[^\r]\n/);
+  });
   it("keeps a single managed AGENTS.md block", () => {
     const block = "<!-- nix-super-skill:begin -->\nnew\n<!-- nix-super-skill:end -->";
     const original = "# Notes\n\n<!-- nix-super-skill:begin -->\nold\n<!-- nix-super-skill:end -->\n";
