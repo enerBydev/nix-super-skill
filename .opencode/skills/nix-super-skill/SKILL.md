@@ -1,13 +1,23 @@
 ---
 name: nix-super-skill
-description: Use for Nix work with AI agents - flakes, devenv, NixOS, Home Manager, nixpkgs packages, debugging Nix builds, and migrating existing projects. Exposes the nix.* MCP tool namespace.
+description: Use for Nix work - flakes, devenv, NixOS, Home Manager, nixpkgs, build debugging, migrations. Quickstart for the nix.* MCP tools.
 ---
 
 # Nix Super Skill
 
-Active Nix knowledge pipeline for AI agents. The MCP server exposes tools under the `nix.*` namespace: `nix.eval`, `nix.build`, `nix.run`, `nix.develop`, `nix.search`, `nix.option`, `nix.doctor`, `nix.flake.*`, `nix.devenv.*`, `nix.nixos.*`, `nix.hm.*`, `nix.knowledge.*`, and `nix.pipeline.*`.
+Prefer the `nix` CLI for ordinary Nix work. Use these tools when you need mined Nix knowledge, NixOS option lookup, structured validation, or a pipeline.
 
-- Read the bundled agent contract before constructing tool calls: `USAGE.md` (in the npm package: `.opencode/skill/nix-super-skill/USAGE.md`; copy it next to this file when installing the skill by hand). It covers safety classifications, pipeline parameters, and error recovery.
-- This file is an inventory, not an argument schema. Call MCP `tools/list` for live tool descriptions and JSON schemas.
-- Start read-only (`nix.eval`, `nix.search`, `nix.option`, `nix.flake.show`, `nix.flake.check`, `nix.pipeline.list`). Mutating tools (`nix.build`, `nix.run`, `nix.develop`, `nix.nixos.*`, `nix.hm.switch`, `nix.devenv.up`, `nix.pipeline.run`) need explicit user intent and a concrete target.
-- If the `nix.*` tools are missing, register the server: `opencode mcp add nix-super-skill -- npx -y nix-super-skill mcp`.
+## Examples
+
+- Run in a devShell: `nix.develop` `{ "flake": ".", "command": ["jq", "--version"] }`
+- NixOS option: `nix.option` `{ "pattern": "services.postgresql.enable" }`
+- Mined knowledge: `nix.knowledge.query` `{ "question": "how to configure postgresql in nixos" }`
+- Flake outputs: `nix.flake.show` `{ "flake": "." }`
+
+Code Mode: `tools["nix-super-skill"].nix_develop({ flake: ".", command: ["jq", "--version"] })`
+
+## Safety
+
+Read-only tools (`nix.eval`, `nix.search`, `nix.option`, `nix.flake.show`, `nix.flake.check`, `nix.pipeline.list`) are safe. `nix.build`, `nix.run`, `nix.develop`, `nix.nixos.*`, `nix.hm.switch`, `nix.devenv.up` and `nix.pipeline.run` are high-risk: require explicit user intent and a concrete target, and never run them speculatively. Invalid arguments return validation errors describing the schema issue - fix and retry. USAGE.md has the full contract (pipelines, error recovery) when needed.
+
+If the `nix.*` tools are missing: `opencode mcp add nix-super-skill -- npx -y nix-super-skill mcp`
