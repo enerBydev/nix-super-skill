@@ -10,7 +10,7 @@ Prefer the `nix` CLI for ordinary Nix work. Use these tools when you need mined 
 ## Examples
 
 - Run in a devShell: `nix.develop` `{ "flake": ".", "command": ["jq", "--version"] }`
-- NixOS option (needs nixos-option): `nix.option` `{ "pattern": "services.postgresql.enable" }`
+- NixOS option: `nix.option` `{ "pattern": "services.postgresql.enable" }` (uses nixos-option when installed, otherwise evaluates nixpkgs locally; check `metadata.backend`)
 - Mined knowledge: `nix.knowledge.query` `{ "question": "how to configure postgresql in nixos" }`
 - Flake outputs: `nix.flake.show` `{ "flake": "." }`
 
