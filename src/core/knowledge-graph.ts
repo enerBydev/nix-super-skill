@@ -200,11 +200,30 @@ export class KnowledgeGraph {
     });
   }
 
-  async indexItems(items: KnowledgeItem[]): Promise<void> {
+  /**
+   * Index items with embeddings. When `deadline` is given, work stops before
+   * the next batch once it has passed and the remaining items are returned
+   * unindexed, so a caller's time budget is actually enforced instead of only
+   * checked before the work starts.
+   */
+  async indexItems(
+    items: KnowledgeItem[],
+    options: { deadline?: number } = {}
+  ): Promise<{ indexed: number; remaining: KnowledgeItem[] }> {
     return withSpan("knowledge.index", async (_span) => {
-      // 1. Generate embeddings
-      const itemsWithEmbeddings = await embedKnowledgeItems(items, this.embeddingConfig);
-      await this.storeItems(itemsWithEmbeddings);
+      // Process in batches so the deadline can stop the work between them.
+      const batchSize = this.embeddingConfig.batchSize;
+      let indexed = 0;
+      for (let start = 0; start < items.length; start += batchSize) {
+        if (start > 0 && options.deadline !== undefined && Date.now() > options.deadline) {
+          return { indexed, remaining: items.slice(start) };
+        }
+        const batch = items.slice(start, start + batchSize);
+        const itemsWithEmbeddings = await embedKnowledgeItems(batch, this.embeddingConfig);
+        await this.storeItems(itemsWithEmbeddings);
+        indexed += batch.length;
+      }
+      return { indexed, remaining: [] };
     });
   }
 
@@ -224,9 +243,9 @@ export class KnowledgeGraph {
     return { vectorItems: await this.vectorStore.count(), graph: this.graphDb.getStats() };
   }
 
-  /** Which of `ids` are already indexed, for idempotent bootstrap decisions. */
-  async existingItems(ids: string[]): Promise<Set<string>> {
-    return this.vectorStore.existing(ids);
+  /** Stored items among `ids`, for idempotent bootstrap decisions. */
+  async storedItems(ids: string[]): Promise<KnowledgeItem[]> {
+    return this.vectorStore.stored(ids);
   }
 
   private async storeItems(items: KnowledgeItem[]): Promise<void> {

@@ -50,8 +50,8 @@ the cluster the first time it is initialized:
 {
   services.postgresql = {
     port = 5432;
+    enableTCPIP = true; # listen on all interfaces; default listens on localhost
     settings = {
-      listen_addresses = "127.0.0.1";
       shared_buffers = "256MB";
     };
     authentication = ''
@@ -63,16 +63,22 @@ the cluster the first time it is initialized:
 ```
 
 `settings` is written to `postgresql.conf`; `authentication` is written to
-`pg_hba.conf`. By default the server listens only on local Unix sockets, so set
-`listen_addresses` explicitly before connecting over TCP.
+`pg_hba.conf`. The module itself sets
+`listen_addresses = if enableTCPIP then "*" else "localhost"`, so TCP on
+localhost is available by default and `enableTCPIP = true` opens all
+interfaces. To override the address without `enableTCPIP`, redefine the same
+option with priority, for example
+`settings.listen_addresses = lib.mkForce "127.0.0.1";` A plain assignment
+conflicts with the module's definition and fails to evaluate.
 
 ## Client tools and backups
 
 - `pkgs.postgresql` provides `psql`, `createdb`, `pg_dump`, and `pg_restore`.
   Run `sudo -u postgres psql` to connect as the superuser over the local socket.
-- `services.postgresqlBackup.enable = true;` schedules `pg_dump` backups of every
-  database (or `services.postgresqlBackup.databases`) into
-  `/var/backup/postgresql`.
+- `services.postgresqlBackup.enable = true;` schedules nightly backups into
+  `/var/backup/postgresql`. With no `services.postgresqlBackup.databases` set,
+  `backupAll` defaults to true and every database is dumped with `pg_dumpall`
+  (one `all.sql.gz`); listing databases switches to one `pg_dump` per database.
 
 ## Development environments
 

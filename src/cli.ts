@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 
 import { realpathSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { createOpenCodeSkill } from "./integrations/opencode/index.js";
 import { GenericMCPServer } from "./integrations/generic/mcp-server.js";
@@ -166,11 +168,43 @@ async function runUpdateCommand(args: string[]): Promise<void> {
  * and report the store counts before and after, so first use and refresh are
  * observable instead of implicit. --status only reports.
  */
+function countIndexFile(file: string, sql: string): number | undefined {
+  // Read-only: opening a missing file in read-only mode fails, so a status
+  // check never creates empty databases as a side effect.
+  try {
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      const row = db.prepare(sql).get() as { count?: number } | undefined;
+      return row?.count ?? 0;
+    } finally {
+      db.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+function reportIndexStatus(dataDir: string): void {
+  const vectorFile = join(dataDir, "vector-store.sqlite");
+  const graphFile = join(dataDir, "graph.sqlite");
+  const vectorItems = countIndexFile(vectorFile, "SELECT COUNT(*) AS count FROM items");
+  const nodes = countIndexFile(graphFile, "SELECT COUNT(*) AS count FROM nodes");
+  const edges = countIndexFile(graphFile, "SELECT COUNT(*) AS count FROM edges");
+  console.log(
+    `index: vector items ${vectorItems ?? "0 (no store)"}, graph nodes ${nodes ?? "0 (no store)"}, graph edges ${edges ?? 0}`
+  );
+  console.log(`data directory: ${dataDir}`);
+}
+
 async function runKnowledgeCommand(args: string[]): Promise<void> {
   const statusOnly = args.includes("--status");
   const force = args.includes("--force");
   const config = loadConfig();
   const dataDir = config.knowledgeGraph.dataDir;
+  if (statusOnly) {
+    reportIndexStatus(dataDir);
+    return;
+  }
   const vectorStore = new VectorStore({
     dataDir,
     dimension: 768,
@@ -194,11 +228,6 @@ async function runKnowledgeCommand(args: string[]): Promise<void> {
       console.log(`${label}: vector items ${counts.vectorItems}, graph nodes ${counts.graph.nodes}, graph edges ${counts.graph.edges}`);
     };
     report("before", before);
-
-    if (statusOnly) {
-      console.log(`data directory: ${dataDir}`);
-      return;
-    }
 
     const bootstrap = new KnowledgeBootstrap(knowledgeGraph, {
       dataDir,

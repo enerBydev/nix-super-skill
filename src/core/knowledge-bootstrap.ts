@@ -78,7 +78,7 @@ export interface KnowledgeBootstrapConfig {
   maxChunks?: number;
   /** Maximum number of chunks indexed by one ensureForQuery() call. */
   maxChunksPerQuery?: number;
-  /** Time budget for one call, checked before indexing starts. */
+  /** Time budget for one call, enforced before and between indexing batches. */
   timeoutMs?: number;
   /** How long to wait for another process's bootstrap before giving up. */
   lockTimeoutMs?: number;
@@ -387,7 +387,7 @@ export class KnowledgeBootstrap {
     }
 
     const marker = await readMarker(markerPath);
-    const pending = await this.pendingItems(selected, marker, current, options.force ?? false);
+    const pending = options.force ? selected : await this.pendingItems(selected);
     if (pending.length === 0) {
       return {
         status: "already-bootstrapped",
@@ -404,7 +404,7 @@ export class KnowledgeBootstrap {
         async () => {
           // Another process may have indexed these while this one waited.
           const lockedMarker = await readMarker(markerPath);
-          const lockedPending = await this.pendingItems(selected, lockedMarker, current, options.force ?? false);
+          const lockedPending = options.force ? selected : await this.pendingItems(selected);
           if (lockedPending.length === 0) {
             return {
               status: "already-bootstrapped" as const,
@@ -436,14 +436,26 @@ export class KnowledgeBootstrap {
             embeddingError = error instanceof Error ? error.message : String(error);
           }
 
-          if (mode === "embedded") await this.knowledgeGraph.indexItems(lockedPending);
-          else await this.knowledgeGraph.indexItemsWithoutEmbeddings(lockedPending);
+          let indexed: number;
+          if (mode === "embedded") {
+            // The deadline is enforced between embedding batches, so a slow
+            // model cannot run far past the configured budget.
+            const outcome = await this.knowledgeGraph.indexItems(lockedPending, {
+              deadline: startTime + this.config.timeoutMs,
+            });
+            indexed = outcome.indexed;
+          } else {
+            await this.knowledgeGraph.indexItemsWithoutEmbeddings(lockedPending);
+            indexed = lockedPending.length;
+          }
 
-          // After a partial refresh of changed content, keep the old
-          // fingerprint: other questions must refresh their own chunks too,
-          // until a full `knowledge` build records the new content.
-          const markerFingerprint =
-            lockedMarker === undefined || lockedMarker.fingerprint === current ? current : lockedMarker.fingerprint;
+          // Record the current fingerprint only after a complete pass over the
+          // selected items. After a partial pass, keep the old fingerprint so
+          // the remaining chunks are still considered pending, but store the
+          // mode so the next call re-embeds only items without an embedding
+          // instead of all of them.
+          const complete = indexed === lockedPending.length;
+          const markerFingerprint = complete || lockedMarker === undefined ? current : lockedMarker.fingerprint;
           await writeMarker(markerPath, {
             version: MARKER_VERSION,
             fingerprint: markerFingerprint,
@@ -453,15 +465,16 @@ export class KnowledgeBootstrap {
             completedAt: new Date().toISOString(),
           });
           logger.info(
-            { mode, documents: collected.documents.length, chunks: lockedPending.length, selected: selected.length },
+            { mode, documents: collected.documents.length, chunks: indexed, selected: selected.length },
             "Packaged knowledge bootstrap completed"
           );
           return {
             status: "bootstrapped" as const,
             mode,
-            documentsIndexed: new Set(lockedPending.map((item) => item.metadata["sourceId"])).size,
-            chunksIndexed: lockedPending.length,
+            documentsIndexed: new Set(lockedPending.slice(0, indexed).map((item) => item.metadata["sourceId"])).size,
+            chunksIndexed: indexed,
             ...(embeddingError ? { reason: `embeddings unavailable, indexed lexically: ${embeddingError}` } : {}),
+            ...(complete ? {} : { reason: `time budget reached after ${indexed} of ${lockedPending.length} chunks` }),
             tookMs: Date.now() - startTime,
           };
         },
@@ -481,23 +494,22 @@ export class KnowledgeBootstrap {
   }
 
   /**
-   * Selected items that still need indexing. A marker from older packaged
-   * content, a forced rebuild, or a lexical marker while the model is now
-   * loaded all make existing items pending again so they are refreshed.
+   * Selected items that still need indexing. An item is pending when it is not
+   * stored, when its stored content hash differs (the packaged document
+   * changed), or when it was stored lexically and the embedding model is now
+   * loaded. The marker's fingerprint alone never forces a re-embed, so a
+   * partial refresh cannot re-embed the same chunks on every query.
    */
-  private async pendingItems(
-    selected: KnowledgeItem[],
-    marker: BootstrapMarker | undefined,
-    currentFingerprint: string,
-    force: boolean
-  ): Promise<KnowledgeItem[]> {
-    if (force) return selected;
-    const refresh =
-      marker !== undefined &&
-      (marker.fingerprint !== currentFingerprint ||
-        (marker.mode === "lexical" && isEmbedderLoaded(this.config.model)));
-    if (refresh) return selected;
-    const existing = await this.knowledgeGraph.existingItems(selected.map((item) => item.id));
-    return selected.filter((item) => !existing.has(item.id));
+  private async pendingItems(selected: KnowledgeItem[]): Promise<KnowledgeItem[]> {
+    const stored = new Map(
+      (await this.knowledgeGraph.storedItems(selected.map((item) => item.id))).map((item) => [item.id, item])
+    );
+    const canEmbed = isEmbedderLoaded(this.config.model);
+    return selected.filter((item) => {
+      const existing = stored.get(item.id);
+      if (!existing) return true;
+      if (existing.metadata["contentHash"] !== item.metadata["contentHash"]) return true;
+      return canEmbed && !Array.isArray(existing.metadata["embedding"]);
+    });
   }
 }

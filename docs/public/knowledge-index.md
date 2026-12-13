@@ -10,8 +10,10 @@ questions index their own matching chunks, so the index grows with use while
 every call stays bounded. The bootstrap is idempotent (already-indexed chunk ids
 are skipped, and a marker in the data directory records the packaged content
 fingerprint), runs under a cross-process file lock, and is bounded by file,
-size, chunk, and time limits. It runs inside the knowledge tool call only, never
-at server startup, so other tools are unaffected.
+size, and chunk limits. The time budget is enforced between embedding batches,
+so a slow model can finish the batch it is in but not run far past the budget.
+It runs inside the knowledge tool call only, never at server startup, so other
+tools are unaffected.
 
 If the embedding model cannot run (offline with no cached model), the same
 documents are indexed without embeddings and queries use keyword search. Such a

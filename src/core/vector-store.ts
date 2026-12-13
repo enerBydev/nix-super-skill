@@ -1020,12 +1020,18 @@ export class VectorStore {
   }
 
   /**
-   * Ids from `ids` that are already stored. It syncs with other processes
-   * first, so it is safe for idempotency checks in a cross-process bootstrap.
+   * Stored items among `ids`. It syncs with other processes first, so it is
+   * safe for idempotency checks in a cross-process bootstrap: callers compare
+   * content hashes and embedding presence instead of blindly re-indexing.
    */
-  async existing(ids: string[]): Promise<Set<string>> {
+  async stored(ids: string[]): Promise<KnowledgeItem[]> {
     this.backend.sync();
-    return new Set(ids.filter((id) => this.backend.items.has(id)));
+    const items: KnowledgeItem[] = [];
+    for (const id of ids) {
+      const item = this.backend.items.get(id);
+      if (item) items.push(item);
+    }
+    return items;
   }
 
   async count(): Promise<number> {

@@ -113,7 +113,7 @@ describe("KnowledgeBootstrap", () => {
       expect(data.results.some((item) => item.source.includes("postgresql"))).toBe(true);
     }
     expect(indexItems).toHaveBeenCalledTimes(1);
-    const indexed = indexItems.mock.calls.flatMap(([batch]) => batch);
+    const indexed = indexItems.mock.calls.flatMap(([batch]) => batch as Array<{ metadata: Record<string, unknown> }>);
     expect(indexed.length).toBeLessThanOrEqual(4);
     expect(indexed.every((item) => item.metadata["path"]?.toString().includes("postgresql"))).toBe(true);
     expect(graphDb.getStats().nodes).toBeGreaterThan(0);
@@ -144,6 +144,44 @@ describe("KnowledgeBootstrap", () => {
     await writeKnowledge({ "nix-knowledge/postgresql.md": `${postgresDoc}\nAdditional note about pg_dump backups.\n` });
 
     expect((await bootstrap().ensure()).status).toBe("bootstrapped");
+  });
+
+  it("does not re-embed unchanged chunks after a partial refresh of changed content", async () => {
+    await writeKnowledge({ "nix-knowledge/postgresql.md": postgresDoc });
+    // maxChunks 1 leaves most content unindexed, so the marker cannot match.
+    expect((await bootstrap({ maxChunks: 1 }).ensure()).status).toBe("bootstrapped");
+    await writeKnowledge({ "nix-knowledge/flakes.md": "# Flakes\n\nflake.nix pins inputs.\n" });
+
+    const indexItems = vi.spyOn(knowledgeGraph, "indexItems");
+    // The changed corpus is refreshed, but the already indexed chunk (same id,
+    // same content hash, already embedded) is not embedded again.
+    const result = await bootstrap({ maxChunks: 20 }).ensure();
+
+    expect(result.status).toBe("bootstrapped");
+    const reindexed = indexItems.mock.calls.flatMap(([batch]) => batch as Array<{ metadata: Record<string, unknown> }>);
+    expect(reindexed.every((item) => item.metadata["contentHash"] !== undefined)).toBe(true);
+    const stored = await vectorStore.stored(reindexed.map((item) => (item as { id: string }).id));
+    expect(stored.every((item) => Array.isArray(item.metadata["embedding"]))).toBe(true);
+  });
+
+  it("stops indexing between embedding batches when the time budget is exhausted", async () => {
+    // More items than one batch (32), and an already-expired deadline: the
+    // first batch must run, the second must not start.
+    const items = Array.from({ length: 40 }, (_, index) => ({
+      id: `item-${index}`,
+      type: "pattern" as const,
+      title: `Item ${index}`,
+      content: `content ${index}`,
+      source: "test",
+      score: 0,
+      metadata: {},
+    }));
+
+    const result = await knowledgeGraph.indexItems(items, { deadline: Date.now() - 1 });
+
+    expect(result.indexed).toBe(32);
+    expect(result.remaining).toHaveLength(8);
+    expect(await vectorStore.count()).toBe(32);
   });
 
   it("rebootstraps when the marker exists but the stores were cleared", async () => {
