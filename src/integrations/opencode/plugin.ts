@@ -5,7 +5,7 @@
 // optional domain is feature-detected. Plugin errors are silent and a thrown
 // setup can break the host, so no code path in this file is allowed to throw.
 //
-// @opencode/plugin is a peer dependency for host-provided types only: this
+// @opencode-ai/plugin is a peer dependency for host-provided types only: this
 // module must never import it at runtime, or loading the plugin would depend
 // on the host package being resolvable from the plugin's own location.
 
@@ -77,7 +77,10 @@ interface PromptEvent {
   prompt?: { text?: string; files?: unknown[]; skills?: unknown[] };
 }
 
+// The host context event is { session, agent, model, tools, system, messages }:
+// the session key lives on `session`, not on a top-level sessionID.
 interface ContextEvent {
+  session?: unknown;
   sessionID?: string;
   system?: string[] | string;
 }
@@ -85,14 +88,18 @@ interface ContextEvent {
 interface SessionHooks {
   hook(name: "prompt", handler: (event: PromptEvent) => void | Promise<void>): void;
   hook(name: "context", handler: (event: ContextEvent) => void | Promise<void>): void;
+  hook(name: "compaction", handler: (event: unknown) => void | Promise<void>): void;
   hook(name: string, handler: (event: any) => void | Promise<void>): void;
 }
 
+// The host tool event is { tool, codemode, sessionID, agent, messageID, id, input }.
 interface ToolEvent {
   sessionID?: string;
   tool?: { name?: string } | string;
+  input?: Record<string, unknown>;
   args?: Record<string, unknown>;
   result?: unknown;
+  output?: unknown;
   error?: unknown;
 }
 
@@ -116,9 +123,18 @@ interface McpServerEntry {
   [key: string]: unknown;
 }
 
+// The host MCP editor exposes list, get, set, update and remove (no add).
+interface McpEditor {
+  list?(): unknown;
+  get?(name: string): McpServerEntry | undefined | Promise<McpServerEntry | undefined>;
+  set?(name: string, server: McpServerEntry): void;
+  update?(name: string, updater: (server: McpServerEntry | undefined) => McpServerEntry): void;
+  remove?(name: string): void;
+}
+
 interface McpDomain {
-  get(name: string): McpServerEntry | undefined;
-  transform?(fn: (registry: { add(name: string, server: McpServerEntry): void }) => void): void;
+  get(name: string): McpServerEntry | undefined | Promise<McpServerEntry | undefined>;
+  transform?(fn: (editor: McpEditor) => void): void;
 }
 
 interface ShellCreateEvent {
@@ -131,9 +147,10 @@ interface ShellHooks {
   hook(name: string, handler: (event: ShellCreateEvent) => void | Promise<void>): void;
 }
 
+// The host storage is async: get returns a Promise.
 interface StorageDomain {
-  get(key: string): unknown;
-  set(key: string, value: unknown): void;
+  get(key: string): unknown | Promise<unknown>;
+  set(key: string, value: unknown): void | Promise<void>;
 }
 
 interface PluginLogger {
@@ -239,8 +256,28 @@ function toolName(event: ToolEvent): string {
   return typeof tool?.name === "string" ? tool.name : "";
 }
 
+// The host sends tool arguments as `input`; `args` is accepted as a fallback.
 function toolArgs(event: ToolEvent): Record<string, unknown> {
+  if (isRecord(event.input)) return event.input;
   return isRecord(event.args) ? event.args : {};
+}
+
+/**
+ * Resolve the session id from a host event. Prompt events carry sessionID;
+ * context events carry { session, ... } where session is an id or an object.
+ */
+function sessionKey(event: { session?: unknown; sessionID?: string }): string | undefined {
+  const session = event.session;
+  if (typeof session === "string") return session;
+  if (isRecord(session)) {
+    const id = session["id"] ?? session["sessionID"];
+    if (typeof id === "string") return id;
+  }
+  return typeof event.sessionID === "string" ? event.sessionID : undefined;
+}
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return isRecord(value) && typeof value["then"] === "function";
 }
 
 function normalizeOptions(input: unknown): NixSuperSkillPluginOptions {
@@ -265,9 +302,21 @@ function hidden(options: NixSuperSkillPluginOptions): boolean {
   return options.autoAttach && options.hideFromModelList;
 }
 
-function registerSkill(ctx: PluginContext, options: NixSuperSkillPluginOptions, log: PluginLogger | undefined): void {
+/**
+ * Register the packaged skill (when the host does not already know it) and
+ * report whether it is available. The prompt hook only attaches the id when
+ * this is true, so a missing SKILL.md degrades to no attachment instead of a
+ * prompt that fails with skill-not-found.
+ */
+function registerSkill(
+  ctx: PluginContext,
+  options: NixSuperSkillPluginOptions,
+  log: PluginLogger | undefined,
+  loadSkill: () => SkillEntry | undefined,
+): boolean {
   const skill = ctx.skill;
-  if (!skill || typeof skill.transform !== "function") return;
+  if (!skill || typeof skill.transform !== "function") return false;
+  let available = false;
   skill.transform((editor) => {
     if (!editor || typeof editor.get !== "function") return;
     let existing: SkillEntry | undefined;
@@ -277,6 +326,7 @@ function registerSkill(ctx: PluginContext, options: NixSuperSkillPluginOptions, 
       existing = undefined;
     }
     if (existing) {
+      available = true;
       // Already discovered from .opencode/skills: only tune autoinvoke.
       if (hidden(options) && existing.autoinvoke !== false) {
         const update = (editor as SkillEditor & { update?: (id: string, fn: (skill: SkillEntry) => SkillEntry) => void }).update;
@@ -284,7 +334,7 @@ function registerSkill(ctx: PluginContext, options: NixSuperSkillPluginOptions, 
       }
       return;
     }
-    const packaged = loadPackagedSkill();
+    const packaged = loadSkill();
     if (!packaged) {
       log?.debug(`[${PLUGIN_ID}] packaged SKILL.md not found; skill not registered`);
       return;
@@ -292,7 +342,9 @@ function registerSkill(ctx: PluginContext, options: NixSuperSkillPluginOptions, 
     // autoinvoke=false keeps it out of the model's skill list (no double
     // advertisement next to the MCP tools) while it stays loadable by id.
     editor.add({ ...packaged, autoinvoke: !hidden(options) });
+    available = true;
   });
+  return available;
 }
 
 function registerSessionHooks(
@@ -300,6 +352,7 @@ function registerSessionHooks(
   options: NixSuperSkillPluginOptions,
   sessions: ReturnType<typeof createSessionAttachState>,
   log: PluginLogger | undefined,
+  skillAvailable: () => boolean,
 ): void {
   const session = ctx.session;
   if (!session || typeof session.hook !== "function") return;
@@ -307,21 +360,24 @@ function registerSessionHooks(
   attempt(log, "session.hook(prompt)", () => session.hook("prompt", (event) => {
     try {
       if (!options.autoAttach || !isObject(event)) return;
-      const sessionID = typeof event.sessionID === "string" ? event.sessionID : "default";
-      if (!sessions.shouldAttach(sessionID)) return;
+      const key = sessionKey(event) ?? "default";
+      if (!sessions.shouldAttach(key)) return;
       const intent = detectNixIntent(promptText(event), promptFiles(event));
       if (!intent.match) return;
       if (!isObject(event.prompt)) event.prompt = {};
       const skills = Array.isArray(event.prompt.skills) ? event.prompt.skills : [];
       if (skillAttached(event)) {
-        sessions.markAttached(sessionID);
+        sessions.markAttached(key);
         return;
       }
+      // Only attach a skill the host can actually resolve: attaching an
+      // unregistered id would fail the whole prompt with skill-not-found.
+      if (!skillAvailable()) return;
       // Deterministic attach: the host expands the id into the skill body
       // without a model call.
       event.prompt.skills = [...skills, { id: SKILL_ID }];
-      sessions.markAttached(sessionID);
-      log?.debug(`[${PLUGIN_ID}] attached for ${sessionID}: ${intent.reasons.join(", ")}`);
+      sessions.markAttached(key);
+      log?.debug(`[${PLUGIN_ID}] attached for ${key}: ${intent.reasons.join(", ")}`);
     } catch {
       // Never throw from a hook.
     }
@@ -330,8 +386,10 @@ function registerSessionHooks(
   attempt(log, "session.hook(context)", () => session.hook("context", (event) => {
     try {
       if (!options.injectDirective || !isObject(event)) return;
-      const sessionID = typeof event.sessionID === "string" ? event.sessionID : "default";
-      if (!sessions.isAttached(sessionID)) return;
+      const key = sessionKey(event);
+      // Without a session key the event cannot be tied to an attach, so do
+      // not inject: a directive for the wrong session is worse than none.
+      if (!key || !sessions.isAttached(key)) return;
       if (typeof event.system === "string") {
         event.system = `${event.system}\n\n${NIX_PROTOCOL_TEXT}`;
       } else if (Array.isArray(event.system)) {
@@ -345,11 +403,12 @@ function registerSessionHooks(
   }));
 
   // Compaction rebuilds the context; forget the session so the skill can be
-  // attached again. The hook name is feature-detected like every other domain.
-  attempt(log, "session.hook(compacted)", () => {
-    session.hook("compacted", (event: { sessionID?: string }) => {
+  // attached again. The host dispatches "compaction" (not "compacted").
+  attempt(log, "session.hook(compaction)", () => {
+    session.hook("compaction", (event: unknown) => {
       try {
-        if (typeof event?.sessionID === "string") sessions.reset(event.sessionID);
+        const key = isObject(event) ? sessionKey(event as { session?: unknown; sessionID?: string }) : undefined;
+        if (key) sessions.reset(key);
         else sessions.resetAll();
       } catch {
         // Never throw from a hook.
@@ -380,15 +439,27 @@ function registerToolAccounting(
   const tool = ctx.tool;
   if (!tool || typeof tool.hook !== "function") return;
   const storage = ctx.storage;
+  // Host storage is async and has no atomic increment: serialize read-modify-
+  // write so parallel tool calls cannot lose a count.
+  let pending: Promise<void> = Promise.resolve();
 
-  const record = (phase: "before" | "after", event: ToolEvent): void => {
+  const record = async (phase: "before" | "after", event: ToolEvent): Promise<void> => {
     try {
+      if (!isObject(event)) return;
       const kind = classifyToolInvocation(toolName(event), toolArgs(event));
       if (kind === "other") return;
       if (storage && typeof storage.get === "function" && typeof storage.set === "function") {
         const key = `${PLUGIN_ID}.counts.${kind}`;
-        const current = storage.get(key);
-        storage.set(key, (typeof current === "number" ? current : 0) + 1);
+        pending = pending.then(async () => {
+          try {
+            // storage.get returns a Promise on the host.
+            const current = await storage.get(key);
+            await storage.set(key, (typeof current === "number" ? current : 0) + 1);
+          } catch {
+            // Counting is best effort.
+          }
+        });
+        await pending;
       }
       if (options.guardShell === "warn" && phase === "before" && kind === "shell-nix") {
         log?.warn(`[${PLUGIN_ID}] shell nix invocation: prefer a nix-super-skill_nix_* tool when one fits`);
@@ -435,25 +506,45 @@ function registerMcp(
 ): void {
   if (!options.registerMcp) return;
   const mcp = ctx.mcp;
-  if (!mcp || typeof mcp.get !== "function" || typeof mcp.transform !== "function") return;
-  let present = true;
-  try {
-    present = mcp.get(PLUGIN_ID) !== undefined;
-  } catch {
-    present = true;
-  }
-  if (present) return;
-  mcp.transform((registry) => {
-    if (!registry || typeof registry.add !== "function") return;
-    // Never spawn the host binary: inside a plugin the process executable is
-    // the OpenCode Bun runtime, not Node, so resolve node from PATH instead.
-    registry.add(PLUGIN_ID, {
+  if (!mcp || typeof mcp.transform !== "function") return;
+
+  mcp.transform((editor) => {
+    if (!isObject(editor)) return;
+    const server: McpServerEntry = {
       type: "local",
+      // Never spawn the host binary: inside a plugin the process executable
+      // is the OpenCode Bun runtime, not Node, so resolve node from PATH.
       command: ["node", resolvePackagedAsset(join("dist", "cli.js")) ?? "nix-super-skill", "mcp"],
       enabled: true,
-    });
+    };
+    // The host editor exposes list/get/set/update/remove (no add). Only add
+    // the server when it is absent, and never overwrite a user's entry.
+    const setIfAbsent = (existing: unknown): void => {
+      try {
+        if (existing !== undefined) return;
+        if (typeof editor.set === "function") editor.set(PLUGIN_ID, server);
+        else if (typeof editor.update === "function") editor.update(PLUGIN_ID, () => server);
+      } catch {
+        // Registration is best effort.
+      }
+    };
+    let existing: unknown;
+    try {
+      existing = typeof editor.get === "function" ? editor.get(PLUGIN_ID) : undefined;
+    } catch {
+      return;
+    }
+    if (isThenable(existing)) {
+      Promise.resolve(existing).then(setIfAbsent).catch(() => {});
+      return;
+    }
+    if (typeof editor.get !== "function") {
+      setIfAbsent(undefined);
+      return;
+    }
+    setIfAbsent(existing);
   });
-  log?.debug(`[${PLUGIN_ID}] registered the MCP server`);
+  log?.debug(`[${PLUGIN_ID}] MCP registration requested`);
 }
 
 // ---------------------------------------------------------------------------
@@ -471,8 +562,18 @@ export function createNixSuperSkillPlugin(options: Partial<NixSuperSkillPluginOp
         const merged = normalizeOptions({ ...configured, ...(ctx.options ?? {}) });
         const sessions = createSessionAttachState({ oncePerSession: merged.attachOncePerSession });
 
-        attempt(log, "skill.transform", () => registerSkill(ctx, merged, log));
-        attempt(log, "session hooks", () => registerSessionHooks(ctx, merged, sessions, log));
+        // Load SKILL.md once: registering and attaching must agree on it.
+        let packagedSkill: SkillEntry | undefined;
+        const loadSkill = (): SkillEntry | undefined => {
+          packagedSkill ??= loadPackagedSkill();
+          return packagedSkill;
+        };
+        let skillAvailable = false;
+        attempt(log, "skill.transform", () => {
+          skillAvailable = registerSkill(ctx, merged, log, loadSkill);
+        });
+
+        attempt(log, "session hooks", () => registerSessionHooks(ctx, merged, sessions, log, () => skillAvailable));
         attempt(log, "command.transform", () => registerCommand(ctx, log));
         attempt(log, "tool hooks", () => registerToolAccounting(ctx, merged, log));
         attempt(log, "shell hook", () => registerShellHook(ctx, merged, log));

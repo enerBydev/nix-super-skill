@@ -16,6 +16,22 @@ import plugin, {
 
 const SKILL_ID = "nix-super-skill";
 
+// Simulate a package without SKILL.md for the degradation tests without
+// breaking the real reads used everywhere else.
+const fsState = vi.hoisted(() => ({ skillMissing: false }));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    readFileSync: (...args: Parameters<typeof actual.readFileSync>) => {
+      if (fsState.skillMissing && String(args[0]).endsWith("SKILL.md")) {
+        return actual.readFileSync("/nonexistent/SKILL.md", args[1] as never);
+      }
+      return actual.readFileSync(...args);
+    },
+  };
+});
+
 // ---------------------------------------------------------------------------
 // Intent detection
 // ---------------------------------------------------------------------------
@@ -172,7 +188,7 @@ describe("classifyToolInvocation", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Plugin setup against a fake ctx
+// Plugin setup against a fake ctx mirroring the real host shapes
 // ---------------------------------------------------------------------------
 
 interface FakePromptEvent {
@@ -180,15 +196,49 @@ interface FakePromptEvent {
   prompt: { text: string; files?: Array<{ path: string }>; skills?: Array<{ id: string }> };
 }
 
+/** The host context event is { session, agent, model, tools, system, messages }. */
+interface FakeContextEvent {
+  session?: string | { id: string };
+  agent?: string;
+  model?: string;
+  tools?: string[];
+  system?: string | string[];
+  messages?: unknown[];
+}
+
+/** The host tool event is { tool, codemode, sessionID, agent, messageID, id, input }. */
+interface FakeToolEvent {
+  tool: string | { name: string };
+  codemode?: boolean;
+  sessionID?: string;
+  agent?: string;
+  messageID?: string;
+  id?: string;
+  input?: Record<string, unknown>;
+}
+
+/** The host storage is async: get returns a Promise. */
+function createAsyncStorage() {
+  const values = new Map<string, unknown>();
+  return {
+    values,
+    get: async (key: string) => values.get(key),
+    set: async (key: string, value: unknown) => {
+      values.set(key, value);
+    },
+  };
+}
+
 function createFakeContext(overrides: Record<string, unknown> = {}) {
   const skills = new Map<string, Record<string, unknown>>();
   const addedCommands: Array<Record<string, unknown>> = [];
   const promptHandlers: Array<(event: FakePromptEvent) => unknown> = [];
-  const contextHandlers: Array<(event: Record<string, unknown>) => unknown> = [];
-  const toolHandlers = new Map<string, (event: Record<string, unknown>) => unknown>();
+  const contextHandlers: Array<(event: FakeContextEvent) => unknown> = [];
+  const compactionHandlers: Array<(event: unknown) => unknown> = [];
+  const toolHandlers = new Map<string, (event: FakeToolEvent) => unknown>();
   const shellHandlers = new Map<string, (event: Record<string, unknown>) => unknown>();
   const sessionHooks: string[] = [];
-  const storage = new Map<string, unknown>();
+  const storage = createAsyncStorage();
   let mcpServers: Record<string, unknown> = {};
 
   const ctx = {
@@ -201,7 +251,7 @@ function createFakeContext(overrides: Record<string, unknown> = {}) {
         sessionHooks.push(name);
         if (name === "prompt") promptHandlers.push(handler);
         if (name === "context") contextHandlers.push(handler);
-        if (name === "compacted") (ctx as any).compactedHandler = handler;
+        if (name === "compaction") compactionHandlers.push(handler);
       },
     },
     command: {
@@ -213,14 +263,25 @@ function createFakeContext(overrides: Record<string, unknown> = {}) {
     shell: {
       hook: (name: string, handler: any) => shellHandlers.set(name, handler),
     },
-    storage: {
-      get: (key: string) => storage.get(key),
-      set: (key: string, value: unknown) => storage.set(key, value),
-    },
+    storage,
+    // The host MCP editor exposes list/get/set/update/remove: no add.
     mcp: {
       get: (name: string) => (mcpServers as any)[name],
-      transform: (fn: (registry: { add: (name: string, server: unknown) => void }) => void) =>
-        fn({ add: (name, server) => { mcpServers = { ...mcpServers, [name]: server }; } }),
+      transform: (fn: (editor: Record<string, unknown>) => void) =>
+        fn({
+          list: () => Object.keys(mcpServers),
+          get: (name: string) => mcpServers[name],
+          set: (name: string, server: unknown) => {
+            mcpServers = { ...mcpServers, [name]: server };
+          },
+          update: (name: string, updater: (server: unknown) => unknown) => {
+            mcpServers = { ...mcpServers, [name]: updater(mcpServers[name]) };
+          },
+          remove: (name: string) => {
+            const { [name]: _removed, ...rest } = mcpServers;
+            mcpServers = rest;
+          },
+        }),
     },
     log: { debug: vi.fn(), warn: vi.fn() },
     ...overrides,
@@ -232,6 +293,7 @@ function createFakeContext(overrides: Record<string, unknown> = {}) {
     addedCommands,
     promptHandlers,
     contextHandlers,
+    compactionHandlers,
     toolHandlers,
     shellHandlers,
     sessionHooks,
@@ -283,7 +345,6 @@ describe("nix-super-skill activation plugin", () => {
     const fake = createFakeContext();
     await plugin.setup(fake.ctx as any);
 
-    // The hooks mutate the stored payload in place, so keep a snapshot.
     const first = await admit(fake.promptHandlers, { sessionID: "s1", prompt: { text: "nix build .#hello" } });
     expect(first.prompt.skills).toEqual([{ id: SKILL_ID }]);
 
@@ -294,11 +355,17 @@ describe("nix-super-skill activation plugin", () => {
     expect(other.prompt.skills).toEqual([{ id: SKILL_ID }]);
   });
 
-  it("attaches again after compaction", async () => {
+  // Regression: the host dispatches "compaction", not "compacted".
+  it("hooks compaction and re-attaches after it", async () => {
     const fake = createFakeContext();
     await plugin.setup(fake.ctx as any);
+
+    expect(fake.sessionHooks).toContain("compaction");
+    expect(fake.sessionHooks).not.toContain("compacted");
+    expect(fake.compactionHandlers.length).toBe(1);
+
     await admit(fake.promptHandlers, { sessionID: "s1", prompt: { text: "nix build" } });
-    (fake.ctx as any).compactedHandler({ sessionID: "s1" });
+    for (const handler of fake.compactionHandlers) await handler({ sessionID: "s1" });
     const again = await admit(fake.promptHandlers, { sessionID: "s1", prompt: { text: "nix build" } });
     expect(again.prompt.skills).toEqual([{ id: SKILL_ID }]);
   });
@@ -329,22 +396,60 @@ describe("nix-super-skill activation plugin", () => {
     expect(event.prompt.skills ?? []).toEqual([]);
   });
 
-  it("injects the directive into context only for attached sessions", async () => {
+  // Regression for the skill-not-found risk: no SKILL.md means no id attach.
+  it("does not attach when the packaged SKILL.md is missing", async () => {
+    fsState.skillMissing = true;
+    try {
+      const fake = createFakeContext();
+      await plugin.setup(fake.ctx as any);
+      expect(fake.skills.get(SKILL_ID)).toBeUndefined();
+      const event = await admit(fake.promptHandlers, { sessionID: "s1", prompt: { text: "nix build" } });
+      expect(event.prompt.skills ?? []).toEqual([]);
+    } finally {
+      fsState.skillMissing = false;
+    }
+  });
+
+  it("does not attach when the host has no skill domain", async () => {
+    const fake = createFakeContext({ skill: undefined });
+    await plugin.setup(fake.ctx as any);
+    const event = await admit(fake.promptHandlers, { sessionID: "s1", prompt: { text: "nix build" } });
+    expect(event.prompt.skills ?? []).toEqual([]);
+  });
+
+  // Regression: the host context event keys the session as `session`.
+  it("injects the directive into context for attached sessions", async () => {
     const fake = createFakeContext();
     await plugin.setup(fake.ctx as any);
 
-    const unattached = { sessionID: "s1", system: ["base"] as unknown };
-    for (const handler of fake.contextHandlers) await handler(unattached as any);
-    expect(unattached.system).toEqual(["base"]);
-
     await admit(fake.promptHandlers, { sessionID: "s1", prompt: { text: "nix build" } });
-    const attached = { sessionID: "s1", system: ["base"] };
-    for (const handler of fake.contextHandlers) await handler(attached as any);
+
+    const attached: FakeContextEvent = { session: "s1", agent: "build", model: "m", tools: [], system: ["base"], messages: [] };
+    for (const handler of fake.contextHandlers) await handler(attached);
     expect(attached.system).toEqual(["base", NIX_PROTOCOL_TEXT]);
 
-    const stringSystem = { sessionID: "s1", system: "base" as string | string[] };
-    for (const handler of fake.contextHandlers) await handler(stringSystem as any);
-    expect(stringSystem.system).toContain(NIX_PROTOCOL_TEXT);
+    const objectSession: FakeContextEvent = { session: { id: "s1" }, system: ["base"] };
+    for (const handler of fake.contextHandlers) await handler(objectSession);
+    expect(objectSession.system).toEqual(["base", NIX_PROTOCOL_TEXT]);
+
+    const stringSystem: FakeContextEvent = { session: "s1", system: "base" };
+    for (const handler of fake.contextHandlers) await handler(stringSystem);
+    expect(String(stringSystem.system)).toContain(NIX_PROTOCOL_TEXT);
+  });
+
+  it("does not inject the directive for unattached or unknown sessions", async () => {
+    const fake = createFakeContext();
+    await plugin.setup(fake.ctx as any);
+
+    const unattached: FakeContextEvent = { session: "s1", system: ["base"] };
+    for (const handler of fake.contextHandlers) await handler(unattached);
+    expect(unattached.system).toEqual(["base"]);
+
+    // No session key at all: never guess "default".
+    await admit(fake.promptHandlers, { sessionID: "default", prompt: { text: "nix build" } });
+    const unknown: FakeContextEvent = { system: ["base"] };
+    for (const handler of fake.contextHandlers) await handler(unknown);
+    expect(unknown.system).toEqual(["base"]);
   });
 
   it("registers the nix command", async () => {
@@ -356,33 +461,35 @@ describe("nix-super-skill activation plugin", () => {
     expect(String(command?.["template"])).toContain("$ARGUMENTS");
   });
 
+  // Regression: the host sends tool arguments as `input` and storage is async.
   it("counts nix tool and shell invocations without mutating commands", async () => {
     const fake = createFakeContext();
     await plugin.setup(fake.ctx as any);
 
     const before = fake.toolHandlers.get("execute.before");
     expect(before).toBeDefined();
-    const command = { command: "nix build .#hello" };
-    await before?.({ sessionID: "s1", tool: { name: "shell" }, args: command });
-    expect(command.command).toBe("nix build .#hello");
-    await before?.({ sessionID: "s1", tool: { name: "nix-super-skill_nix_eval" }, args: {} });
-    await fake.toolHandlers.get("execute.after")?.({ tool: { name: "read" }, args: { path: "x" } });
+    const input = { command: "nix build .#hello" };
+    await before?.({ tool: "shell", codemode: false, sessionID: "s1", agent: "build", messageID: "m1", id: "call1", input });
+    expect(input.command).toBe("nix build .#hello");
+    await before?.({ tool: "nix-super-skill_nix_eval", sessionID: "s1", input: { expression: "1 + 1" } });
+    await before?.({ tool: "shell", sessionID: "s1", input: { command: "nix flake check" } });
+    await fake.toolHandlers.get("execute.after")?.({ tool: "read", sessionID: "s1", input: { path: "x" } });
 
-    expect(fake.storage.get("nix-super-skill.counts.shell-nix")).toBe(1);
-    expect(fake.storage.get("nix-super-skill.counts.nix-tool")).toBe(1);
+    expect(await fake.storage.get("nix-super-skill.counts.shell-nix")).toBe(2);
+    expect(await fake.storage.get("nix-super-skill.counts.nix-tool")).toBe(1);
   });
 
   it("does not warn about shell nix calls in the default guard mode", async () => {
     const fake = createFakeContext();
     await plugin.setup(fake.ctx as any);
-    await fake.toolHandlers.get("execute.before")?.({ tool: { name: "shell" }, args: { command: "nix build" } });
+    await fake.toolHandlers.get("execute.before")?.({ tool: "shell", input: { command: "nix build" } });
     expect(fake.ctx.log.warn).not.toHaveBeenCalled();
   });
 
   it("warns about shell nix calls in guard warn mode", async () => {
     const fake = createFakeContext();
     await createNixSuperSkillPlugin({ guardShell: "warn" }).setup(fake.ctx as any);
-    await fake.toolHandlers.get("execute.before")?.({ tool: { name: "shell" }, args: { command: "nix build" } });
+    await fake.toolHandlers.get("execute.before")?.({ tool: "shell", input: { command: "nix build" } });
     expect(fake.ctx.log.warn).toHaveBeenCalledTimes(1);
   });
 
@@ -398,7 +505,8 @@ describe("nix-super-skill activation plugin", () => {
     expect(event.env.EXISTING).toBe("1");
   });
 
-  it("does not register MCP by default and resolves node from PATH when enabled", async () => {
+  // Regression: the host MCP editor has set/update, not add.
+  it("registers MCP through the real editor only when enabled", async () => {
     const off = createFakeContext();
     await plugin.setup(off.ctx as any);
     expect(off.getMcpServers()[SKILL_ID]).toBeUndefined();
@@ -410,12 +518,25 @@ describe("nix-super-skill activation plugin", () => {
   });
 
   it("does not overwrite an MCP server the host already has", async () => {
-    const fake = createFakeContext();
-    await createNixSuperSkillPlugin({ registerMcp: true }).setup({
-      ...fake.ctx,
-      mcp: { get: () => ({ command: ["custom"] }), transform: vi.fn() },
-    } as any);
-    expect(fake.getMcpServers()[SKILL_ID]).toBeUndefined();
+    const set = vi.fn();
+    const update = vi.fn();
+    const fake = createFakeContext({
+      mcp: { get: () => ({ command: ["custom"] }), transform: (fn: any) => fn({ get: () => ({ command: ["custom"] }), set, update, list: () => [] }) },
+    });
+    await createNixSuperSkillPlugin({ registerMcp: true }).setup(fake.ctx as any);
+    expect(set).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("handles an async MCP get without registering a present server", async () => {
+    const set = vi.fn();
+    const fake = createFakeContext({
+      mcp: { get: async () => undefined, transform: (fn: any) => fn({ get: async () => ({ command: ["custom"] }), set, update: vi.fn(), list: () => [] }) },
+    });
+    await createNixSuperSkillPlugin({ registerMcp: true }).setup(fake.ctx as any);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(set).not.toHaveBeenCalled();
   });
 
   it("does not throw when every domain is missing", async () => {
@@ -433,6 +554,7 @@ describe("nix-super-skill activation plugin", () => {
       command: { transform: explode },
       tool: { hook: explode },
       shell: { hook: explode },
+      storage: { get: explode, set: explode },
       mcp: { get: explode, transform: explode },
       log: { debug: vi.fn(), warn: vi.fn() },
     };
@@ -445,8 +567,9 @@ describe("nix-super-skill activation plugin", () => {
     expect(source).not.toMatch(/\bexecPath\b/);
   });
 
-  it("never imports @opencode/plugin at runtime", () => {
+  it("never imports @opencode-ai/plugin at runtime", () => {
     const source = readFileSync(fileURLToPath(new URL("../../../src/integrations/opencode/plugin.ts", import.meta.url)), "utf8");
+    expect(source).not.toMatch(/^import .*@opencode-ai\/plugin/m);
     expect(source).not.toMatch(/^import .*@opencode\/plugin/m);
   });
 });
