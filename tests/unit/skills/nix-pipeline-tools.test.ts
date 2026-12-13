@@ -62,7 +62,7 @@ describe("nix-pipeline tools", () => {
 
     const result = await createPipelineRunTool(engine).execute({
       pipeline: "new-project",
-      params: { language: "rust", projectName: "demo" },
+      params: { language: "rust", projectName: "demo", projectDir: "/tmp/opencode/demo" },
       dryRun: true,
     });
 
@@ -72,7 +72,7 @@ describe("nix-pipeline tools", () => {
         "init_flake", "generate_devenv", "validate", "first_build",
       ]);
       const devenvStep = result.data.steps.find((step) => step.id === "generate_devenv");
-      expect(devenvStep?.output?.params).toMatchObject({ projectDir: "demo", language: "rust" });
+      expect(devenvStep?.output?.params).toMatchObject({ projectDir: "/tmp/opencode/demo", language: "rust" });
     }
     expect(executed).toEqual([]);
   });

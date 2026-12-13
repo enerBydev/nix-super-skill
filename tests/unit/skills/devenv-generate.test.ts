@@ -34,7 +34,7 @@ describe("devenv.generate", () => {
     expect(parse(await readFile(join(projectDir, "devenv.yaml"), "utf8"))).toEqual({ version: 1 });
     const devenvNix = await readFile(join(projectDir, "devenv.nix"), "utf8");
     expect(devenvNix).toContain("languages.python.enable = true;");
-    expect(devenvNix).toContain("packages = [ pkgs.python312Packages.poetry ];");
+    expect(devenvNix).toContain("packages = [ pkgs.poetry ];");
     expect(devenvNix).toContain("services.postgres.enable = true;");
     expect(devenvNix).not.toContain("services.redis");
     expect(devenvNix).toContain("DATABASE_URL");
@@ -50,7 +50,7 @@ describe("devenv.generate", () => {
     });
     expect(result.success).toBe(true);
     const devenvNix = await readFile(join(projectDir, "devenv.nix"), "utf8");
-    for (const pkg of ["pkgs.python312Packages.fastapi", "pkgs.python312Packages.uvicorn", "pkgs.python312Packages.poetry"]) {
+    for (const pkg of ["pkgs.python312Packages.fastapi", "pkgs.python312Packages.uvicorn", "pkgs.poetry"]) {
       expect(devenvNix).toContain(pkg);
     }
     expect(devenvNix).toContain('FRAMEWORK = "fastapi"');

@@ -102,7 +102,8 @@ or fails with a clear error; the limits below are what still depends on the host
   `devenv.nix`. devenv 2.x refuses to run without `devenv.nix`, and only
   `packages` from `devenv.yaml` is applied: `languages`, `env` and `services`
   are Nix options, so the generator emits language enables
-  (`languages.python.enable`), packages (`pkgs.python312Packages.poetry`),
+  (`languages.python.enable`), packages (`pkgs.poetry`; `python312Packages.poetry`
+  no longer exists in nixpkgs),
   services (`services.postgres.enable`) and environment variables there.
   Verified against devenv 2.4 (`devenv shell`, `devenv eval`).
 - `nix.devenv.export` no longer calls the non-existent `devenv export`
