@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import YAML from "yaml";
 
 export const skillId = "nix-super-skill";
@@ -10,18 +12,21 @@ export const SKILL_MARKDOWN_MAX_BYTES = 2500;
 /** The tool-first rule replaces the old CLI-first sentence; this phrase must never come back. */
 export const FORBIDDEN_SKILL_PHRASE = "Prefer the `nix` CLI";
 
-/** Hosts rename the same MCP tool; the table documents each verified naming scheme. */
-export const HOST_NAME_TABLE_ROWS = [
-  "nix.eval",
-  "nix-super-skill_nix_eval",
-  'tools["nix-super-skill"].nix_eval',
-  "mcp__nix-super-skill__nix_eval",
+/**
+ * One row per host in the SKILL.md naming table. Verified hosts were checked
+ * against the real host; unverified rows must say "expected" instead.
+ */
+export const HOST_NAME_EXPECTATIONS = [
+  { host: "codex", label: "Codex / generic MCP", verified: true },
+  { host: "opencode", label: "OpenCode (direct)", verified: true },
+  { host: "opencode-codemode", label: "OpenCode Code Mode", verified: true },
+  { host: "claude-code", label: "Claude Code", verified: false },
 ];
 
 /**
  * Tool inventory mirrored from the Tool name fields in src/skills/<area>/tools/*.ts.
- * skill-manifest-policy.test.mjs derives the live list from those sources and
- * fails when this snapshot drifts, so a renamed tool cannot leave SKILL.md stale.
+ * liveToolInventory() derives the same list from the sources, so a renamed tool
+ * cannot leave SKILL.md or this snapshot stale.
  */
 export const TOOL_INVENTORY = [
   "nix.build",
@@ -69,6 +74,25 @@ export function parseSkillFrontmatter(markdown) {
   }
 }
 
+/** Canonical tool names declared by the Tool definitions under src/skills. */
+export function liveToolInventory(root = "src/skills") {
+  const names = new Set();
+  for (const area of readdirSync(root)) {
+    const toolsDir = join(root, area, "tools");
+    let files;
+    try {
+      files = readdirSync(toolsDir);
+    } catch {
+      continue;
+    }
+    for (const file of files.filter((name) => name.endsWith(".ts") && name !== "index.ts")) {
+      const source = readFileSync(join(toolsDir, file), "utf8");
+      for (const match of source.matchAll(/name: "(nix\.[a-z0-9.]+)"/g)) names.add(match[1]);
+    }
+  }
+  return [...names].sort();
+}
+
 /** Tool names a host may show for one canonical tool, given its server namespace. */
 export function hostToolName(canonicalName, host) {
   const flat = canonicalName.replaceAll(".", "_");
@@ -86,15 +110,55 @@ export function hostToolName(canonicalName, host) {
   }
 }
 
-/** Every nix_* identifier quoted in the markdown, e.g. nix-super-skill_nix_eval or nix_develop. */
+/**
+ * Rows of the host naming table as trimmed cells. Only rows between a markdown
+ * table header whose first cell is "Host" and the next non-table line count;
+ * prose that merely mentions a host or tool name is ignored.
+ */
+export function parseHostNameTable(markdown) {
+  const lines = String(markdown).split(/\r?\n/);
+  const headerIndex = lines.findIndex((line) => /^\|\s*Host\s*\|/i.test(line.trim()));
+  if (headerIndex < 0) return [];
+  const rows = [];
+  for (const line of lines.slice(headerIndex + 1)) {
+    if (!line.trim().startsWith("|")) break;
+    const cells = line
+      .trim()
+      .replace(/^\|/, "")
+      .replace(/\|$/, "")
+      .split("|")
+      .map((cell) => cell.trim());
+    if (cells.every((cell) => /^:?-+:?$/.test(cell))) continue;
+    rows.push(cells);
+  }
+  return rows;
+}
+
+/** Underscore tool identifiers quoted in the markdown, e.g. nix-super-skill_nix_eval. */
 export function nixToolExamples(markdown) {
   return [...new Set(markdown.match(/nix_[a-z0-9_]+/g) ?? [])];
+}
+
+/** Dotted canonical tool names, e.g. nix.eval, or wildcards like nix.devenv.*. */
+export function dottedToolExamples(markdown) {
+  return [...new Set(markdown.match(/\bnix\.[a-z0-9*]+(?:\.[a-z0-9*]+)*/g) ?? [])];
 }
 
 /** Maps a host-prefixed example back to the canonical tool name, or undefined when it names no tool. */
 export function canonicalToolForExample(example, inventory = TOOL_INVENTORY) {
   const flat = example.replace(/^nix-super-skill_/, "").replace(/^mcp__nix-super-skill__/, "");
   return inventory.find((name) => name.replaceAll(".", "_") === flat);
+}
+
+/** Whether a dotted name (with `*` wildcards) names at least one inventory tool. */
+export function dottedNameInInventory(name, inventory = TOOL_INVENTORY) {
+  const pattern = new RegExp(
+    `^${name
+      .split(".")
+      .map((segment) => (segment === "*" ? ".*" : segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
+      .join("\\.")}$`
+  );
+  return inventory.some((tool) => pattern.test(tool));
 }
 
 export function validateSkillMarkdown(markdown, { inventory = TOOL_INVENTORY } = {}) {
@@ -108,8 +172,27 @@ export function validateSkillMarkdown(markdown, { inventory = TOOL_INVENTORY } =
   if (markdown.includes(FORBIDDEN_SKILL_PHRASE)) {
     errors.push(`${skillMarkdownPath} must not tell agents to ${FORBIDDEN_SKILL_PHRASE} - Nix tools come first`);
   }
-  for (const row of HOST_NAME_TABLE_ROWS) {
-    if (!markdown.includes(row)) errors.push(`${skillMarkdownPath} host naming table must include ${row}`);
+
+  const tableRows = parseHostNameTable(markdown);
+  for (const { host, label, verified } of HOST_NAME_EXPECTATIONS) {
+    const row = tableRows.find((cells) => cells[0]?.includes(label));
+    if (!row) {
+      errors.push(`${skillMarkdownPath} host naming table is missing the ${label} row`);
+      continue;
+    }
+    const toolName = hostToolName("nix.eval", host);
+    if (!row.slice(1).some((cell) => cell.includes(toolName))) {
+      errors.push(`${skillMarkdownPath} host naming table row ${label} must name ${toolName}`);
+    }
+    if (!verified && !/expected/i.test(row.join(" | "))) {
+      errors.push(`${skillMarkdownPath} host naming table row ${label} is unverified and must say expected`);
+    }
+  }
+
+  for (const name of dottedToolExamples(markdown)) {
+    if (!dottedNameInInventory(name, inventory)) {
+      errors.push(`${skillMarkdownPath} references ${name}, which is not in the tool inventory`);
+    }
   }
   for (const example of nixToolExamples(markdown)) {
     if (!canonicalToolForExample(example, inventory)) {
@@ -151,7 +234,7 @@ export function validateSkillManifest({ skillManifest, packageManifest, usageExi
         errors.push(`${skillMarkdownPath} frontmatter description must be non-empty`);
       }
     }
-    errors.push(...validateSkillMarkdown(skillMarkdown, toolInventory ? { inventory: toolInventory } : {}));
+    errors.push(...validateSkillMarkdown(skillMarkdown, { inventory: toolInventory }));
   }
 
   return errors;
