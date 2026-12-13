@@ -30,14 +30,14 @@ describe("nix-nixos tools with real fake executables", () => {
     vi.stubEnv("PATH", `${dir}:${process.env["PATH"] ?? ""}`);
   }
 
-  it("returns the raw error message when nixos-option is not on PATH", async () => {
+  it("returns an actionable error when neither nixos-option nor nix is on PATH", async () => {
     vi.stubEnv("PATH", "/nonexistent-bin");
     const result = await createNixosOptionTool().execute({ pattern: "services.nginx.enable" });
 
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toContain("nixos-option");
-      expect(result.metadata).toEqual({ pattern: "services.nginx.enable" });
+      expect(result.error).toContain("nixos-option is not installed");
+      expect(result.metadata).toMatchObject({ backend: "nixpkgs-eval", degraded: true, pattern: "services.nginx.enable" });
     }
   });
 

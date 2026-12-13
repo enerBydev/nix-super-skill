@@ -12,6 +12,7 @@ import { createNixBuildTool } from "../../src/skills/nix-core/tools/nix-build.js
 import { createNixEvalTool } from "../../src/skills/nix-core/tools/nix-eval.js";
 import { createNixOptionTool } from "../../src/skills/nix-core/tools/nix-option.js";
 import { createNixSearchTool } from "../../src/skills/nix-core/tools/nix-search.js";
+import { createNixosOptionTool } from "../../src/skills/nix-nixos/tools/nixos-option.js";
 
 // Executes the real tool/executor path against shell-script stand-ins on PATH:
 // no network, no nix daemon, no module mocks.
@@ -68,14 +69,31 @@ describe("tool contracts against fake executables", () => {
     if (!result.success) expect(result.error).toContain("selective display flags are not supported");
   });
 
-  it("nix.option explains how to install a missing nixos-option", async () => {
-    await fakeBinDir();
+  it("nix.option explains how to install a missing nixos-option when the fallback cannot run either", async () => {
+    // Only the empty fake bin directory is on PATH: no nixos-option and no nix.
+    vi.stubEnv("PATH", await fakeBinDir());
     const result = await createNixOptionTool(executor()).execute({ pattern: "services.nginx.enable" });
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toContain("nixos-option");
-      expect(result.error).toContain("nix profile install nixpkgs#nixos-option");
+      expect(result.error).toContain("nixos-option is not installed");
+      expect(result.error).toContain("Nix");
+      expect(result.metadata).toMatchObject({ backend: "nixpkgs-eval", degraded: true });
     }
+  });
+
+  it("nix.option falls back to nix eval when nixos-option is missing", async () => {
+    await installBinary("nix", 'printf \'{"pattern":"services.nginx.enable","value":"false"}\'');
+    const result = await createNixOptionTool(executor()).execute({ pattern: "services.nginx.enable" });
+    expect(result.success, result.success ? undefined : result.error).toBe(true);
+    if (result.success) expect(result.data).toMatchObject({ pattern: "services.nginx.enable" });
+    expect(result.metadata).toMatchObject({ backend: "nixpkgs-eval", degraded: true });
+  });
+
+  it("nix.nixos.option uses the same fallback as nix.option", async () => {
+    await installBinary("nix", 'printf \'{"pattern":"services.nginx.enable"}\'');
+    const result = await createNixosOptionTool().execute({ pattern: "services.nginx.enable" });
+    expect(result.success, result.success ? undefined : result.error).toBe(true);
+    expect(result.metadata).toMatchObject({ backend: "nixpkgs-eval", degraded: true });
   });
 
   it("nix.search rejects options/modules at the schema and executor levels", async () => {
