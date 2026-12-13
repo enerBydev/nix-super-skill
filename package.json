@@ -30,6 +30,7 @@
     "dist",
     ".opencode/skill/nix-super-skill/skill.yaml",
     ".opencode/skill/nix-super-skill/USAGE.md",
+    ".opencode/skills/nix-super-skill/SKILL.md",
     "README.md",
     "LICENSE"
   ],

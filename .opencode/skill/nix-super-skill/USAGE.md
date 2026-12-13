@@ -5,13 +5,14 @@ This manifest is an inventory, not an argument schema. Use MCP `tools/list` for 
 ## Safety
 
 - Start read-only: `nix.eval`, `nix.search`, `nix.option`, `nix.flake.show`, `nix.flake.check`, `nix.pipeline.list`.
-- Every tool has an explicit classification (`read-only`, `mutating`, `high-risk`) exposed as MCP annotations (`readOnlyHint`, `destructiveHint`) and enforced by REST access modes. `destructiveHint` is only false for read-only tools. Mutating operations (`nix.nixos.*`, `nix.hm.switch`, `nix.devenv.up`, `nix.build`, `nix.run`) require explicit user intent and a concrete target configuration. Never run them speculatively or against an unspecified host.
+- Every tool has an explicit classification (`read-only`, `mutating`, `high-risk`) exposed as MCP annotations (`readOnlyHint`, `destructiveHint`) and enforced by REST access modes. `destructiveHint` is only false for read-only tools. Mutating operations (`nix.nixos.*`, `nix.hm.switch`, `nix.devenv.up`, `nix.build`, `nix.run`, `nix.develop`) require explicit user intent and a concrete target configuration. Never run them speculatively or against an unspecified host.
 - `nix.pipeline.run` is itself `high-risk`: it runs whatever tools the pipeline names, so its own classification cannot be finer than its worst step. Over REST it is admin-only, and access is enforced per tool call, not per pipeline step. Use `dryRun: true` to inspect a pipeline before running it.
 - `nix.nixos.rebuild` requires an explicit `flake` or `config` target for `switch`, `boot` and `test`; implicit activation is rejected. `nix.hm.switch` likewise requires `flake` or `config`.
-- `nix.option` and `nix.nixos.option` require the standalone `nixos-option` executable. The selective display flags (`showType`, `showDescription`, `showDefault`, `showExample`) default to `false`; setting any to `true` is rejected because `nixos-option` always prints full details.
+- `nix.option` and `nix.nixos.option` prefer the standalone `nixos-option` executable and fall back to a local nixpkgs evaluation when it is not installed. Read `metadata.backend` (`nixos-option` or `nixpkgs-eval`) and `metadata.degraded`: fallback data comes from an empty NixOS configuration, so it may differ from a host-specific configuration. The selective display flags (`showType`, `showDescription`, `showDefault`, `showExample`) default to `false`; setting any to `true` is rejected because `nixos-option` always prints full details.
 - Generated projects and files are written under the requested `projectDir`/`outputDir`. Module and file names are validated so the resolved path stays inside that directory. Read the artifact back and validate it instead of trusting the tool's success flag.
+- `new-project` resolves its target directory once and uses that same path in every step (the `projectDir` output is the actual directory). Pass an absolute `projectDir` for an explicit target; a bare `projectName` is created in a fresh directory under the OS temp directory, never in `$HOME`. An absolute `projectName` is rejected unless `allowAbsoluteProjectName: true` is set (legacy behavior), `projectDir` must be absolute, and any `..` path segment is rejected.
 - Pipeline parameters that land in Nix source are encoded as Nix values (`{{#nix name}}`), never pasted raw; values are escaped as string literals and arrays/objects are encoded structurally. Filesystem paths use `{{#nix-path name}}`, which emits a Nix path (absolute paths stay absolute, relative paths stay relative to the working directory) so `import` accepts them. `nix.eval`'s `file` parameter is an argv path, not Nix source, so it accepts plain `{{path}}`. A pipeline that interpolates a raw parameter into a `nix.eval` expression is rejected at load time.
-- `nix.knowledge.graph` uses the embedded SQLite graph backend with bounded traversal. Knowledge queries use reciprocal rank fusion when graph candidates contribute; otherwise they report `mode: "vector"` with a `degradedReason`. Do not present vector-only results as hybrid.
+- `nix.knowledge.graph` uses the embedded SQLite graph backend with bounded traversal. Knowledge queries use reciprocal rank fusion when graph candidates contribute; otherwise they report `mode: "vector"` with a `degradedReason`. Do not present vector-only results as hybrid. The first `nix.knowledge.query` bootstraps the packaged knowledge index (idempotent, bounded, locked); when the embedding model is unavailable it returns `mode: "lexical"` with `degradedReason: "embedding_unavailable"` instead of failing.
 - `nix.knowledge.example` returns only mined code examples with an explicit `EXAMPLE_OF` edge to the requested package. An empty result means no example declared that package; do not substitute an unrelated example or claim a link that metadata does not contain.
 
 ## Pipelines
@@ -36,7 +37,7 @@ A **dry run** is a plan, not an execution: the top-level result and every step c
 
 | Pipeline | Required parameters | Optional parameters |
 |----------|---------------------|---------------------|
-| `new-project` | `language` (`rust`, `python`, `nodejs`, `go`, `haskell`), `projectName` | `framework`, `template`, `useNixosModule` |
+| `new-project` | `language` (`rust`, `python`, `nodejs`, `go`, `haskell`), `projectName` | `projectDir`, `allowAbsoluteProjectName` (default `false`), `framework`, `template`, `useNixosModule` |
 | `migrate-shell` | `shellPath`, `targetDir` | `template` |
 | `debug-build` | `buildPath`, `errorLog` | — |
 | `optimize-closure` | `flakePath` | `targetSize` |
@@ -66,6 +67,7 @@ Parameter validation reports **all** errors in one response, for example `Missin
 
 ## Knowledge updating and mining
 
+- The packaged knowledge index bootstraps on first query. Rebuild it explicitly with `nix-super-skill knowledge` (`--status` to inspect, `--force` to rebuild); no network is required beyond fetching the embedding model once.
 - Mining is not an MCP tool. It runs through the `nix-super-skill update` CLI (opt-in `updater.mining` configuration) or the repository's GitHub Actions workflow.
 - The scheduled workflow's `mine-sources` job runs bounded GitHub mining when `MINING_GITHUB_REPOSITORIES` is configured and bounded nixpkgs mining when `MINING_NIXPKGS_ENABLED` is `true`; it fails fast if neither is configured. It publishes no package or index but retains a two-day `mining-cache` artifact (documents and source-sync state only, never the token), and fails on empty or partial evidence.
 - The same job also mines bounded nixpkgs package metadata when `MINING_NIXPKGS_ENABLED` is `true`: it installs upstream Nix, resolves the channel branch to an immutable commit, searches `github:NixOS/nixpkgs/<revision>` with a bounded query/limit/timeout, and records the revision in document provenance.

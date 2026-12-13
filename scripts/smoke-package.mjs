@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import YAML from "yaml";
 
 const root = resolve(import.meta.dirname, "..");
 const tempDir = await mkdtemp(join(tmpdir(), "nix-super-skill-package-"));
@@ -21,6 +22,10 @@ try {
     "dist/skills/nix-flakes/templates/rust-app/flake.nix",
   ]) {
     if (!packedPaths.includes(required)) throw new Error(`Missing packed file: ${required}`);
+  }
+  // The packaged knowledge bootstrap indexes these documents on first use.
+  if (!packedPaths.some((path) => path.startsWith("dist/knowledge/"))) {
+    throw new Error("Missing packed knowledge documents (dist/knowledge/)");
   }
   // scripts/ holds development-only checks (host matrix, repository policies);
   // every script lives under dist/ when the runtime needs it, so a shipped
@@ -79,6 +84,15 @@ try {
   for (const match of skillManifest.matchAll(/"(dist\/[^"#]+)#/g)) {
     await readFile(join(installedRoot, match[1]));
   }
+
+  // OpenCode V2 only discovers skills from skills/<id>/SKILL.md, so the
+  // installed package must ship that file with its frontmatter intact.
+  const skillMarkdown = await readFile(join(installedRoot, ".opencode", "skills", "nix-super-skill", "SKILL.md"), "utf8");
+  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(skillMarkdown);
+  if (!frontmatter) throw new Error("Packaged SKILL.md is missing YAML frontmatter");
+  const metadata = YAML.parse(frontmatter[1]);
+  if (metadata?.name !== "nix-super-skill") throw new Error("Packaged SKILL.md frontmatter name is invalid");
+  if (!String(metadata?.description ?? "").trim()) throw new Error("Packaged SKILL.md frontmatter description is empty");
 
   const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
   if (manifest.bin["nix-super-skill"] !== "./dist/cli.js") throw new Error("CLI bin mapping is invalid");

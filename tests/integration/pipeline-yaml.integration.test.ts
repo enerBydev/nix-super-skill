@@ -29,7 +29,7 @@ function mockTools(): Tool[] {
 }
 
 const validParams: Record<string, Record<string, unknown>> = {
-  "new-project": { language: "rust", projectName: "demo", useNixosModule: false },
+  "new-project": { language: "rust", projectName: "demo", projectDir: "/tmp/opencode/yaml-demo", useNixosModule: false },
   "migrate-shell": { shellPath: "/tmp/shell.nix", targetDir: "/tmp/demo" },
   "debug-build": { buildPath: "/tmp/demo", errorLog: "example error" },
   "optimize-closure": { flakePath: "/tmp/demo" },
@@ -80,7 +80,7 @@ describe("YAML pipeline loading", () => {
 
     const newProject = await engine.run({
       pipeline: "new-project",
-      params: { language: "rust", projectName: "demo" },
+      params: { language: "rust", projectName: "demo", projectDir: "/tmp/opencode/yaml-demo" },
       dryRun: true,
     });
     expect(newProject.success).toBe(true);

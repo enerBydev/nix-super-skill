@@ -1,6 +1,6 @@
 name: "new-project"
 description: "Create new project with flake + devenv from scratch"
-version: "1.0.0"
+version: "1.1.0"
 
 params:
   - name: "language"
@@ -15,7 +15,15 @@ params:
   - name: "projectName"
     type: "string"
     required: true
-    description: "Project name"
+    description: "Project name; a bare name is created in a fresh temp directory, never in $HOME"
+  - name: "projectDir"
+    type: "string"
+    required: false
+    description: "Explicit absolute target directory (resolved once and used by every step)"
+  - name: "allowAbsoluteProjectName"
+    type: "boolean"
+    default: false
+    description: "Treat an absolute projectName as the target directory (legacy behavior; prefer projectDir)"
   - name: "template"
     type: "string"
     required: false
@@ -30,13 +38,13 @@ steps:
     tool: "nix.flake.init"
     params:
       template: "{{#if template}}{{template}}{{else}}{{#template language}}{{/if}}"
-      targetDir: "{{projectName}}"
+      targetDir: "{{projectDir}}"
     description: "Initialize flake from template"
 
   - id: "generate_devenv"
     tool: "nix.devenv.generate"
     params:
-      projectDir: "{{projectName}}"
+      projectDir: "{{projectDir}}"
       language: "{{language}}"
       framework: "{{framework}}"
       services: "{{#if useNixosModule}}[\"postgresql\", \"redis\"]{{else}}[]{{/if}}"
@@ -45,16 +53,16 @@ steps:
   - id: "validate"
     tool: "nix.devenv.validate"
     params:
-      projectDir: "{{projectName}}"
+      projectDir: "{{projectDir}}"
     description: "Validate devenv configuration"
 
   - id: "first_build"
     tool: "nix.build"
     params:
-      path: "{{projectName}}"
+      path: "{{projectDir}}"
     description: "Build project to verify it compiles"
 
 outputs:
   projectDir: "init_flake.targetDir"
-  flakePath: "init_flake.targetDir/flake.nix"
-  devenvPath: "generate_devenv.projectDir/devenv.yaml"
+  flakePath: "init_flake.flakePath"
+  devenvPath: "generate_devenv.path"

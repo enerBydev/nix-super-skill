@@ -51,7 +51,7 @@ export const SERVER_NOT_INITIALIZED = -32002;
 
 export const MCP_SERVER_INSTRUCTIONS =
   "Nix Super Skill exposes Nix tooling as MCP tools named nix.<area>.<action>, for example " +
-  "nix.eval, nix.build, nix.flake.show, nix.devenv.up and nix.knowledge.query. " +
+  "nix.eval, nix.build, nix.develop, nix.flake.show, nix.devenv.up and nix.knowledge.query. " +
   "Use nix.search to find packages, nix.option for NixOS options, and nix.knowledge.query for Nix concepts. " +
   "Tool arguments are validated against each tool's inputSchema; invalid arguments return JSON-RPC " +
   "-32602 with structured issue details. Send initialize once per connection, then " +

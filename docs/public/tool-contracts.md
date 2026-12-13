@@ -38,8 +38,18 @@ or fails with a clear error; the limits below are what still depends on the host
   type, description, default and example together and has no flags to hide
   them.
 - `nixos-option` is a separate binary (`nixpkgs#nixos-option`) that is not part
-  of Nix. Without it on `PATH` the tool fails with
-  `Nix binary not found: nixos-option; install it with: nix profile install nixpkgs#nixos-option`.
+  of Nix. When it is not on `PATH`, `nix.option` and `nix.nixos.option` fall
+  back to evaluating nixpkgs locally with `nix eval` (an empty NixOS
+  configuration, `--impure`, 5 minute timeout, nothing installed) and return
+  structured data with `metadata.backend: "nixpkgs-eval"` and
+  `degraded: true`. The fallback uses `nix.nixpkgsPath` when configured and the
+  `nixpkgs` flake otherwise. When neither nixos-option nor the fallback can
+  run (no `nix`, no nixpkgs, no network), the tool returns an actionable error
+  including the `nix profile install nixpkgs#nixos-option` hint - never a
+  fabricated answer.
+- Fallback data describes an empty configuration, not the host's
+  `/etc/nixos` configuration, so values that depend on user modules can differ.
+  `metadata.backend` distinguishes the two sources.
 - `exact` is accepted for schema compatibility but has no effect: the
   executable resolves one exact option path, so wildcard patterns are not
   supported.
@@ -63,13 +73,37 @@ or fails with a clear error; the limits below are what still depends on the host
 - Local paths (`.`, `/`, or an existing path) are resolved to `path:` URLs;
   `outputs` use flake installable syntax (`installable^output`).
 
+## `nix.develop`
+
+- Runs `nix develop <flake> --command <argv...>` as an argv array; the
+  command tokens are never shell-interpolated (`$(...)` is passed literally).
+  There is no TTY, no interactive input, and stdin is closed.
+- `command` is required and must contain at least one non-empty token;
+  `flake` is trimmed and must be non-empty; `timeoutMs` is an integer between
+  1000 and 3600000 (default 600000). `--system` is passed only when
+  `system` is provided.
+- A local flake reference that resolves to a directory (`.`, `/tmp/proj`,
+  `./proj#devShell`) runs with that directory as the working directory, and
+  nix receives the same resolved absolute path (never the original relative
+  string, which nix would resolve a second time against the new cwd);
+  remote references (`github:user/repo`) and registry names (`nixpkgs`)
+  inherit the server working directory.
+- The result is structured: `{ exitCode, stdout, stderr, signal?, timedOut,
+  durationMs }`. A non-zero exit code is data, not a tool error. On timeout
+  the process group is killed and the tool returns `timedOut: true` with
+  `exitCode: null` and the partial output.
+- Classified `high-risk` (like `nix.run`): it runs arbitrary commands in the
+  devShell environment, so it needs explicit user intent and an admin REST
+  access level.
+
 ## devenv tools
 
 - `nix.devenv.generate` writes `devenv.yaml` (`version: 1` only) and a matching
   `devenv.nix`. devenv 2.x refuses to run without `devenv.nix`, and only
   `packages` from `devenv.yaml` is applied: `languages`, `env` and `services`
   are Nix options, so the generator emits language enables
-  (`languages.python.enable`), packages (`pkgs.python312Packages.poetry`),
+  (`languages.python.enable`), packages (`pkgs.poetry`; `python312Packages.poetry`
+  no longer exists in nixpkgs),
   services (`services.postgres.enable`) and environment variables there.
   Verified against devenv 2.4 (`devenv shell`, `devenv eval`).
 - `nix.devenv.export` no longer calls the non-existent `devenv export`

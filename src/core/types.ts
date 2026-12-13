@@ -30,6 +30,13 @@ export interface NixBuildOptions {
   printOutPaths?: boolean;
 }
 
+export interface NixDevelopOptions {
+  flake: string;
+  command: string[];
+  system?: string;
+  timeoutMs?: number;
+}
+
 export interface NixSearchOptions {
   query: string;
   type?: "packages" | "options" | "modules";
@@ -112,8 +119,20 @@ export interface KnowledgeResult {
   results: KnowledgeItem[];
   query: string;
   tookMs: number;
-  mode?: "vector" | "hybrid";
+  /**
+   * How the results were ranked: "hybrid" when graph expansion contributed,
+   * "vector" for embedding similarity only, "lexical" when the embedding model
+   * was unavailable and keyword search was used instead (never reported as
+   * hybrid).
+   */
+  mode?: "vector" | "hybrid" | "lexical";
+  /**
+   * Why the result is weaker than a full hybrid query: "embedding_unavailable"
+   * (lexical fallback), "graph_unavailable", or "no_graph_matches".
+   */
   degradedReason?: string;
+  /** The underlying error message for degradedReason "embedding_unavailable". */
+  degradedDetail?: string;
 }
 
 export interface KnowledgeItem {

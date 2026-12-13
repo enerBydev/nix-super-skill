@@ -1,8 +1,10 @@
 // YAML Pipeline Engine
 
+import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { Tool, ToolResult, PipelineRunOptions, PipelineResult, PipelineStepResult, successResult, errorResult } from "./types.js";
@@ -11,6 +13,82 @@ import { nixStringLiteral, nixValue } from "./nix-literal.js";
 import { withSpan } from "./tracing.js";
 
 const DEFAULT_PIPELINES_DIR = fileURLToPath(new URL("../pipelines/", import.meta.url));
+
+// Resolves the target directory of a generated project exactly once, so every
+// step of a pipeline writes to the same place.
+//
+// projectName used to be passed to the steps verbatim: a bare name became a
+// relative path under the process working directory (often $HOME), and an
+// absolute path silently escaped whatever root the caller intended. The rules
+// now are:
+// - projectDir (absolute path) is the explicit target and always wins.
+// - projectName as an absolute path is the target only when allowAbsoluteName
+//   is set; otherwise it is rejected instead of being used as a directory.
+// - a bare projectName is a name, never a path: it is created under a fresh
+//   directory in the OS temp directory, and the caller gets that directory back.
+// - relative paths containing ".." are rejected.
+// A bare projectName always lands in a fresh temp directory instead of $HOME,
+// so a pipeline can never write into the home directory by default.
+export interface ProjectTargetResult {
+  projectDir: string;
+  /** True when a temp directory was created because only a bare name was given. */
+  temporary: boolean;
+}
+
+export type ProjectTarget = ProjectTargetResult | { error: string };
+
+const BARE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+export function isBareProjectName(name: string): boolean {
+  return BARE_NAME.test(name) && name !== "." && name !== "..";
+}
+
+function hasParentSegment(value: string): boolean {
+  return value.split(/[\\/]/).includes("..");
+}
+
+export function resolveProjectTarget(
+  name: string,
+  projectDir?: string,
+  options: { allowAbsoluteName?: boolean } = {}
+): ProjectTarget {
+  if (projectDir !== undefined && projectDir !== "") {
+    if (hasParentSegment(projectDir)) {
+      return { error: `projectDir must not contain "..": ${projectDir}` };
+    }
+    if (!isAbsolute(projectDir)) {
+      return { error: `projectDir must be an absolute path: ${projectDir}` };
+    }
+    return { projectDir: resolve(projectDir), temporary: false };
+  }
+
+  if (isAbsolute(name)) {
+    if (hasParentSegment(name)) {
+      return { error: `projectName must not contain "..": ${name}` };
+    }
+    if (!options.allowAbsoluteName) {
+      return {
+        error: `projectName must be a bare name, not an absolute path: ${name}; pass projectDir for an explicit target`,
+      };
+    }
+    return { projectDir: resolve(name), temporary: false };
+  }
+
+  if (hasParentSegment(name)) {
+    return { error: `projectName must not contain "..": ${name}` };
+  }
+  if (!isBareProjectName(name)) {
+    return {
+      error: `projectName must be a bare name (letters, digits, ".", "_", "-") without a path separator: ${name}; pass projectDir for an explicit target`,
+    };
+  }
+
+  // The parent stays short: a valid project name can be ~200 characters, and
+  // repeating it in the parent component would exceed the 255-byte filename
+  // limit. The final component is still the project name.
+  return { projectDir: join(tmpdir(), `nix-project-${randomUUID()}`, name), temporary: true };
+}
+
 const PROJECT_TEMPLATES: Record<string, string> = {
   rust: "rust-app",
   python: "python-pkg",
@@ -302,11 +380,13 @@ export class PipelineEngine {
     this.pipelines.set("new-project", {
       name: "new-project",
       description: "Create new project with flake + devenv from scratch",
-      version: "1.0.0",
+      version: "1.1.0",
       params: {
         language: { type: "string", required: true, enum: Object.keys(PROJECT_TEMPLATES) },
         framework: { type: "string", required: false },
         projectName: { type: "string", required: true },
+        projectDir: { type: "string", required: false },
+        allowAbsoluteProjectName: { type: "boolean", default: false },
         template: { type: "string", required: false },
         useNixosModule: { type: "boolean", default: false },
       },
@@ -316,14 +396,14 @@ export class PipelineEngine {
           tool: "nix.flake.init",
           params: {
             template: "{{#if template}}{{template}}{{else}}{{#template language}}{{/if}}",
-            targetDir: "{{projectName}}",
+            targetDir: "{{projectDir}}",
           },
         },
         {
           id: "generate_devenv",
           tool: "nix.devenv.generate",
           params: {
-            projectDir: "{{projectName}}",
+            projectDir: "{{projectDir}}",
             language: "{{language}}",
             framework: "{{framework}}",
             services: "{{#if useNixosModule}}[\"postgresql\", \"redis\"]{{else}}[]{{/if}}",
@@ -333,21 +413,21 @@ export class PipelineEngine {
           id: "validate",
           tool: "nix.devenv.validate",
           params: {
-            projectDir: "{{projectName}}",
+            projectDir: "{{projectDir}}",
           },
         },
         {
           id: "first_build",
           tool: "nix.build",
           params: {
-            path: "{{projectName}}",
+            path: "{{projectDir}}",
           },
         },
       ],
       outputs: {
         projectDir: "init_flake.targetDir",
-        flakePath: "init_flake.targetDir/flake.nix",
-        devenvPath: "generate_devenv.projectDir/devenv.yaml",
+        flakePath: "init_flake.flakePath",
+        devenvPath: "generate_devenv.path",
       },
     });
 
@@ -434,6 +514,22 @@ export class PipelineEngine {
       const resolved = this.resolveParams(pipeline, options.params);
       if ("error" in resolved) return errorResult(resolved.error);
       const pipelineParams = resolved.params;
+
+      // Resolve the project target once (see resolveProjectTarget) and expose
+      // it to steps as {{projectDir}}. Every step writes below this directory.
+      // Scoped to new-project: a custom pipeline that merely declares a
+      // projectDir param (for example to validate an existing directory) keeps
+      // receiving the caller's value unchanged. Pipelines that use projectName
+      // as a plain label (ci-pipeline) are untouched too.
+      if (pipeline.name === "new-project" && Object.hasOwn(pipeline.params, "projectDir")) {
+        const target = resolveProjectTarget(
+          String(pipelineParams["projectName"] ?? ""),
+          pipelineParams["projectDir"] === undefined ? undefined : String(pipelineParams["projectDir"]),
+          { allowAbsoluteName: pipelineParams["allowAbsoluteProjectName"] === true }
+        );
+        if ("error" in target) return errorResult(target.error);
+        pipelineParams["projectDir"] = target.projectDir;
+      }
 
       if (options.dryRun) {
         const plannedSteps = pipeline.steps.map((step) => {
