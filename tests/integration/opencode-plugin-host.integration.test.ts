@@ -30,11 +30,17 @@ afterEach(async () => {
   await rm(tempDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
+// XDG_CONFIG_HOME deliberately differs from HOME/.config: OpenCode reads its
+// global config from the XDG directory, so the installer must write there.
+function xdgConfig(): string {
+  return join(tempDir, "xdg-config");
+}
+
 function hostEnv(): NodeJS.ProcessEnv {
   return {
     ...process.env,
     HOME: home,
-    XDG_CONFIG_HOME: join(home, ".config"),
+    XDG_CONFIG_HOME: xdgConfig(),
     XDG_DATA_HOME: join(home, ".local", "share"),
     XDG_CACHE_HOME: join(home, ".cache"),
     XDG_STATE_HOME: join(home, ".local", "state"),
@@ -48,6 +54,18 @@ interface RunningServer {
   output: string;
 }
 
+/**
+ * Stop the server and wait until the process has actually exited. "close"
+ * (not "exit") is used because it is also emitted when the spawn failed.
+ */
+async function stopServer(child: ChildProcess): Promise<void> {
+  // No pid means the spawn itself failed: there is no process to wait for.
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  const closed = new Promise<void>((resolveClose) => child.once("close", () => resolveClose()));
+  child.kill();
+  await closed;
+}
+
 async function startServer(): Promise<RunningServer> {
   const child = spawn("opencode", ["serve", "--port", "0", "--hostname", "127.0.0.1"], {
     cwd: project,
@@ -55,25 +73,51 @@ async function startServer(): Promise<RunningServer> {
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
-  const url = await new Promise<string>((resolveUrl, rejectUrl) => {
-    const timer = setTimeout(() => rejectUrl(new Error("opencode serve did not start: " + output)), 60_000);
-    const onData = (chunk: Buffer): void => {
-      output += chunk.toString();
-      const match = /http:\/\/[0-9.]+:[0-9]+/.exec(output);
-      if (match && /server password/.test(output)) {
+  // Parse complete lines only: a chunk can split the startup lines anywhere,
+  // and a truncated password must never be accepted.
+  let pending = "";
+  let url: string | undefined;
+  let password: string | undefined;
+  try {
+    await new Promise<void>((resolveReady, rejectReady) => {
+      const timer = setTimeout(() => {
+        void stopServer(child).then(() =>
+          rejectReady(new Error("opencode serve did not start: " + output))
+        );
+      }, 60_000);
+      const settle = (): void => {
+        if (url === undefined || password === undefined) return;
         clearTimeout(timer);
-        resolveUrl(match[0]);
-      }
-    };
-    child.stdout?.on("data", onData);
-    child.stderr?.on("data", onData);
-    child.once("exit", (code) => {
-      clearTimeout(timer);
-      rejectUrl(new Error("opencode serve exited with " + code + ": " + output));
+        resolveReady();
+      };
+      const onData = (chunk: Buffer): void => {
+        const text = chunk.toString();
+        output += text;
+        pending += text;
+        const lines = pending.split("\n");
+        pending = lines.pop() ?? "";
+        for (const line of lines) {
+          url ??= /http:\/\/[0-9.]+:[0-9]+/.exec(line)?.[0];
+          password ??= /server password (\S+)\s*$/.exec(line)?.[1];
+        }
+        settle();
+      };
+      child.stdout?.on("data", onData);
+      child.stderr?.on("data", onData);
+      child.once("error", (error) => {
+        clearTimeout(timer);
+        rejectReady(error);
+      });
+      child.once("exit", (code) => {
+        clearTimeout(timer);
+        rejectReady(new Error("opencode serve exited with " + code + ": " + output));
+      });
     });
-  });
-  const password = /server password (\S+)/.exec(output)![1]!;
-  return { url, password, child, output };
+  } catch (error) {
+    await stopServer(child);
+    throw error;
+  }
+  return { url: url!, password: password!, child, output };
 }
 
 async function api(server: RunningServer, method: string, path: string, body?: unknown): Promise<any> {
@@ -96,8 +140,9 @@ describe("installed OpenCode activation plugin", () => {
       expect(existsSync(cli)).toBe(true);
       execFileSync(process.execPath, [cli, "install"], { cwd: project, env: hostEnv(), encoding: "utf8" });
 
-      const pluginDir = join(home, ".config", "opencode", "plugins", "nix-super-skill");
+      const pluginDir = join(xdgConfig(), "opencode", "plugins", "nix-super-skill");
       expect(existsSync(join(pluginDir, "index.js"))).toBe(true);
+      expect(existsSync(join(home, ".config", "opencode"))).toBe(false);
 
       let server: RunningServer | undefined;
       try {
@@ -117,7 +162,7 @@ describe("installed OpenCode activation plugin", () => {
         expect(log).toContain("loading plugin");
         expect(log).toContain(pluginDir);
       } finally {
-        server?.child.kill();
+        if (server) await stopServer(server.child);
       }
     },
     120_000

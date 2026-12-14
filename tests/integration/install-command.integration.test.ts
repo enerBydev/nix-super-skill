@@ -29,7 +29,13 @@ afterEach(async () => {
 function runCli(args: string[]): string {
   return execFileSync(process.execPath, [cli, ...args], {
     cwd: project,
-    env: { ...process.env, HOME: home },
+    env: {
+      ...process.env,
+      HOME: home,
+      // Pin the host config locations so an outer environment cannot leak in.
+      XDG_CONFIG_HOME: join(home, ".config"),
+      CLAUDE_CONFIG_DIR: join(home, ".claude"),
+    },
     encoding: "utf8",
   });
 }
@@ -70,7 +76,7 @@ describe("install CLI smoke test", () => {
     expect(existsSync(join(pluginDir, "dist", "integrations", "opencode", "plugin.js"))).toBe(true);
     expect(existsSync(join(pluginDir, ".opencode", "skills", "nix-super-skill", "SKILL.md"))).toBe(true);
     const agents = await readFile(join(home, ".config", "opencode", "AGENTS.md"), "utf8");
-    expect(agents).toContain("<!-- nix-super-skill:begin -->");
+    expect(agents).toContain("<!-- nix-super-skill:begin:opencode -->");
     expect(agents).toContain("nix-super-skill_nix_*");
 
     const second = runCli(["install"]);

@@ -77,9 +77,14 @@ What each host gets:
 The OpenCode plugin is copied from the same package as the CLI (version-locked,
 no npm resolution at host startup) into the `plugins/` directory that OpenCode
 V2 scans, so its auto-attach hook loads without a `plugins` config entry. The
-managed instruction block (markers `<!-- nix-super-skill:begin/end -->`) tells
-the agent to prefer the Nix tools over the `nix` CLI. Both are idempotent, and a
+managed instruction block (host-specific `<!-- nix-super-skill:begin:<host> -->`
+markers; Codex keeps the original un-suffixed markers) tells the agent to
+prefer the Nix tools over the `nix` CLI. Both are idempotent, and a
 pre-existing `AGENTS.md`/`CLAUDE.md` keeps its unrelated content.
+
+Global directories honor the host environment: `XDG_CONFIG_HOME` for OpenCode
+(default `~/.config`), `CLAUDE_CONFIG_DIR` for Claude Code (default
+`~/.claude`) and `CODEX_HOME` for Codex (default `~/.codex`).
 
 The registered server launches this CLI with `node <absolute path to cli.js> mcp`;
 no npx or network lookup happens at MCP startup. OpenCode and Codex are verified

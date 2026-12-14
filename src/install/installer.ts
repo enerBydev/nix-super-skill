@@ -27,6 +27,10 @@ export interface InstallOptions {
   execPath: string;
   /** Codex home for global installs; defaults to <home>/.codex. */
   codexHome?: string;
+  /** XDG config base for OpenCode global installs; defaults to <home>/.config. */
+  xdgConfigHome?: string;
+  /** Claude Code config directory; defaults to <home>/.claude. */
+  claudeConfigDir?: string;
 }
 
 export type ChangeAction = "created" | "updated" | "unchanged" | "skipped";
@@ -696,12 +700,22 @@ interface InstallPlan {
   configs: PlannedConfig[];
 }
 
+/** OpenCode's global config directory: $XDG_CONFIG_HOME/opencode. */
+function openCodeConfigRoot(options: InstallOptions): string {
+  return join(options.xdgConfigHome ?? join(options.home, ".config"), "opencode");
+}
+
+/** Claude Code's config directory: $CLAUDE_CONFIG_DIR, else ~/.claude. */
+function claudeConfigRoot(options: InstallOptions): string {
+  return options.claudeConfigDir ?? join(options.home, ".claude");
+}
+
 function hostRoot(options: InstallOptions): string {
   if (options.host === "opencode") {
-    return options.scope === "global" ? join(options.home, ".config", "opencode") : join(options.cwd, ".opencode");
+    return options.scope === "global" ? openCodeConfigRoot(options) : join(options.cwd, ".opencode");
   }
   if (options.host === "claude") {
-    return options.scope === "global" ? join(options.home, ".claude") : join(options.cwd, ".claude");
+    return options.scope === "global" ? claudeConfigRoot(options) : join(options.cwd, ".claude");
   }
   return options.scope === "global"
     ? options.codexHome ?? join(options.home, ".codex")
@@ -713,7 +727,7 @@ function skillDir(options: InstallOptions): string {
 }
 
 function openCodeConfigPath(options: InstallOptions): string {
-  const base = options.scope === "global" ? join(options.home, ".config", "opencode") : options.cwd;
+  const base = options.scope === "global" ? openCodeConfigRoot(options) : options.cwd;
   const jsonc = join(base, "opencode.jsonc");
   if (existsSync(jsonc) && !existsSync(join(base, "opencode.json"))) return jsonc;
   return join(base, "opencode.json");
@@ -722,20 +736,36 @@ function openCodeConfigPath(options: InstallOptions): string {
 const AGENTS_BEGIN = "<!-- nix-super-skill:begin -->";
 const AGENTS_END = "<!-- nix-super-skill:end -->";
 
+export interface BlockMarkers {
+  begin: string;
+  end: string;
+}
+
+const LEGACY_MARKERS: BlockMarkers = { begin: AGENTS_BEGIN, end: AGENTS_END };
+
 /**
- * Instructions file written for a host. The markers are shared by every host,
- * so one file never holds two unrelated nix-super-skill blocks.
+ * Project-scope OpenCode and Codex installs share the project root AGENTS.md,
+ * so each host owns its own block instead of replacing the other's. Codex
+ * keeps the original markers: released installs already wrote them, and a
+ * host-specific marker would orphan those blocks.
  */
+export function markersFor(host: InstallHost): BlockMarkers {
+  if (host === "codex") return LEGACY_MARKERS;
+  return {
+    begin: "<!-- nix-super-skill:begin:" + host + " -->",
+    end: "<!-- nix-super-skill:end:" + host + " -->",
+  };
+}
+
+/** Instructions file written for a host. */
 function instructionsPath(options: InstallOptions): string {
   if (options.host === "opencode") {
-    // OpenCode loads ~/.config/opencode/AGENTS.md globally and every
-    // AGENTS.md from the workspace up to the project root.
-    return options.scope === "global"
-      ? join(options.home, ".config", "opencode", "AGENTS.md")
-      : join(options.cwd, "AGENTS.md");
+    // OpenCode loads <config dir>/AGENTS.md globally and every AGENTS.md
+    // from the workspace up to the project root.
+    return options.scope === "global" ? join(openCodeConfigRoot(options), "AGENTS.md") : join(options.cwd, "AGENTS.md");
   }
   if (options.host === "claude") {
-    return options.scope === "global" ? join(options.home, ".claude", "CLAUDE.md") : join(options.cwd, "CLAUDE.md");
+    return options.scope === "global" ? join(claudeConfigRoot(options), "CLAUDE.md") : join(options.cwd, "CLAUDE.md");
   }
   // Codex discovers AGENTS.md at the project root; config.toml stays in .codex.
   return options.scope === "global" ? join(hostRoot(options), "AGENTS.md") : join(options.cwd, "AGENTS.md");
@@ -756,8 +786,9 @@ function toolFirstDirective(host: InstallHost): string {
 }
 
 export function instructionsBlock(host: InstallHost, skillDirectory: string): string {
+  const markers = markersFor(host);
   return [
-    AGENTS_BEGIN,
+    markers.begin,
     "## Nix Super Skill",
     "",
     toolFirstDirective(host),
@@ -766,7 +797,7 @@ export function instructionsBlock(host: InstallHost, skillDirectory: string): st
     "",
     "- " + join(skillDirectory, "SKILL.md"),
     "- " + join(skillDirectory, "USAGE.md"),
-    AGENTS_END,
+    markers.end,
   ].join("\n");
 }
 
@@ -786,10 +817,11 @@ function countOccurrences(text: string, needle: string): number {
 export function mergeManagedBlock(
   text: string,
   block: string,
-  label = "AGENTS.md"
+  label = "AGENTS.md",
+  markers: BlockMarkers = LEGACY_MARKERS
 ): { content: string; changed: boolean } {
-  const begins = countOccurrences(text, AGENTS_BEGIN);
-  const ends = countOccurrences(text, AGENTS_END);
+  const begins = countOccurrences(text, markers.begin);
+  const ends = countOccurrences(text, markers.end);
   if (begins !== ends) {
     throw new Error(
       label + " has " + begins + " begin and " + ends + " end markers for the nix-super-skill block; fix or remove them first"
@@ -799,12 +831,12 @@ export function mergeManagedBlock(
     throw new Error(label + " has " + begins + " nix-super-skill blocks; keep exactly one");
   }
   if (begins === 1) {
-    const start = text.indexOf(AGENTS_BEGIN);
-    const end = text.indexOf(AGENTS_END);
+    const start = text.indexOf(markers.begin);
+    const end = text.indexOf(markers.end);
     if (end < start) {
       throw new Error(label + " has an end marker before the begin marker for the nix-super-skill block");
     }
-    const updated = text.slice(0, start) + block + text.slice(end + AGENTS_END.length);
+    const updated = text.slice(0, start) + block + text.slice(end + markers.end.length);
     return { content: updated, changed: updated !== text };
   }
   const prefix = text.length === 0 ? "" : text.endsWith("\n") ? "\n" : "\n\n";
@@ -883,7 +915,8 @@ function plan(options: InstallOptions, sourceDir: string): InstallPlan {
   } else if (options.host === "claude") {
     const server = { type: "stdio", command: options.execPath, args: [options.cliPath, "mcp"] };
     configs.push({
-      path: options.scope === "global" ? join(options.home, ".claude.json") : join(options.cwd, ".mcp.json"),
+      // CLAUDE_CONFIG_DIR moves ~/.claude.json along with ~/.claude.
+      path: options.scope === "global" ? join(claudeConfigRoot(options), ".claude.json") : join(options.cwd, ".mcp.json"),
       backup: true,
       merge: (current) => mergeClaudeConfig(current ?? "{}\n", SKILL_ID, server),
     });
@@ -899,7 +932,7 @@ function plan(options: InstallOptions, sourceDir: string): InstallPlan {
   configs.push({
     path: instructions,
     backup: true,
-    merge: (current) => mergeManagedBlock(current ?? "", block, instructions),
+    merge: (current) => mergeManagedBlock(current ?? "", block, instructions, markersFor(options.host)),
   });
   return { files, configs };
 }
@@ -949,18 +982,27 @@ function describeConfig(path: string, current: string | undefined, changed: bool
     : { path, action: "updated", detail: "backup: " + path + ".bak" };
 }
 
+interface PlannedConfigState {
+  config: PlannedConfig;
+  current: string | undefined;
+  merged: { content: string; changed: boolean };
+}
+
 export async function runInstall(
   options: InstallOptions,
   deps: { sourceDir?: string } = {}
 ): Promise<InstallReport> {
   const sourceDir = deps.sourceDir ?? (await resolveSkillSourceDir(options.cliPath));
   const installation = plan(options, sourceDir);
-  const changes: InstallChange[] = [];
 
+  // Pre-flight: plan every file copy and validate every config merge before
+  // the first write. A malformed config or ambiguous instruction markers then
+  // fail the install with the host untouched instead of a partial install.
+  const plannedFiles: Array<{ file: SkillCopy; change: InstallChange }> = [];
   for (const file of installation.files) {
-    changes.push(options.dryRun ? await planFileCopy(file, options.force) : await applyFileCopy(file, options.force));
+    plannedFiles.push({ file, change: await planFileCopy(file, options.force) });
   }
-
+  const plannedConfigs: PlannedConfigState[] = [];
   for (const config of installation.configs) {
     const current = existsSync(config.path) ? await readFile(config.path, "utf8") : undefined;
     let merged: { content: string; changed: boolean };
@@ -975,13 +1017,29 @@ export async function runInstall(
           ". Fix the file or remove it and re-run."
       );
     }
+    plannedConfigs.push({ config, current, merged });
+  }
+
+  const changes: InstallChange[] = [];
+  if (options.dryRun) {
+    for (const planned of plannedFiles) changes.push(planned.change);
+    for (const planned of plannedConfigs) {
+      changes.push(describeConfig(planned.config.path, planned.current, planned.merged.changed));
+    }
+    return { host: options.host, scope: options.scope, dryRun: true, changes };
+  }
+
+  for (const planned of plannedFiles) {
+    changes.push(await applyFileCopy(planned.file, options.force));
+  }
+  for (const { config, current, merged } of plannedConfigs) {
     changes.push(describeConfig(config.path, current, merged.changed));
-    if (options.dryRun || !merged.changed) continue;
+    if (!merged.changed) continue;
     if (current !== undefined && config.backup) await copyFile(config.path, config.path + ".bak");
     await writeAtomic(config.path, merged.content);
   }
 
-  return { host: options.host, scope: options.scope, dryRun: options.dryRun, changes };
+  return { host: options.host, scope: options.scope, dryRun: false, changes };
 }
 
 /**
@@ -1001,5 +1059,8 @@ export function defaultInstallOptions(parsed: ParsedInstallArgs, cliPath: string
     cliPath,
     execPath: process.execPath,
     codexHome: process.env["CODEX_HOME"],
+    // An empty value is treated as unset, like other XDG consumers.
+    xdgConfigHome: process.env["XDG_CONFIG_HOME"] || undefined,
+    claudeConfigDir: process.env["CLAUDE_CONFIG_DIR"] || undefined,
   };
 }

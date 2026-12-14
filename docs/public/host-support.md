@@ -65,13 +65,22 @@ same package as the CLI, so a re-install refreshes them to the CLI version
 `--force`. `--no-plugin` skips only the plugin, keeping MCP and the
 instruction block, and `--dry-run` writes nothing.
 
-The managed instruction block (`<!-- nix-super-skill:begin -->` /
-`<!-- nix-super-skill:end -->`) is written to `~/.config/opencode/AGENTS.md`
-(OpenCode global), `AGENTS.md` at the project root (OpenCode/Codex
-`--project`), `~/.codex/AGENTS.md` (Codex global) and
-`~/.claude/CLAUDE.md` / `./CLAUDE.md` (Claude Code). Unrelated content is
-preserved, an existing block is replaced in place, and incomplete or duplicated
-markers are rejected without writing.
+Global paths follow the host environment: OpenCode uses
+`$XDG_CONFIG_HOME/opencode` (default `~/.config/opencode`), Claude Code uses
+`$CLAUDE_CONFIG_DIR` (default `~/.claude`, including the user
+`.claude.json`), and Codex uses `$CODEX_HOME` (default `~/.codex`). An empty
+variable is treated as unset.
+
+The managed instruction block is written to `AGENTS.md` for OpenCode
+(`$XDG_CONFIG_HOME/opencode/AGENTS.md` globally, project root with
+`--project`) and Codex, and to `CLAUDE.md` for Claude Code
+(`$CLAUDE_CONFIG_DIR/CLAUDE.md` globally, project root with `--project`).
+Markers are host-specific (`<!-- nix-super-skill:begin:opencode -->`); Codex
+keeps the original `<!-- nix-super-skill:begin -->` markers so blocks written
+by earlier releases stay managed, and OpenCode/Codex can both own a block in
+the same project `AGENTS.md`. Unrelated content is preserved, an existing
+block is replaced in place, and incomplete or duplicated markers are rejected
+during pre-flight, before any file is written.
 
 ## Host details
 
