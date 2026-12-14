@@ -44,6 +44,7 @@ install options:
   --global | --project         Install scope (default: --global)
   --dry-run                    Print planned changes without writing
   --force                      Overwrite skill files that differ
+  --no-plugin                  Skip OpenCode activation plugin registration (MCP is still registered)
 
 Non-loopback REST hosts require NIX_SUPER_SKILL_AUTH_TOKEN.
 NIX_SUPER_SKILL_REST_ACCESS may be read-only, read-write, or admin.

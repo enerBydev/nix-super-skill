@@ -27,14 +27,16 @@ Layers:
 | Host | Discovery | Instructions | MCP | Tools | Hooks / slash commands |
 |------|-----------|--------------|-----|-------|------------------------|
 | Generic MCP stdio client | N/A (manual stdio config) | N/A | Validated | Validated | N/A |
-| OpenCode | Validated | Not tested | Validated (agent session) | Validated (agent session) | Not tested |
+| OpenCode | Validated | Validated (skill expanded on plugin attach; AGENTS.md not exercised) | Validated (agent session) | Validated (agent session) | Validated (plugin load + prompt hook) |
 | Claude Code | Validated (registration) | Not tested | Blocked (directory trust) | Not tested | Not tested |
 | Codex | Validated | Not tested | Validated | Validated | N/A |
 | Gemini | Not tested | Not tested | Not tested | Not tested | Not tested |
 
 Tested on 2026-12-09 with Node.js v24.22.3, Nix 2.35.6, OpenCode v2.4.3,
 Claude Code 2.1.337, and codex-cli 0.167.2. The Gemini CLI was not installed.
-Versions matter: host behavior changes between releases.
+OpenCode plugin discovery and loading were re-checked on 2026-12-13 with
+OpenCode v2.4.3 in an isolated `HOME`. Versions matter: host behavior changes
+between releases.
 
 ## Installer (`nix-super-skill install`)
 
@@ -45,9 +47,9 @@ connected by the host itself during the checks below; everything else is
 
 | Host | Generated config | Status |
 |------|------------------|--------|
-| OpenCode | `mcp.servers.nix-super-skill` (`type: local`, `command: [node, <abs cli.js>, mcp]`) in `opencode.json`/`opencode.jsonc`, skill files in `skills/nix-super-skill/` | **Verified**: `opencode debug config --standalone` resolved the installed entry with an isolated `HOME` |
+| OpenCode | `mcp.servers.nix-super-skill` (`type: local`, `command: [node, <abs cli.js>, mcp]`) in `opencode.json`/`opencode.jsonc`, skill files in `skills/nix-super-skill/`, activation plugin in `plugins/nix-super-skill/`, managed block in `AGENTS.md` | **Verified**: `opencode debug config --standalone` resolved the installed MCP entry with an isolated `HOME`, and `opencode serve` loaded the installed plugin and attached the skill to a Nix prompt (see below) |
 | Codex | `[mcp_servers.nix-super-skill]` in `config.toml`, managed block in `AGENTS.md`, skill files in `skills/nix-super-skill/` | **Verified registration**: `codex mcp list --json` with an isolated `CODEX_HOME` returned the server as enabled stdio. Instruction loading from `AGENTS.md` was not exercised |
-| Claude Code | `mcpServers.nix-super-skill` in `.mcp.json` (project) or `~/.claude.json` (global), skill files in `skills/nix-super-skill/` | **Generated config**: `claude mcp list` reads the entry but reports `Pending approval` until the directory is trusted; the server was not health-checked |
+| Claude Code | `mcpServers.nix-super-skill` in `.mcp.json` (project) or `~/.claude.json` (global), skill files in `skills/nix-super-skill/`, managed block in `CLAUDE.md` | **Generated config**: `claude mcp list` reads the entry but reports `Pending approval` until the directory is trusted; the server was not health-checked, and `CLAUDE.md` loading was not tested |
 
 The installer never edits a config in a way that drops other settings. JSONC
 comments and formatting are preserved by editing only the affected span.
@@ -57,7 +59,28 @@ tables, balanced values, no root-level `mcp_servers` key) before and after the
 merge. This TOML check is intentionally minimal, not a full TOML parser.
 Modified files get a `<file>.bak` backup first, and Codex's
 `[mcp_servers.nix-super-skill]` table is updated in place even when its header
-has a trailing comment.
+has a trailing comment. The OpenCode plugin files are managed copies from the
+same package as the CLI, so a re-install refreshes them to the CLI version
+(with a backup) even without `--force`; user-editable skill files still need
+`--force`. `--no-plugin` skips only the plugin, keeping MCP and the
+instruction block, and `--dry-run` writes nothing.
+
+Global paths follow the host environment: OpenCode uses
+`$XDG_CONFIG_HOME/opencode` (default `~/.config/opencode`), Claude Code uses
+`$CLAUDE_CONFIG_DIR` (default `~/.claude`, including the user
+`.claude.json`), and Codex uses `$CODEX_HOME` (default `~/.codex`). An empty
+variable is treated as unset.
+
+The managed instruction block is written to `AGENTS.md` for OpenCode
+(`$XDG_CONFIG_HOME/opencode/AGENTS.md` globally, project root with
+`--project`) and Codex, and to `CLAUDE.md` for Claude Code
+(`$CLAUDE_CONFIG_DIR/CLAUDE.md` globally, project root with `--project`).
+Markers are host-specific (`<!-- nix-super-skill:begin:opencode -->`); Codex
+keeps the original `<!-- nix-super-skill:begin -->` markers so blocks written
+by earlier releases stay managed, and OpenCode/Codex can both own a block in
+the same project `AGENTS.md`. Unrelated content is preserved, an existing
+block is replaced in place, and incomplete or duplicated markers are rejected
+during pre-flight, before any file is written.
 
 ## Host details
 
@@ -85,32 +108,42 @@ Version: OpenCode v2.4.3.
 
 - **Discovery: validated.** In a project with an `opencode.json` MCP entry,
   `opencode debug config` resolved the server, including its command array.
-- **Instructions: packaged for discovery, loading not tested.** OpenCode V2
-  discovers skills only from `skills/<id>/SKILL.md` (global
+- **Instructions: skill expanded when attached; AGENTS.md not exercised.**
+  OpenCode V2 discovers skills only from `skills/<id>/SKILL.md` (global
   `~/.config/opencode/skills`, project `.opencode/skills`, plus the
-  `.claude/skills` and `.agents/skills` compatibility paths). The package now
+  `.claude/skills` and `.agents/skills` compatibility paths). The package
   ships `.opencode/skills/nix-super-skill/SKILL.md` with `name` and
   `description` frontmatter, next to the legacy
   `.opencode/skill/nix-super-skill/skill.yaml` and `USAGE.md` used by other
   hosts. A probe confirmed that `skills/<id>/SKILL.md` is discovered while
   `skills/<id>/skill.yaml` and the singular `skill/<id>/skill.yaml` are not.
-  Whether OpenCode loads the shipped skill end-to-end was not exercised: there
-  is no `opencode skill` subcommand in v2.4.3 to install it, and the server's
-  `GET /api/skill` endpoint returned an empty list even with a probe `SKILL.md`
-  in the global skills directory, so it provides no evidence either way.
+  The plugin attach check above shows the host expands an attached skill id
+  into the full `<skill_content>` text. The installer's `AGENTS.md` block was
+  not exercised, and the server's `GET /api/skill` endpoint returned an empty
+  list even with a probe `SKILL.md` in the global skills directory, so it
+  provides no evidence either way.
 - **MCP and tools: validated by an agent session.** A real agent executed MCP
   tools from this server. The deterministic script does not repeat this because
   it would require an LLM call. `GET /api/mcp` in standalone mode also returned
   an empty list for a project with a resolved MCP entry, so the HTTP API is not
   authoritative outside a live session either.
-- **Hooks / slash commands: not tested.** OpenCode hooks are declared in
-  `skill.yaml`, but they were not exercised through the host. A global plugin
-  module under `~/.config/opencode/plugin/` was executed by an isolated
-  background service (confirmed with a marker file), so the plugin runtime does
-  load local modules. `GET /api/plugin` returned an empty list for it, and the
-  `tool.execute.before` callback did not fire for a successfully executed
-  `session.shell` API call (`echo hook-probe`, exit 0), so hook invocation
-  remains unverified without a model-driven tool call.
+- **Hooks / slash commands: plugin load and prompt hook validated.**
+  OpenCode hooks are declared in `skill.yaml`, but they were not exercised
+  through the host. The V2 activation plugin (`nix-super-skill install` copies
+  it to `plugins/nix-super-skill/`) was loaded by a real `opencode serve` in an
+  isolated `HOME`, and its `prompt` hook attached the skill to a Nix prompt:
+  the enqueued message (`resume: false`, so no model call) carried the expanded
+  `<skill_content name="nix-super-skill">` text. Plugin discovery was probed
+  empirically on v2.4.3: both `plugin/` and `plugins/` are scanned, direct
+  `.js`/`.ts` files and immediate directories load, a directory without
+  `package.json` loads `index.js`, and a directory with `package.json`
+  `exports` loads the matching export (`main` alone is not used). `GET
+  /api/plugin` returned an empty list even for a loaded plugin, so the server
+  log (`loading plugin`) is the reliable marker. The `tool.execute.before`
+  callback did not fire for a successfully executed `session.shell` API call
+  (`echo hook-probe`, exit 0), so tool-hook invocation remains unverified
+  without a model-driven tool call, as does directive injection into the model
+  context. The `/nix` command was not exercised.
 
 `opencode mcp list` is not authoritative for discovery. With the same project
 configuration that `debug config` resolved, it has shown different results across
@@ -130,7 +163,8 @@ Version: codex-cli 0.167.2.
   `codex mcp add nix-super-skill -- node <path>/dist/cli.js mcp` wrote
   `config.toml`, and `codex mcp list --json` returned the server with
   `enabled: true` and a `stdio` transport.
-- **Instructions: not tested.** No `AGENTS.md` is shipped by this repository.
+- **Instructions: not tested.** The installer writes a managed
+  `AGENTS.md` block, but Codex instruction loading was not exercised.
 - **MCP: validated.** The deterministic check drives `codex app-server` over
   stdio JSON-RPC with an isolated `CODEX_HOME`. After `initialize`,
   `initialized`, and `thread/start`, `mcpServerStatus/list` reported
@@ -151,9 +185,10 @@ Version: Claude Code 2.1.337.
   `claude mcp add --scope project nix-super-skill -- node <path>/dist/cli.js mcp`
   wrote the server to the project `.mcp.json`; `claude mcp get nix-super-skill`
   reported `Scope: Project config`.
-- **Instructions: not tested.** Slash-command definitions exist in
-  `src/integrations/claudecode/slash-commands/`, but installing and loading them
-  in Claude Code was not verified.
+- **Instructions: not tested.** The installer writes a managed
+  `CLAUDE.md` block, and slash-command definitions exist in
+  `src/integrations/claudecode/slash-commands/`, but loading either in Claude
+  Code was not verified.
 - **MCP: blocked by directory trust.** In a directory that Claude Code has not
   trusted, the server stays at `⏸ Pending approval (run claude to approve)` and
   is not health-checked. `claude mcp list` also reports other user-scope servers
@@ -209,8 +244,11 @@ fails.
 ## Not claimed
 
 - Universal native support in any host.
-- Codex instruction loading (no `AGENTS.md` is shipped).
-- Claude Code MCP health or tool execution.
+- Codex instruction loading (the installer writes an `AGENTS.md` block, but
+  loading it was not exercised).
+- Claude Code MCP health or tool execution, or `CLAUDE.md` loading.
 - Gemini discovery, MCP, tools, or hooks.
-- OpenCode skill loading (the package ships a discoverable `SKILL.md`, but
-  loading it end-to-end was not tested), hook execution, or slash commands.
+- OpenCode `AGENTS.md` loading, model-context directive injection, tool-hook
+  execution, or the `/nix` slash command. What was validated is the plugin
+  loading from the installed `plugins/nix-super-skill/` directory and the
+  prompt hook attaching the skill (with `resume: false`, no model call).
