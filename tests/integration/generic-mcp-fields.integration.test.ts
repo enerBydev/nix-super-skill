@@ -4,6 +4,12 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { GenericMCPServer } from "../../src/integrations/generic/mcp-server.js";
 import { AgentProtocol } from "../../src/core/agent-protocol.js";
 import { successResult, type Tool } from "../../src/core/types.js";
+import {
+  NIX_KNOWLEDGE_PROMPT,
+  NIX_WORKFLOW_PROMPT,
+  SKILL_MD_URI,
+  USAGE_MD_URI,
+} from "../../src/integrations/mcp-catalog.js";
 
 const echoTool: Tool = {
   name: "test.echo",
@@ -63,10 +69,12 @@ describe("Generic MCP server resources and prompts", () => {
 
       const listedResources = await client.listResources();
       expect(listedResources.resources.map((resource) => resource.uri)).toEqual([
+        SKILL_MD_URI,
+        USAGE_MD_URI,
         "nix://option/services.nginx.enable",
         "nix://option/empty",
       ]);
-      expect(listedResources.resources[0]).toMatchObject({ name: "services.nginx.enable", mimeType: "text/plain" });
+      expect(listedResources.resources[2]).toMatchObject({ name: "services.nginx.enable", mimeType: "text/plain" });
 
       const read = await client.readResource({ uri: "nix://option/services.nginx.enable" });
       expect(read.contents).toEqual([
@@ -95,8 +103,13 @@ describe("Generic MCP server resources and prompts", () => {
 
     try {
       const listed = await client.listPrompts();
-      expect(listed.prompts.map((prompt) => prompt.name)).toEqual(["explain", "empty"]);
-      expect(listed.prompts[0]?.arguments).toHaveLength(2);
+      expect(listed.prompts.map((prompt) => prompt.name)).toEqual([
+        NIX_WORKFLOW_PROMPT,
+        NIX_KNOWLEDGE_PROMPT,
+        "explain",
+        "empty",
+      ]);
+      expect(listed.prompts[2]?.arguments).toHaveLength(2);
 
       const rendered = await client.getPrompt({ name: "explain", arguments: { option: "services.nginx.enable" } });
       expect(rendered.messages).toEqual([

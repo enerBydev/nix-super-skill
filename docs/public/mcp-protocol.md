@@ -70,6 +70,59 @@ work, describing the `nix.*` tool naming (hosts may prefix it with the server
 name) and the error contract. The same version feeds the health check and the
 wiki updater `User-Agent`.
 
+## Prompts and resources
+
+The server advertises the `prompts` and `resources` capabilities and
+registers a fixed catalog at startup (`src/integrations/mcp-catalog.ts`), so
+every advertised entry can really be served:
+
+| Kind | Name / URI | Arguments | Content |
+|------|------------|-----------|---------|
+| Prompt | `nix-workflow` | `task` (required) | Tool-first protocol plus the task; points at the USAGE.md resource before mutating operations. |
+| Prompt | `nix-knowledge` | `question` (required) | Template for `nix.knowledge.query` with citation and mode/`degradedReason` guidance. |
+| Resource | `skill://nix-super-skill/SKILL.md` | - | Packaged SKILL.md (`text/markdown`, read-only). |
+| Resource | `skill://nix-super-skill/USAGE.md` | - | Packaged USAGE.md (`text/markdown`, read-only). |
+
+Prompt semantics:
+
+- `prompts/list` returns each prompt's name, description and declared
+  arguments (`name`, `description`, `required`).
+- `prompts/get` substitutes `{{argument}}` placeholders and returns one
+  `user` text message. A required argument that is absent is rejected with
+  `Missing prompt argument: <name>`; an unknown prompt with
+  `Prompt not found: <name>`.
+- The catalog is registered by every stdio MCP integration (generic, Claude
+  Code, Codex), not only by the CLI's `mcp` command.
+
+Resource semantics:
+
+- Resources are listed with metadata (`uri`, `name`, `description`,
+  `mimeType`) and read lazily through `resources/read`, so a host always gets
+  the file as it is at read time.
+- Paths are resolved relative to the compiled module
+  (`dist/integrations/mcp-catalog.js` -> package root), so both an installed
+  package and a repository checkout serve the same packaged files.
+- An unknown URI is rejected with `Resource not found: <uri>`; a missing
+  packaged file with `Resource file not found: <uri> (expected at <path>)`;
+  a resource with no text content with `Resource has no text content: <uri>`.
+- Resources are read-only: MCP exposes no write path for them. The REST API
+  keeps its own separate registry, so its `/prompts` and `/resources`
+  endpoints stay empty unless something registers on that instance.
+
+How hosts invoke them:
+
+- OpenCode exposes each MCP prompt as a slash command named
+  `<server>:<prompt>`, for example `/nix-super-skill:nix-workflow <task>`
+  (verified through `GET /api/command` against OpenCode v2.4.3). OpenCode
+  splits the text like shell words, so quote a multi-word argument:
+  `/nix-super-skill:nix-workflow "build the dev shell"`.
+- Claude Code is expected to name them `/mcp__<server>__<prompt>`; this is
+  not verified here because the directory must be trusted before the server is
+  health-checked.
+- Any other MCP client that supports prompts or resources shows them in its
+  own UI; the server side is the same `prompts/list`, `prompts/get`,
+  `resources/list` and `resources/read` requests.
+
 ## Logging
 
 stdout is reserved for JSON-RPC; every log line goes to stderr. When pretty

@@ -64,6 +64,26 @@ describe("AgentProtocol argument validation", () => {
     });
   });
 
+  it("reads lazily loaded resource content and propagates its errors", async () => {
+    const protocol = new AgentProtocol();
+    protocol.registerResource({ uri: "skill://x/a.md", name: "a", read: async () => "lazy content" });
+    await expect(protocol.readResource("skill://x/a.md")).resolves.toEqual({
+      contents: [{ uri: "skill://x/a.md", text: "lazy content" }],
+    });
+
+    protocol.registerResource({
+      uri: "skill://x/b.md",
+      name: "b",
+      read: async () => {
+        throw new Error("Resource file not found: skill://x/b.md");
+      },
+    });
+    await expect(protocol.readResource("skill://x/b.md")).rejects.toThrow("Resource file not found");
+
+    protocol.registerResource({ uri: "skill://x/empty", name: "empty" });
+    await expect(protocol.readResource("skill://x/empty")).rejects.toThrow("Resource has no text content");
+  });
+
   it("renders prompt arguments with MCP text content", async () => {
     const protocol = new AgentProtocol();
     protocol.registerPrompt({

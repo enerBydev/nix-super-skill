@@ -5,6 +5,7 @@ import { AgentProtocol } from "../../core/agent-protocol.js";
 import { Tool } from "../../core/types.js";
 import { ResilientStdioServerTransport } from "../stdio-transport.js";
 import { McpConformanceTransport, createMcpServer } from "../mcp-conformance.js";
+import { registerMcpCatalog } from "../mcp-catalog.js";
 
 export class ClaudeCodeMCPServer {
   private protocol: AgentProtocol;
@@ -12,6 +13,7 @@ export class ClaudeCodeMCPServer {
 
   constructor(tools: Tool[]) {
     this.protocol = new AgentProtocol(tools);
+    registerMcpCatalog(this.protocol);
     this.server = createMcpServer(this.protocol);
   }
 

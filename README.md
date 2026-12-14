@@ -129,6 +129,25 @@ Claude Code must trust the working directory before it health-checks the server.
 npx nix-super-skill mcp
 ```
 
+### MCP prompts and resources
+
+Every MCP server registers the same prompts and read-only resources at startup:
+
+| Kind | Name / URI | Arguments | What it does |
+|------|------------|-----------|--------------|
+| Prompt | `nix-workflow` | `task` (required) | Prepends the tool-first protocol to the task: call `nix.*` tools before the nix CLI, and read USAGE.md before mutating operations. |
+| Prompt | `nix-knowledge` | `question` (required) | Template for `nix.knowledge.query` that asks for cited sources and honest mode/`degradedReason` reporting. |
+| Resource | `skill://nix-super-skill/SKILL.md` | - | Packaged SKILL.md quickstart (`text/markdown`, read-only). |
+| Resource | `skill://nix-super-skill/USAGE.md` | - | Packaged agent usage contract (`text/markdown`, read-only). |
+
+Hosts turn MCP prompts into user-invoked commands:
+
+- OpenCode: `/nix-super-skill:nix-workflow <task>` - verified: the connected server appears in `GET /api/command` as `nix-super-skill:nix-workflow`. Arguments are split like shell words, so quote a multi-word task: `/nix-super-skill:nix-workflow "build the dev shell"`.
+- Claude Code: `/mcp__nix-super-skill__nix-workflow` (expected naming, not verified here - the directory must be trusted first).
+- Other MCP clients: prompts appear in `prompts/list` and are invoked through the host's own UI; resources are listed with `resources/list` and read with `resources/read`.
+
+Unknown prompt names, missing required arguments, unknown resource URIs, and a missing packaged file are reported as clear errors instead of empty content.
+
 ### Host integration status
 
 Status per host and layer. "Validated" means an executable check or a recorded agent session, not universal support. See the [host support and execution matrix](./docs/public/host-support.md) for evidence and the deterministic check.

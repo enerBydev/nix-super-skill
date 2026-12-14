@@ -146,6 +146,32 @@ async function checkGenericMcp() {
       else report(host, "tools", "FAIL", `nix.pipeline.list returned ${pipelineNames.length} pipelines`);
     } catch (error) {
       report(host, "tools", "FAIL", error instanceof Error ? error.message : String(error));
+    }
+
+    try {
+      const prompts = await client.listPrompts();
+      const promptNames = prompts.prompts.map((prompt) => prompt.name);
+      for (const required of ["nix-workflow", "nix-knowledge"]) {
+        if (!promptNames.includes(required)) throw new Error(`prompts/list is missing ${required}`);
+      }
+      const rendered = await client.getPrompt({ name: "nix-workflow", arguments: { task: "check the flake" } });
+      if (!JSON.stringify(rendered.messages).includes("check the flake")) {
+        throw new Error("prompts/get nix-workflow did not include the task argument");
+      }
+      report(host, "prompts", "PASS", `${promptNames.length} prompts listed and nix-workflow rendered the task`);
+
+      const resources = await client.listResources();
+      const resourceUris = resources.resources.map((resource) => resource.uri);
+      for (const required of ["skill://nix-super-skill/SKILL.md", "skill://nix-super-skill/USAGE.md"]) {
+        if (!resourceUris.includes(required)) throw new Error(`resources/list is missing ${required}`);
+      }
+      const usage = await client.readResource({ uri: "skill://nix-super-skill/USAGE.md" });
+      if (!usage.contents[0]?.text.includes("Agent Usage Contract")) {
+        throw new Error("resources/read USAGE.md did not return the usage contract");
+      }
+      report(host, "resources", "PASS", `${resourceUris.length} resources listed and USAGE.md read`);
+    } catch (error) {
+      report(host, "prompts/resources", "FAIL", error instanceof Error ? error.message : String(error));
     } finally {
       await client.close().catch(() => {});
       await removeDir(dataDir);
