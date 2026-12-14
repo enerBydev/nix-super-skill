@@ -34,6 +34,31 @@ describe("MCP stdio clients", () => {
     });
   });
 
+  it("lists and reads MCP prompts and resources through the packaged CLI", async () => {
+    await withClient({
+      command: process.execPath,
+      args: [resolve(root, "dist/cli.js"), "mcp"],
+      cwd: root,
+      stderr: "pipe",
+    }, async (client) => {
+      const prompts = await client.listPrompts();
+      expect(prompts.prompts.map((prompt) => prompt.name)).toEqual(["nix-workflow", "nix-knowledge"]);
+      const rendered = await client.getPrompt({ name: "nix-workflow", arguments: { task: "list flake outputs" } });
+      expect(JSON.stringify(rendered.messages)).toContain("list flake outputs");
+
+      const resources = await client.listResources();
+      expect(resources.resources.map((resource) => resource.uri)).toEqual([
+        "skill://nix-super-skill/SKILL.md",
+        "skill://nix-super-skill/USAGE.md",
+      ]);
+      const usage = await client.readResource({ uri: "skill://nix-super-skill/USAGE.md" });
+      expect(usage.contents[0]).toMatchObject({
+        uri: "skill://nix-super-skill/USAGE.md",
+        text: expect.stringContaining("# Agent Usage Contract"),
+      });
+    });
+  });
+
   it("executes OpenCode nix.eval through the packaged CLI over stdio", async () => {
     await withClient({
       command: process.execPath,

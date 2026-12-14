@@ -69,6 +69,28 @@ try {
     const server = new rest.RestAPI([], { port: 0, host: "127.0.0.1" });
     await server.start();
     await server.stop();
+
+    // The MCP prompts and resources resolve the packaged skill documents
+    // relative to the installed module, so exercise them from the tarball.
+    const { GenericMCPServer } = await import("nix-super-skill/mcp");
+    const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
+    const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+    const mcpServer = new GenericMCPServer([], { transport: "stdio" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await mcpServer.connect(serverTransport);
+    const client = new Client({ name: "package-smoke", version: "1.0.0" }, { capabilities: {} });
+    await client.connect(clientTransport);
+    const prompts = await client.listPrompts();
+    if (!prompts.prompts.some((prompt) => prompt.name === "nix-workflow")) {
+      throw new Error("Packaged MCP prompt nix-workflow is missing");
+    }
+    const resources = await client.listResources();
+    for (const uri of ["skill://nix-super-skill/SKILL.md", "skill://nix-super-skill/USAGE.md"]) {
+      if (!resources.resources.some((resource) => resource.uri === uri)) throw new Error("Packaged MCP resource is missing: " + uri);
+    }
+    const skill = await client.readResource({ uri: "skill://nix-super-skill/SKILL.md" });
+    if (!skill.contents[0]?.text.includes("# Nix Super Skill")) throw new Error("Packaged SKILL.md resource is unreadable");
+    await client.close();
   `], { cwd: consumer, stdio: "inherit" });
 
   const help = execFileSync(join(consumer, "node_modules", ".bin", "nix-super-skill"), ["--help"], {
