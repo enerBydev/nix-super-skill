@@ -41,6 +41,8 @@ export const TOOL_INVENTORY = [
   "nix.devenv.shell",
   "nix.devenv.up",
   "nix.devenv.validate",
+  "nix.direnv.generate",
+  "nix.direnv.status",
   "nix.flake.check",
   "nix.flake.init",
   "nix.flake.lock",

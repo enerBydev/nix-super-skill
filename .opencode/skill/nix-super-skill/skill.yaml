@@ -53,6 +53,8 @@ tools:
   - nix.devenv.generate
   - nix.devenv.validate
   - nix.devenv.export
+  - nix.direnv.generate
+  - nix.direnv.status
   - nix.nixos.rebuild
   - nix.nixos.option
   - nix.nixos.module.gen

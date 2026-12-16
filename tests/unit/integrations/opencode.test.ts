@@ -92,7 +92,7 @@ describe("OpenCode tool factory", () => {
 
     const tools = createOpenCodeTools(executor, knowledgeGraph, pipelineEngine);
 
-    expect(tools.length).toBe(30);
+    expect(tools.length).toBe(32);
     expect(new Set(tools.map((tool) => tool.name)).size).toBe(tools.length);
     expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining([
       "nix.eval",

@@ -119,6 +119,29 @@ or fails with a clear error; the limits below are what still depends on the host
 - The devenv tools still require the `devenv` binary (except export) and a
   project that evaluates; the package does not bundle devenv.
 
+## direnv tools
+
+- `nix.direnv.generate` returns `.envrc` content (`use flake` by default,
+  `use devenv` with `mode: "devenv"`) and writes it only with `write: true`.
+  The write is confined to `projectDir`: `..` segments are rejected and an
+  `.envrc` symlink that resolves outside the directory is refused. An existing
+  `.envrc` is not overwritten unless `force: true`, which first copies it to
+  `.envrc.bak`.
+- It never runs `direnv allow`: allowing an `.envrc` executes shell code, so
+  trusting it is the user's decision. The tool output says so.
+- `nix.direnv.status` is read-only. It reports whether direnv is on `PATH`
+  and its version, whether `projectDir/.envrc` exists, and whether it appears
+  allowed by reading `direnv status --json` (falling back to the text output of
+  `direnv status`). It never executes `.envrc` content. When direnv is missing
+  it returns `installed: false` with an actionable hint instead of an error.
+- `use flake` / `use devenv` rely on direnv plus nix-direnv (or devenv's own
+  direnv support) to cache devShell loads.
+- `nix.direnvExec` (default `false`) makes `NixExecutor` run commands through
+  `direnv exec <dir> <argv...>` when the command cwd has an `.envrc`; the
+  command stays an argv array, never a shell. If direnv is missing while
+  enabled it fails with an actionable `DIRENV_NOT_FOUND` error. With the
+  default, command behavior is unchanged.
+
 ## `ci-pipeline`
 
 - The pipeline builds the Nix expression with a Nix list

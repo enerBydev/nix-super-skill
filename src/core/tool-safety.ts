@@ -37,6 +37,8 @@ export const TOOL_SAFETY: Readonly<Record<string, ToolSafety>> = Object.freeze({
   "nix.devenv.generate": { level: "mutating", summary: "Writes devenv.yaml" },
   "nix.devenv.validate": { level: "read-only", summary: "Reads and validates devenv.yaml" },
   "nix.devenv.export": { level: "mutating", summary: "Writes an exported devenv configuration" },
+  "nix.direnv.generate": { level: "mutating", summary: "Writes .envrc when write is true; without it only returns content" },
+  "nix.direnv.status": { level: "read-only", summary: "Reads direnv availability, .envrc presence and trust state without executing it" },
   "nix.nixos.rebuild": {
     level: "high-risk",
     summary: "Rebuilds, activates or boots the system configuration",

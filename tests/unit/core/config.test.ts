@@ -20,6 +20,7 @@ describe("Config", () => {
     expect(config).toBeDefined();
     expect(config.nix.nixBinary).toBe("nix");
     expect(config.nix.sandbox).toBe(true);
+    expect(config.nix.direnvExec).toBe(false);
     expect(config.knowledgeGraph.embeddingsModel).toBe("nomic-embed-text-v1");
     expect(config.updater.autoUpdate).toBe(true);
   });
@@ -72,6 +73,7 @@ logging:
       env: {
         NIX_SUPER_SKILL_NIX_BINARY: "/env/nix",
         NIX_SUPER_SKILL_MAX_BUILD_TIME: "2000",
+        NIX_SUPER_SKILL_DIRENV_EXEC: "true",
         GITHUB_TOKEN: "environment-token",
       },
     });
@@ -79,6 +81,7 @@ logging:
     expect(config.nix.nixBinary).toBe("/env/nix");
     expect(config.nix.sandbox).toBe(false);
     expect(config.nix.maxBuildTime).toBe(2000);
+    expect(config.nix.direnvExec).toBe(true);
     expect(config.nix.experimentalFeatures).toEqual(["flakes"]);
     expect(config.knowledgeGraph.dataDir).toBe(resolve(homedir(), "nix-data"));
     expect(config.knowledgeGraph.topK).toBe(5);

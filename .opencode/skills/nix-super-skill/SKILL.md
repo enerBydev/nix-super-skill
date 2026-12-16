@@ -24,6 +24,7 @@ Hosts rename the same tool - the suffix identifies it:
 - NixOS option: `nix.option` `{ "pattern": "services.postgresql.enable" }` (check `metadata.backend`)
 - Mined knowledge: `nix.knowledge.query` `{ "question": "how to configure postgresql in nixos" }`
 - Flake outputs: `nix.flake.show` `{ "flake": "." }`
+- direnv: `nix.direnv.status` `{ "projectDir": "." }`; `nix.direnv.generate` `{ "projectDir": ".", "mode": "flake", "write": true }`
 
 Read USAGE.md before mutating tools or running pipelines.
 
