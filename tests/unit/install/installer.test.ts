@@ -770,6 +770,106 @@ describe("config merge helpers", () => {
   });
 });
 
+describe("JSONC separator insertion", () => {
+  const entry = { command: "/usr/bin/node", args: ["cli.js", "mcp"] };
+
+  const claudeCases = [
+    {
+      name: "plain JSON",
+      strict: true,
+      text: '{\n  "mcpServers": {\n    "other": { "command": "x" }\n  }\n}\n',
+    },
+    {
+      name: "own-line comment before the closing brace",
+      strict: false,
+      text: '{\n  "mcpServers": {\n    "other": { "command": "x" }\n    // keep this server\n  }\n}\n',
+    },
+    {
+      name: "same-line comment after the last value",
+      strict: false,
+      text: '{\n  "mcpServers": {\n    "other": { "command": "x" } // keep\n  }\n}\n',
+    },
+    {
+      name: "block comment before the closing brace",
+      strict: false,
+      text: '{\n  "mcpServers": {\n    "other": { "command": "x" }\n    /* keep */\n  }\n}\n',
+    },
+    { name: "empty object", strict: true, text: '{ "mcpServers": {} }\n' },
+  ];
+
+  for (const { name, strict, text } of claudeCases) {
+    it("Claude .mcp.json: " + name, () => {
+      const first = mergeClaudeConfig(text, "nix-super-skill", entry);
+      expect(first.changed).toBe(true);
+      const parsed = parseJsonc<any>(first.content);
+      expect(parsed.mcpServers["nix-super-skill"]).toEqual(entry);
+      if (name !== "empty object") expect(parsed.mcpServers.other).toEqual({ command: "x" });
+      if (strict) expect(() => JSON.parse(first.content)).not.toThrow();
+      const second = mergeClaudeConfig(first.content, "nix-super-skill", entry);
+      expect(second.changed).toBe(false);
+      expect(second.content).toBe(first.content);
+    });
+  }
+
+  const openCodeCases = [
+    {
+      name: "plain JSON",
+      text: '{\n  "mcp": {\n    "servers": {\n      "other": { "command": "x" }\n    }\n  }\n}\n',
+    },
+    {
+      name: "own-line comment before the closing brace",
+      text: '{\n  "mcp": {\n    "servers": {\n      "other": { "command": "x" }\n      // keep this server\n    }\n  }\n}\n',
+    },
+    {
+      name: "same-line comment after the last value",
+      text: '{\n  "mcp": {\n    "servers": {\n      "other": { "command": "x" } // keep\n    }\n  }\n}\n',
+    },
+    {
+      name: "trailing comma and comment",
+      text: '{\n  "mcp": {\n    "servers": {\n      "other": { "command": "x" },\n      // keep\n    }\n  }\n}\n',
+    },
+    {
+      name: "block comment before the closing brace",
+      text: '{\n  "mcp": {\n    "servers": {\n      "other": { "command": "x" }\n      /* keep */\n    }\n  }\n}\n',
+    },
+    { name: "empty servers object", text: '{ "mcp": { "servers": {} } }\n' },
+  ];
+
+  for (const { name, text } of openCodeCases) {
+    it("OpenCode opencode.jsonc: " + name, () => {
+      const first = mergeOpenCodeConfig(text, "nix-super-skill", entry, { jsonc: true });
+      expect(first.changed).toBe(true);
+      const parsed = parseJsonc<any>(first.content, { allowTrailingCommas: true });
+      expect(parsed.mcp.servers["nix-super-skill"]).toEqual(entry);
+      if (name !== "empty servers object") expect(parsed.mcp.servers.other).toEqual({ command: "x" });
+      const second = mergeOpenCodeConfig(first.content, "nix-super-skill", entry, { jsonc: true });
+      expect(second.changed).toBe(false);
+      expect(second.content).toBe(first.content);
+    });
+  }
+
+  it("installs into an opencode.jsonc whose servers object ends with a comment", async () => {
+    const configPath = join(home, ".config", "opencode", "opencode.jsonc");
+    await mkdir(join(home, ".config", "opencode"), { recursive: true });
+    const original =
+      '{\n  "theme": "dark",\n  "mcp": {\n    "servers": {\n      "other": { "command": "x" }\n      // keep this server\n    }\n  }\n}\n';
+    await writeFile(configPath, original);
+
+    const first = await install();
+    expect(first.changes.find((change) => change.path === configPath)?.action).toBe("updated");
+    const updated = await readFile(configPath, "utf8");
+    const parsed = parseJsonc<any>(updated);
+    expect(parsed.theme).toBe("dark");
+    expect(parsed.mcp.servers.other).toEqual({ command: "x" });
+    expect(parsed.mcp.servers["nix-super-skill"].type).toBe("local");
+    expect(updated).toContain("// keep this server");
+
+    const second = await install();
+    expect(second.changes.find((change) => change.path === configPath)?.action).toBe("unchanged");
+    expect(await readFile(configPath, "utf8")).toBe(updated);
+  });
+});
+
 describe("review regressions", () => {
   it("rejects non-string object keys", () => {
     expect(() => mergeOpenCodeConfig("{ true: 1 }\n", "nix-super-skill", { type: "local" })).toThrow(

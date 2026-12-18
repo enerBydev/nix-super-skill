@@ -314,16 +314,36 @@ function setObjectMember(
   const hasMembers = (node.members?.size ?? 0) > 0;
   const entry = JSON.stringify(key) + ": " + prettyEntry(value, innerIndent);
   if (hasMembers) {
-    // Insert before the whitespace that precedes the closing brace, so the
-    // separator stays attached to the last value (",\n  new") instead of
-    // landing after that whitespace ("}\n  ,"). An existing trailing comma
-    // is reused so the insertion never yields ",,".
-    const before = text.slice(0, closing);
-    const whitespace = /[ \t\r\n]*$/.exec(before)![0];
-    const head = before.slice(0, before.length - whitespace.length);
-    const separator = /,\s*$/.test(before) ? "" : ",";
+    // Anchor on the end of the last member's VALUE, not on the last
+    // non-whitespace character: a comment may follow the value, and a comma
+    // placed after a // comment would be swallowed by it. Only a real comma
+    // outside comments counts as an existing separator (a comma inside
+    // "// keep this server," does not).
+    let lastValueEnd = -1;
+    for (const memberNode of node.members?.values() ?? []) {
+      lastValueEnd = Math.max(lastValueEnd, memberNode.value.end);
+    }
+    let separator: number | undefined;
+    for (let index = lastValueEnd; index < closing; index += 1) {
+      if (text[index] === "/" && text[index + 1] === "/") {
+        const end = text.indexOf("\n", index);
+        if (end === -1 || end >= closing) break;
+        index = end;
+      } else if (text[index] === "/" && text[index + 1] === "*") {
+        const end = text.indexOf("*/", index + 2);
+        if (end === -1 || end >= closing) break;
+        index = end + 1;
+      } else if (text[index] === ",") {
+        separator = index;
+        break;
+      }
+    }
+    // Insert after the value (adding the comma) or after the existing comma,
+    // leaving any trailing comment in place after the new member.
+    const insertAt = separator === undefined ? lastValueEnd : separator + 1;
+    const prefix = separator === undefined ? "," : "";
     return {
-      text: head + separator + "\n" + innerIndent + entry + whitespace + text.slice(closing),
+      text: text.slice(0, insertAt) + prefix + "\n" + innerIndent + entry + text.slice(insertAt),
       changed: true,
     };
   }
