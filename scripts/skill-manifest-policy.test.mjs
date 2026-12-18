@@ -64,15 +64,23 @@ test("parses only the host naming table rows, not prose", () => {
 });
 
 test("host naming rows resolve to real tools for every host", () => {
-  const hosts = ["codex", "opencode", "opencode-codemode", "claude-code"];
+  const hosts = ["codex", "opencode", "opencode-codemode", "claude-code", "gemini"];
   assert.deepEqual(
     hosts.map((host) => hostToolName("nix.eval", host)),
-    ["nix.eval", "nix-super-skill_nix_eval", 'tools["nix-super-skill"].nix_eval', "mcp__nix-super-skill__nix_eval"]
+    [
+      "nix.eval",
+      "nix-super-skill_nix_eval",
+      'tools["nix-super-skill"].nix_eval',
+      "mcp__nix-super-skill__nix_eval",
+      "mcp_nix-super-skill_nix.eval",
+    ]
   );
   for (const host of hosts) {
     const example = hostToolName("nix.eval", host).match(/nix_[a-z0-9_]+/)?.[0];
     if (example) assert.equal(canonicalToolForExample(example), "nix.eval");
   }
+  // Gemini keeps the dotted tool name, so its FQN maps back without flattening.
+  assert.equal(canonicalToolForExample("mcp_nix-super-skill_nix.eval"), "nix.eval");
   assert.throws(() => hostToolName("nix.eval", "unknown-host"));
 });
 
@@ -107,8 +115,15 @@ test("a row with the right tool but the wrong host label fails", () => {
 });
 
 test("an unverified host row must say expected", () => {
-  const claimed = realSkillMarkdown.replace(" (expected, not verified here)", "");
-  assert.ok(validateSkillMarkdown(claimed).some((error) => error.includes("must say expected")));
+  for (const { label, verified } of HOST_NAME_EXPECTATIONS.filter((entry) => !entry.verified)) {
+    const line = realSkillMarkdown.split(/\r?\n/).find((entry) => entry.startsWith(`| ${label} |`));
+    assert.ok(line, `fixture must have a ${label} row`);
+    const claimed = realSkillMarkdown.replace(line, line.replace(" (expected, not verified here)", ""));
+    assert.ok(
+      validateSkillMarkdown(claimed).some((error) => error.includes("must say expected")),
+      `removing expected from the ${label} row must fail`
+    );
+  }
 });
 
 test("extracts unique underscore examples from markdown", () => {

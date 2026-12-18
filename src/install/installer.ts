@@ -8,8 +8,11 @@ import { dirname, join, resolve } from "node:path";
 
 export const SKILL_ID = "nix-super-skill";
 
-export type InstallHost = "opencode" | "claude" | "codex";
+export type InstallHost = "opencode" | "claude" | "codex" | "gemini";
 export type InstallScope = "global" | "project";
+
+/** Every host accepted by --host, in help-text order. */
+const INSTALL_HOSTS: readonly InstallHost[] = ["opencode", "claude", "codex", "gemini"];
 
 export interface InstallOptions {
   host: InstallHost;
@@ -31,6 +34,8 @@ export interface InstallOptions {
   xdgConfigHome?: string;
   /** Claude Code config directory; defaults to <home>/.claude. */
   claudeConfigDir?: string;
+  /** Gemini CLI config directory; defaults to <home>/.gemini. */
+  geminiConfigDir?: string;
 }
 
 export type ChangeAction = "created" | "updated" | "unchanged" | "skipped";
@@ -77,10 +82,10 @@ export function parseInstallArgs(args: string[]): ParsedInstallArgs {
     const arg = args[index]!;
     if (arg === "--host") {
       const value = args[index + 1];
-      if (value !== "opencode" && value !== "claude" && value !== "codex") {
-        throw new Error("--host requires one of: opencode, claude, codex");
+      if (!INSTALL_HOSTS.includes(value as InstallHost)) {
+        throw new Error("--host requires one of: " + INSTALL_HOSTS.join(", "));
       }
-      parsed.host = value;
+      parsed.host = value as InstallHost;
       index += 1;
     } else if (arg === "--global") {
       parsed.scope = "global";
@@ -381,8 +386,11 @@ export function mergeOpenCodeConfig(
   return { content: result.text, changed: result.changed };
 }
 
-/** Merge mcpServers.<name> into a Claude Code .mcp.json / ~/.claude.json. */
-export function mergeClaudeConfig(
+/**
+ * Merge mcpServers.<name> into a strict-JSON config that uses the standard
+ * mcpServers object (Claude Code and Gemini CLI).
+ */
+function mergeMcpServersConfig(
   text: string,
   serverName: string,
   serverEntry: Record<string, unknown>
@@ -396,6 +404,27 @@ export function mergeClaudeConfig(
     : setObjectMember(text, scanned.root, "mcpServers", { [serverName]: merged }, unit);
   if (result.changed) verifyServerEntry(result.text, ["mcpServers", serverName], serverEntry, {});
   return { content: result.text, changed: result.changed };
+}
+
+/** Merge mcpServers.<name> into a Claude Code .mcp.json / ~/.claude.json. */
+export function mergeClaudeConfig(
+  text: string,
+  serverName: string,
+  serverEntry: Record<string, unknown>
+): { content: string; changed: boolean } {
+  return mergeMcpServersConfig(text, serverName, serverEntry);
+}
+
+/**
+ * Merge mcpServers.<name> into ~/.gemini/settings.json or the project
+ * .gemini/settings.json. Gemini settings are strict JSON (no JSONC).
+ */
+export function mergeGeminiConfig(
+  text: string,
+  serverName: string,
+  serverEntry: Record<string, unknown>
+): { content: string; changed: boolean } {
+  return mergeMcpServersConfig(text, serverName, serverEntry);
 }
 
 function tomlString(value: string): string {
@@ -710,12 +739,20 @@ function claudeConfigRoot(options: InstallOptions): string {
   return options.claudeConfigDir ?? join(options.home, ".claude");
 }
 
+/** Gemini CLI's config directory: ~/.gemini (the docs document no env override). */
+function geminiConfigRoot(options: InstallOptions): string {
+  return options.geminiConfigDir ?? join(options.home, ".gemini");
+}
+
 function hostRoot(options: InstallOptions): string {
   if (options.host === "opencode") {
     return options.scope === "global" ? openCodeConfigRoot(options) : join(options.cwd, ".opencode");
   }
   if (options.host === "claude") {
     return options.scope === "global" ? claudeConfigRoot(options) : join(options.cwd, ".claude");
+  }
+  if (options.host === "gemini") {
+    return options.scope === "global" ? geminiConfigRoot(options) : join(options.cwd, ".gemini");
   }
   return options.scope === "global"
     ? options.codexHome ?? join(options.home, ".codex")
@@ -767,17 +804,23 @@ function instructionsPath(options: InstallOptions): string {
   if (options.host === "claude") {
     return options.scope === "global" ? join(claudeConfigRoot(options), "CLAUDE.md") : join(options.cwd, "CLAUDE.md");
   }
+  if (options.host === "gemini") {
+    // Gemini reads ~/.gemini/GEMINI.md and GEMINI.md from the workspace up.
+    return options.scope === "global" ? join(geminiConfigRoot(options), "GEMINI.md") : join(options.cwd, "GEMINI.md");
+  }
   // Codex discovers AGENTS.md at the project root; config.toml stays in .codex.
   return options.scope === "global" ? join(hostRoot(options), "AGENTS.md") : join(options.cwd, "AGENTS.md");
 }
 
-function toolFirstDirective(host: InstallHost): string {
+export function toolFirstDirective(host: InstallHost): string {
   const name =
     host === "opencode"
       ? "nix-super-skill_nix_* (for example nix-super-skill_nix_eval)"
       : host === "claude"
         ? "mcp__nix-super-skill__nix_* (for example mcp__nix-super-skill__nix_eval)"
-        : "nix.* (for example nix.eval)";
+        : host === "gemini"
+          ? "mcp_nix-super-skill_nix.* (for example mcp_nix-super-skill_nix.eval)"
+          : "nix.* (for example nix.eval)";
   return (
     "For Nix work, call a Nix tool before running the nix CLI: the tools are " +
     name +
@@ -919,6 +962,15 @@ function plan(options: InstallOptions, sourceDir: string): InstallPlan {
       path: options.scope === "global" ? join(claudeConfigRoot(options), ".claude.json") : join(options.cwd, ".mcp.json"),
       backup: true,
       merge: (current) => mergeClaudeConfig(current ?? "{}\n", SKILL_ID, server),
+    });
+  } else if (options.host === "gemini") {
+    // Gemini reads stdio servers from the top-level mcpServers object in
+    // settings.json; the tool FQN is mcp_<server>_<tool>.
+    const server = { command: options.execPath, args: [options.cliPath, "mcp"] };
+    configs.push({
+      path: join(hostRoot(options), "settings.json"),
+      backup: true,
+      merge: (current) => mergeGeminiConfig(current ?? "{}\n", SKILL_ID, server),
     });
   } else {
     configs.push({

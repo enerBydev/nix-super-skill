@@ -21,6 +21,7 @@ export const HOST_NAME_EXPECTATIONS = [
   { host: "opencode", label: "OpenCode (direct)", verified: true },
   { host: "opencode-codemode", label: "OpenCode Code Mode", verified: true },
   { host: "claude-code", label: "Claude Code", verified: false },
+  { host: "gemini", label: "Gemini CLI", verified: false },
 ];
 
 /**
@@ -107,6 +108,9 @@ export function hostToolName(canonicalName, host) {
       return `tools["${skillId}"].${flat}`;
     case "claude-code":
       return `mcp__${skillId}__${flat}`;
+    case "gemini":
+      // Gemini assigns every MCP tool the FQN mcp_<server>_<tool>, keeping dots.
+      return `mcp_${skillId}_${canonicalName}`;
     default:
       throw new Error(`unknown host ${host}`);
   }
@@ -148,8 +152,12 @@ export function dottedToolExamples(markdown) {
 
 /** Maps a host-prefixed example back to the canonical tool name, or undefined when it names no tool. */
 export function canonicalToolForExample(example, inventory = TOOL_INVENTORY) {
-  const flat = example.replace(/^nix-super-skill_/, "").replace(/^mcp__nix-super-skill__/, "");
-  return inventory.find((name) => name.replaceAll(".", "_") === flat);
+  const flat = example
+    .replace(/^nix-super-skill_/, "")
+    .replace(/^mcp__nix-super-skill__/, "")
+    .replace(/^mcp_nix-super-skill_/, "");
+  // Gemini keeps the dotted tool name after the server prefix; other hosts flatten it.
+  return inventory.find((name) => name === flat || name.replaceAll(".", "_") === flat);
 }
 
 /** Whether a dotted name (with `*` wildcards) names at least one inventory tool. */

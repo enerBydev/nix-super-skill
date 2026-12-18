@@ -53,6 +53,7 @@ npx -y nix-super-skill install
 # Choose the host and scope
 npx -y nix-super-skill install --host claude --project
 npx -y nix-super-skill install --host codex
+npx -y nix-super-skill install --host gemini
 
 # Preview without writing anything
 npx -y nix-super-skill install --dry-run
@@ -60,7 +61,7 @@ npx -y nix-super-skill install --dry-run
 
 | Option | Values | Default |
 |--------|--------|---------|
-| `--host` | `opencode`, `claude`, `codex` | `opencode` |
+| `--host` | `opencode`, `claude`, `codex`, `gemini` | `opencode` |
 | `--global` / `--project` | Install scope | `--global` |
 | `--dry-run` | Print the planned changes, write nothing | off |
 | `--force` | Overwrite skill files that differ from the packaged ones | off |
@@ -73,6 +74,7 @@ What each host gets:
 | OpenCode | `~/.config/opencode/skills/nix-super-skill/` (global) or `.opencode/skills/nix-super-skill/` (project) | `mcp.servers.nix-super-skill` in `opencode.json`/`opencode.jsonc` | `~/.config/opencode/plugins/nix-super-skill/` (global) or `.opencode/plugins/nix-super-skill/` (project); skip with `--no-plugin` | managed block in `~/.config/opencode/AGENTS.md` or `./AGENTS.md` |
 | Claude Code | `~/.claude/skills/nix-super-skill/` or `.claude/skills/nix-super-skill/` | `mcpServers.nix-super-skill` in `~/.claude.json` (global) or `.mcp.json` (project) | - | managed block in `~/.claude/CLAUDE.md` or `./CLAUDE.md` |
 | Codex | `~/.codex/skills/nix-super-skill/` or `.codex/skills/nix-super-skill/` | `[mcp_servers.nix-super-skill]` in `config.toml` | - | managed block in `~/.codex/AGENTS.md` or `./AGENTS.md` |
+| Gemini | `~/.gemini/skills/nix-super-skill/` or `.gemini/skills/nix-super-skill/` | `mcpServers.nix-super-skill` in `~/.gemini/settings.json` (global) or `.gemini/settings.json` (project) | - (activation is model-decided via `activate_skill`, not a plugin hook) | managed block in `~/.gemini/GEMINI.md` or `./GEMINI.md` |
 
 The OpenCode plugin is copied from the same package as the CLI (version-locked,
 no npm resolution at host startup) into the `plugins/` directory that OpenCode
@@ -84,7 +86,9 @@ pre-existing `AGENTS.md`/`CLAUDE.md` keeps its unrelated content.
 
 Global directories honor the host environment: `XDG_CONFIG_HOME` for OpenCode
 (default `~/.config`), `CLAUDE_CONFIG_DIR` for Claude Code (default
-`~/.claude`) and `CODEX_HOME` for Codex (default `~/.codex`).
+`~/.claude`) and `CODEX_HOME` for Codex (default `~/.codex`). Gemini uses
+`~/.gemini`; its docs document no environment override, so the install API
+exposes `geminiConfigDir` for embedders instead.
 
 The registered server launches this CLI with `node <absolute path to cli.js> mcp`;
 no npx or network lookup happens at MCP startup. OpenCode and Codex are verified
@@ -95,7 +99,11 @@ prompt untouched, and show the MCP server connected in `GET /api/mcp` - all
 with `resume: false`, so no model call and no credentials are needed. In CI it
 runs in strict mode (a missing build or OpenCode CLI fails instead of
 skipping) inside a 25-minute job timeout. Claude Code's `.mcp.json` is read by
-the host but the server stays pending until the directory is trusted. See the
+the host but the server stays pending until the directory is trusted. Gemini
+configuration is generated but not tested: the CLI was not installed, so
+nothing was executed against the real host, and Gemini's skill activation is
+model-decided (`activate_skill` plus user confirmation), not a deterministic
+plugin hook. See the
 [host support and execution matrix](./docs/public/host-support.md).
 
 Then in OpenCode:
@@ -166,6 +174,8 @@ Layers: **discovery** (host finds the configuration), **instructions** (skill or
 | Gemini | Not tested | Not tested | Not tested | Not tested | Not tested |
 
 Native discovery and loading differ by host. MCP interoperability does not imply that every host automatically installs the skill, registers hooks, or exposes slash commands. In OpenCode v2.4.3, `opencode debug config` resolves a project MCP server while `opencode mcp list` has been inconsistent (`connected`, `pending`, `failed`, or not listed); treat `debug config` as authoritative for discovery.
+
+The Gemini installer writes skill files, an `mcpServers` entry and a `GEMINI.md` block, but no Gemini layer has been executed (the CLI was not installed). Gemini discovers skills by injecting their name and description into the prompt and lets the **model** decide to call `activate_skill`; the user then confirms before the SKILL.md body is loaded. That is not deterministic like the OpenCode plugin's prompt hook.
 
 ### REST API
 

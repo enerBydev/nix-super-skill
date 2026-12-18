@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,6 +34,29 @@ describe("install command", () => {
 
   it("rejects an invalid host", async () => {
     await expect(main(["install", "--host", "vim"])).rejects.toThrow("--host requires one of");
+  });
+
+  it("accepts --host gemini and writes nothing on a dry run", async () => {
+    const pkg = join(tempDir, "pkg");
+    await mkdir(join(pkg, ".opencode", "skills", "nix-super-skill"), { recursive: true });
+    await mkdir(join(pkg, ".opencode", "skill", "nix-super-skill"), { recursive: true });
+    await writeFile(join(pkg, ".opencode", "skills", "nix-super-skill", "SKILL.md"), "skill");
+    await writeFile(join(pkg, ".opencode", "skill", "nix-super-skill", "USAGE.md"), "usage");
+    const output: string[] = [];
+    vi.mocked(console.log).mockImplementation((line: unknown) => {
+      output.push(String(line));
+    });
+
+    await runInstallCommand(["--host", "gemini", "--project", "--dry-run"], {
+      home,
+      cwd: project,
+      cliPath: join(pkg, "dist", "cli.js"),
+    });
+
+    expect(output.join("\n")).toContain("host: gemini");
+    expect(output.join("\n")).toContain("dry run");
+    expect(existsSync(join(home, ".gemini"))).toBe(false);
+    expect(existsSync(join(project, ".gemini"))).toBe(false);
   });
 
   it("warns when the CLI runs from an npx cache and still plans the install", async () => {

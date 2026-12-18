@@ -19,6 +19,7 @@ Layers:
 |--------|---------|
 | **Validated** | Executed with evidence: a deterministic check or a recorded agent session. |
 | **Blocked** | An attempt was made, but an external condition (trust, credentials, provider errors) prevented the layer from completing. |
+| **Generated, not tested** | The installer generates the host's documented configuration, but the host never executed it. |
 | **Not tested** | No attempt or no evidence yet. |
 | **N/A** | The layer does not apply to that host. |
 
@@ -30,10 +31,12 @@ Layers:
 | OpenCode | Validated | Validated (skill expanded on plugin attach; AGENTS.md not exercised) | Validated (agent session + deterministic proof) | Validated (agent session) | Validated (plugin load + prompt hook; deterministic proof) |
 | Claude Code | Validated (registration) | Not tested | Blocked (directory trust) | Not tested | Not tested |
 | Codex | Validated | Not tested | Validated | Validated | N/A |
-| Gemini | Not tested | Not tested | Not tested | Not tested | Not tested |
+| Gemini | Generated, not tested | Generated, not tested | Generated, not tested | Generated, not tested | Generated, not tested (no hook shipped) |
 
 Tested on 2026-12-09 with Node.js v24.22.3, Nix 2.35.6, OpenCode v2.4.3,
-Claude Code 2.1.337, and codex-cli 0.167.2. The Gemini CLI was not installed.
+Claude Code 2.1.337, and codex-cli 0.167.2. The Gemini CLI was not installed,
+so every Gemini cell above is generated configuration only: the installer
+writes the files Gemini documents, but no Gemini layer was executed.
 OpenCode plugin discovery and loading were re-checked on 2026-12-13 with
 OpenCode v2.4.3 in an isolated `HOME`, and the deterministic activation proof
 was executed on 2026-12-18 with the same version. Versions matter: host
@@ -51,6 +54,7 @@ connected by the host itself during the checks below; everything else is
 | OpenCode | `mcp.servers.nix-super-skill` (`type: local`, `command: [node, <abs cli.js>, mcp]`) in `opencode.json`/`opencode.jsonc`, skill files in `skills/nix-super-skill/`, activation plugin in `plugins/nix-super-skill/`, managed block in `AGENTS.md` | **Verified**: `opencode debug config --standalone` resolved the installed MCP entry with an isolated `HOME`, and `opencode serve` loaded the installed plugin and attached the skill to a Nix prompt (see below) |
 | Codex | `[mcp_servers.nix-super-skill]` in `config.toml`, managed block in `AGENTS.md`, skill files in `skills/nix-super-skill/` | **Verified registration**: `codex mcp list --json` with an isolated `CODEX_HOME` returned the server as enabled stdio. Instruction loading from `AGENTS.md` was not exercised |
 | Claude Code | `mcpServers.nix-super-skill` in `.mcp.json` (project) or `~/.claude.json` (global), skill files in `skills/nix-super-skill/`, managed block in `CLAUDE.md` | **Generated config**: `claude mcp list` reads the entry but reports `Pending approval` until the directory is trusted; the server was not health-checked, and `CLAUDE.md` loading was not tested |
+| Gemini | `mcpServers.nix-super-skill` (`command`, `args`) in `~/.gemini/settings.json` (global) or `.gemini/settings.json` (project), skill files in `skills/nix-super-skill/`, managed block in `GEMINI.md` | **Generated config, not tested**: the Gemini CLI was not installed. The tool name `mcp_nix-super-skill_nix.eval` is expected from the official docs and was never observed |
 
 The installer never edits a config in a way that drops other settings. JSONC
 comments and formatting are preserved by editing only the affected span.
@@ -70,13 +74,17 @@ Global paths follow the host environment: OpenCode uses
 `$XDG_CONFIG_HOME/opencode` (default `~/.config/opencode`), Claude Code uses
 `$CLAUDE_CONFIG_DIR` (default `~/.claude`, including the user
 `.claude.json`), and Codex uses `$CODEX_HOME` (default `~/.codex`). An empty
-variable is treated as unset.
+variable is treated as unset. Gemini uses `~/.gemini`; its documentation
+lists no environment override, so the install API exposes a
+`geminiConfigDir` option instead (default `~/.gemini`).
 
 The managed instruction block is written to `AGENTS.md` for OpenCode
 (`$XDG_CONFIG_HOME/opencode/AGENTS.md` globally, project root with
-`--project`) and Codex, and to `CLAUDE.md` for Claude Code
-(`$CLAUDE_CONFIG_DIR/CLAUDE.md` globally, project root with `--project`).
-Markers are host-specific (`<!-- nix-super-skill:begin:opencode -->`); Codex
+`--project`) and Codex, to `CLAUDE.md` for Claude Code
+(`$CLAUDE_CONFIG_DIR/CLAUDE.md` globally, project root with `--project`), and
+to `GEMINI.md` for Gemini (`~/.gemini/GEMINI.md` globally, project root with
+`--project`). Markers are host-specific
+(`<!-- nix-super-skill:begin:opencode -->`); Codex
 keeps the original `<!-- nix-super-skill:begin -->` markers so blocks written
 by earlier releases stay managed, and OpenCode/Codex can both own a block in
 the same project `AGENTS.md`. Unrelated content is preserved, an existing
@@ -248,9 +256,47 @@ Version: Claude Code 2.1.337.
 ### Gemini
 
 The Gemini CLI was not installed (`gemini: command not found`), so no layer was
-tested. This repository ships no Gemini-specific integration; only the generic
-MCP server could apply in principle. Do not claim Gemini support without running
-the matrix on a machine where the CLI is available.
+executed. What the repository ships is **generated configuration**, based on the
+official Gemini CLI documentation, not on a run:
+
+- **Discovery: generated, not tested.** `nix-super-skill install --host gemini`
+  writes `mcpServers.nix-super-skill` with `command` and `args` to
+  `~/.gemini/settings.json` (global) or `<project>/.gemini/settings.json`
+  (project), and copies `SKILL.md`/`USAGE.md` to
+  `~/.gemini/skills/nix-super-skill/` (global) or
+  `<project>/.gemini/skills/nix-super-skill/` (project). Gemini documents
+  `settings.json` as strict JSON (no JSONC), so a JSONC settings file is
+  rejected untouched with a clear error.
+- **Instructions: generated, not tested.** A managed
+  `<!-- nix-super-skill:begin:gemini -->` block is written to
+  `~/.gemini/GEMINI.md` (global) or `<project>/GEMINI.md` (project). Gemini's
+  skill discovery injects only the skill name and description into the system
+  prompt; the **model** decides to call `activate_skill`, the user confirms,
+  and only then is the SKILL.md body injected. Activation is therefore
+  model-decided, unlike the OpenCode plugin's prompt hook, and nothing here
+  proves the model will choose it.
+- **MCP: generated, not tested.** Gemini reads stdio servers from the top-level
+  `mcpServers` object. Its documented MCP tool naming is
+  `mcp_<serverName>_<toolName>`, with characters outside `[A-Za-z0-9_\-.:]`
+  replaced by `_`. This server's tools are therefore expected as
+  `mcp_nix-super-skill_nix.eval`: the dot in `nix.eval` is allowed, and the
+  server name `nix-super-skill` is untouched because hyphens are allowed (the
+  docs recommend hyphens over underscores, since the policy parser splits the
+  FQN on the first underscore after `mcp_`). This is expected from the
+  documentation, never verified:
+  <https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md>.
+- **Tools: generated, not tested.** No Gemini tool listing or invocation was
+  executed.
+- **Hooks / slash commands: N/A.** No Gemini-specific hook or slash command is
+  shipped.
+
+The packaged `SKILL.md` follows the Agent Skills layout Gemini documents (a
+directory containing `SKILL.md`, with `name` and `description` frontmatter;
+the name matches its directory and is lowercase with hyphens):
+<https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/skills.md>.
+
+Do not claim Gemini support without running the matrix on a machine where the
+CLI is installed.
 
 ## Repeatable check
 
@@ -275,8 +321,10 @@ performs the deterministic, no-LLM checks:
   list, and call `nix.pipeline.list` and (when Nix is available) `nix.eval`;
 - registers a Claude Code project server in an isolated `HOME` and
   `CLAUDE_CONFIG_DIR`, then records the health-check status;
-- skips host CLIs that are not installed;
-- never calls an LLM.
+- skips host CLIs that are not installed; Gemini always skips, because its
+  install support is generated, not tested, and the check has no verified
+  non-LLM command for it;
+- never calls an LLM, and never reports Gemini as PASS.
 
 ```bash
 ONNXRUNTIME_NODE_INSTALL=skip npm ci
@@ -294,7 +342,7 @@ exits non-zero only when an executed deterministic check fails.
 - Codex instruction loading (the installer writes an `AGENTS.md` block, but
   loading it was not exercised).
 - Claude Code MCP health or tool execution, or `CLAUDE.md` loading.
-- Gemini discovery, MCP, tools, or hooks.
+- Gemini discovery, MCP, tools, hooks, skill activation, or `GEMINI.md` loading (the install configuration is generated only).
 - OpenCode `AGENTS.md` loading, model-context directive injection, tool-hook
   execution, or the `/nix` slash command. What was validated is the plugin
   loading from the installed `plugins/nix-super-skill/` directory and the
