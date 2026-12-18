@@ -100,6 +100,38 @@ jobs:
       - name: Run integration tests
         run: npm run test:integration
 
+  opencode-host-proof:
+    name: OpenCode Activation Proof
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build project
+        run: npm run build
+
+      - name: Install OpenCode CLI
+        run: npm install -g @opencode/cli@2.4.3 # zizmor: ignore[adhoc-packages] exact OpenCode CLI version; not a project dependency.
+
+      # The proof SKIPs (exit 0) when the CLI is missing; in CI that would hide
+      # a broken install step, so fail here instead.
+      - name: Verify OpenCode CLI
+        run: opencode --version
+
+      - name: Run OpenCode activation proof
+        run: node scripts/check-opencode-plugin.mjs
+
   e2e-tests:
     name: E2E Tests
     runs-on: ubuntu-latest
@@ -200,7 +232,7 @@ jobs:
   build:
     name: Build (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
-    needs: [lint-and-typecheck, unit-tests, integration-tests, e2e-tests, benchmark-tests, coverage]
+    needs: [lint-and-typecheck, unit-tests, integration-tests, opencode-host-proof, e2e-tests, benchmark-tests, coverage]
     strategy:
       fail-fast: false
       matrix:

@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { runOpenCodePluginProof } from "./lib/opencode-plugin-proof.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const cli = join(root, "dist", "cli.js");
@@ -188,6 +189,10 @@ async function checkOpenCode() {
     return;
   }
   const version = versionOf("opencode");
+  // The deterministic activation proof is shared with
+  // scripts/check-opencode-plugin.mjs and the vitest host test; it reports
+  // through this matrix formatter.
+  await runOpenCodePluginProof({ root, report });
   const projectDir = await mkdtemp(join(tmpdir(), "nss-opencode-"));
   try {
     await writeFile(

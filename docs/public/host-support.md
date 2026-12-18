@@ -27,7 +27,7 @@ Layers:
 | Host | Discovery | Instructions | MCP | Tools | Hooks / slash commands |
 |------|-----------|--------------|-----|-------|------------------------|
 | Generic MCP stdio client | N/A (manual stdio config) | N/A | Validated | Validated | N/A |
-| OpenCode | Validated | Validated (skill expanded on plugin attach; AGENTS.md not exercised) | Validated (agent session) | Validated (agent session) | Validated (plugin load + prompt hook) |
+| OpenCode | Validated | Validated (skill expanded on plugin attach; AGENTS.md not exercised) | Validated (agent session + deterministic proof) | Validated (agent session) | Validated (plugin load + prompt hook; deterministic proof) |
 | Claude Code | Validated (registration) | Not tested | Blocked (directory trust) | Not tested | Not tested |
 | Codex | Validated | Not tested | Validated | Validated | N/A |
 | Gemini | Not tested | Not tested | Not tested | Not tested | Not tested |
@@ -35,8 +35,9 @@ Layers:
 Tested on 2026-12-09 with Node.js v24.22.3, Nix 2.35.6, OpenCode v2.4.3,
 Claude Code 2.1.337, and codex-cli 0.167.2. The Gemini CLI was not installed.
 OpenCode plugin discovery and loading were re-checked on 2026-12-13 with
-OpenCode v2.4.3 in an isolated `HOME`. Versions matter: host behavior changes
-between releases.
+OpenCode v2.4.3 in an isolated `HOME`, and the deterministic activation proof
+was executed on 2026-12-18 with the same version. Versions matter: host
+behavior changes between releases.
 
 ## Installer (`nix-super-skill install`)
 
@@ -119,14 +120,17 @@ Version: OpenCode v2.4.3.
   `skills/<id>/skill.yaml` and the singular `skill/<id>/skill.yaml` are not.
   The plugin attach check above shows the host expands an attached skill id
   into the full `<skill_content>` text. The installer's `AGENTS.md` block was
-  not exercised, and the server's `GET /api/skill` endpoint returned an empty
-  list even with a probe `SKILL.md` in the global skills directory, so it
-  provides no evidence either way.
-- **MCP and tools: validated by an agent session.** A real agent executed MCP
-  tools from this server. The deterministic script does not repeat this because
-  it would require an LLM call. `GET /api/mcp` in standalone mode also returned
-  an empty list for a project with a resolved MCP entry, so the HTTP API is not
-  authoritative outside a live session either.
+  not exercised. `GET /api/skill` lists a skill only after it is registered
+  (the plugin registers `nix-super-skill` at the first prompt admission); an
+  earlier probe with a `SKILL.md` but no registration returned an empty list,
+  and the proof now asserts the skill appears after the Nix prompt.
+- **MCP and tools: validated by an agent session and by the proof.** A real
+  agent executed MCP tools from this server; the proof does not repeat that
+  because it needs a model. The proof does poll `GET /api/mcp` until the host
+  reports `nix-super-skill` as `connected`, which it did after the lazily
+  started MCP server finished its handshake. An earlier empty `GET /api/mcp`
+  was observed before that connection completed, so treat the endpoint as
+  authoritative only after polling to a terminal status.
 - **Hooks / slash commands: plugin load and prompt hook validated.**
   OpenCode hooks are declared in `skill.yaml`, but they were not exercised
   through the host. The V2 activation plugin (`nix-super-skill install` copies
@@ -143,7 +147,9 @@ Version: OpenCode v2.4.3.
   callback did not fire for a successfully executed `session.shell` API call
   (`echo hook-probe`, exit 0), so tool-hook invocation remains unverified
   without a model-driven tool call, as does directive injection into the model
-  context. The `/nix` command was not exercised.
+  context. The `/nix` command was not exercised. The deterministic proof
+  below covers the plugin load, the expanded skill body, the control prompt,
+  the MCP connection and the skill listing.
 
 `opencode mcp list` is not authoritative for discovery. With the same project
 configuration that `debug config` resolved, it has shown different results across
@@ -154,6 +160,32 @@ runs and modes:
 - `pending` and `failed: Request timed out` in other runs.
 
 Use `opencode debug config` before concluding that MCP is unavailable.
+
+**Deterministic activation proof.** `scripts/check-opencode-plugin.mjs`
+(also run by `npm run check:hosts` and by
+`tests/integration/opencode-plugin-host.integration.test.ts`) installs the
+built skill into an isolated `HOME` with its own XDG directories, starts
+`opencode serve` on an ephemeral loopback port, and asserts, without an LLM
+call or credentials:
+
+- the installer wrote the skill and the activation plugin under
+  `$XDG_CONFIG_HOME/opencode`, and nothing under `HOME/.config/opencode`;
+- the host log shows the plugin loading from the installed
+  `plugins/nix-super-skill` directory;
+- a Nix prompt enqueued with `resume: false` has `nix-super-skill` in
+  `payload.skills` **and** the expanded body (a marker line taken from the
+  installed `SKILL.md`, so an id alone fails);
+- a control prompt ("write me a haiku about penguins"), also
+  `resume: false`, has no `nix-super-skill` entry;
+- `GET /api/mcp` reports the server `connected` (polled with a bounded
+  timeout, because the MCP server connects lazily after the HTTP server);
+- `GET /api/skill` lists `nix-super-skill`.
+
+The proof raises only the host's MCP startup budget in the throwaway project
+config; it does not change the installer, the plugin or the MCP server. It
+skips (not fails) when the `opencode` CLI or `dist/cli.js` is missing. CI runs
+it with the OpenCode CLI pinned exactly to `@opencode/cli@2.4.3`, the version
+verified here.
 
 ### Codex
 
@@ -223,6 +255,9 @@ performs the deterministic, no-LLM checks:
   and `devenv.nix` artifacts, and the 7 pipelines;
 - resolves an OpenCode project MCP entry with `opencode debug config` and records
   the `opencode mcp list` status as information only;
+- runs the OpenCode activation proof (isolated `HOME`, installed plugin, Nix
+  prompt with id and expanded body, control prompt without the skill,
+  `GET /api/mcp` connection, `GET /api/skill` listing);
 - registers and discovers a Codex stdio server in an isolated `CODEX_HOME`,
   then drives `codex app-server` JSON-RPC to connect to it, verify the tool
   list, and call `nix.pipeline.list` and (when Nix is available) `nix.eval`;
@@ -237,9 +272,9 @@ npm run build
 npm run check:hosts
 ```
 
-On the tested machine the summary was `11 passed, 0 failed, 1 skipped` (Gemini
-skipped). The script exits non-zero only when an executed deterministic check
-fails.
+On the machine used for this change the summary was `23 passed, 0 failed, 1
+skipped` (Gemini skipped), including the 10 OpenCode proof checks. The script
+exits non-zero only when an executed deterministic check fails.
 
 ## Not claimed
 
