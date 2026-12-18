@@ -1,6 +1,9 @@
 import { EventEmitter } from "node:events";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { spawn } from "child_process";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { NixExecutor } from "../../../src/core/nix-executor.js";
 
 vi.mock("child_process", async (importOriginal) => {
@@ -180,6 +183,36 @@ describe("NixExecutor command contracts", () => {
     expect(result.metadata?.["stderr"]).toContain("<redacted>");
     expect(result.metadata?.["stderr"]).not.toContain("secret-value");
     expect(result.metadata?.["stderr"]).not.toContain("abc123");
+  });
+
+  it("passes an absolute DIR to direnv exec while keeping a relative spawn cwd", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "direnv-relative-")));
+    const previous = process.cwd();
+    try {
+      await mkdir(join(root, "project"));
+      await writeFile(join(root, "project", ".envrc"), "use flake\n");
+      process.chdir(root);
+
+      const withDirenv = new NixExecutor({
+        nixBinary: "nix",
+        experimentalFeatures: [],
+        sandbox: true,
+        maxBuildTime: 100,
+        direnvExec: true,
+      });
+      const result = await withDirenv.flakeInit({ template: "template", targetDir: "project" });
+      expect(result.success, result.success ? undefined : result.error).toBe(true);
+
+      const direnvCall = spawnMock.mock.calls.find(([command]) => command === "direnv");
+      expect(direnvCall).toBeDefined();
+      const [, args, options] = direnvCall!;
+      expect(args!.slice(0, 3)).toEqual(["exec", join(root, "project"), "nix"]);
+      // The child still runs in the original (relative) cwd.
+      expect((options as { cwd?: string }).cwd).toBe("project");
+    } finally {
+      process.chdir(previous);
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("times out and terminates a stalled process", async () => {

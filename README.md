@@ -321,7 +321,7 @@ The integrations expose the same 32 tools. This is the complete inventory; MCP `
 ### Direnv (`tools.nix.direnv.*`)
 | Tool | Access | Purpose |
 |------|--------|---------|
-| `generate` | Mutating when `write: true` | Generate `.envrc` (`use flake` or `use devenv`); returns content by default, writes only with `write: true`, and replaces an existing file only with `force` (kept as `.envrc.bak`) |
+| `generate` | Mutating (statically classified because `write` is a per-call argument; `write: false` only returns a preview and writes no file) | Generate `.envrc` (`use flake` or `use devenv`); returns content by default, writes only with `write: true`, and replaces an existing file only with `force` (kept as `.envrc.bak`) |
 | `status` | Read-only | Report whether direnv is on `PATH` and its version, whether `.envrc` exists, and whether it appears allowed (never executes it) |
 
 `nix.direnv.generate` never runs `direnv allow`: allowing an `.envrc` executes shell code, so trusting it stays a user action. `use flake` / `use devenv` need direnv plus nix-direnv (or devenv's direnv support). Set `nix.direnvExec: true` to run Nix commands through `direnv exec <dir>` when the command cwd has an `.envrc`.

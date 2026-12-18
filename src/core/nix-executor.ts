@@ -114,8 +114,11 @@ export class NixExecutor {
     // The default (direnvExec unset/false) spawns the binary unchanged.
     const cwdOption = options.options?.cwd;
     const commandCwd = typeof cwdOption === "string" ? cwdOption : process.cwd();
+    // direnv resolves its DIR argument against the child cwd, so a relative
+    // cwd would make it look for <cwd>/<cwd>. Pass an absolute DIR and leave
+    // the original cwd option untouched for the spawned child.
     const envrcDir = this.config.direnvExec && existsSync(join(commandCwd, ".envrc"))
-      ? commandCwd
+      ? resolve(commandCwd)
       : undefined;
     if (envrcDir) {
       span?.setAttribute("nix.direnv_exec", 1);

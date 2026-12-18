@@ -110,18 +110,43 @@ describe("nix.direnv.generate", () => {
       await rm(outside, { recursive: true, force: true });
     }
   });
+
+  it("refuses a dangling .envrc symlink", async () => {
+    const projectDir = await project();
+    await symlink(join(projectDir, "missing-target"), join(projectDir, ".envrc"));
+    const result = await generate.execute({ projectDir, write: true });
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toContain("symlink");
+  });
+
+  it("refuses a symlinked .envrc.bak and leaves .envrc untouched", async () => {
+    const projectDir = await project();
+    await writeFile(join(projectDir, ".envrc"), "use flake # old\n");
+    const outside = await mkdtemp(join(tmpdir(), "direnv-outside-"));
+    try {
+      await writeFile(join(outside, "target"), "outside\n");
+      await symlink(join(outside, "target"), join(projectDir, ".envrc.bak"));
+      const result = await generate.execute({ projectDir, write: true, force: true });
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toContain("symlink");
+      expect(await readFile(join(projectDir, ".envrc"), "utf8")).toBe("use flake # old\n");
+      expect(await readFile(join(outside, "target"), "utf8")).toBe("outside\n");
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("nix.direnv.status", () => {
   let dir: string | undefined;
-  let binDir: string | undefined;
+  let binDirs: string[] = [];
 
   afterEach(async () => {
     vi.unstubAllEnvs();
     if (dir) await rm(dir, { recursive: true, force: true });
-    if (binDir) await rm(binDir, { recursive: true, force: true });
+    for (const binDir of binDirs) await rm(binDir, { recursive: true, force: true });
     dir = undefined;
-    binDir = undefined;
+    binDirs = [];
   });
 
   async function project(withEnvrc = true): Promise<string> {
@@ -131,7 +156,8 @@ describe("nix.direnv.status", () => {
   }
 
   async function fakeDirenv(body: string): Promise<void> {
-    binDir = await mkdtemp(join(tmpdir(), "direnv-bin-"));
+    const binDir = await mkdtemp(join(tmpdir(), "direnv-bin-"));
+    binDirs.push(binDir);
     await writeFile(join(binDir, "direnv"), `#!/bin/sh\n${body}\n`);
     await chmod(join(binDir, "direnv"), 0o755);
     vi.stubEnv("PATH", `${binDir}:/usr/bin:/bin`);
@@ -139,8 +165,9 @@ describe("nix.direnv.status", () => {
 
   it("returns installed:false with a hint instead of an error when direnv is missing", async () => {
     const projectDir = await project();
-    binDir = await mkdtemp(join(tmpdir(), "direnv-empty-bin-"));
-    vi.stubEnv("PATH", binDir);
+    const emptyBin = await mkdtemp(join(tmpdir(), "direnv-empty-bin-"));
+    binDirs.push(emptyBin);
+    vi.stubEnv("PATH", emptyBin);
 
     const result = await status.execute({ projectDir });
     expect(result.success).toBe(true);
@@ -177,16 +204,53 @@ esac`);
     }
   });
 
-  it("reports an allowed .envrc (numeric allowed from older direnv)", async () => {
+  it("honors a boolean allowed value from forks", async () => {
     const projectDir = await project();
     await fakeDirenv(`case "$1" in
   version) echo "2.34.0" ;;
-  status) printf '{"state":{"foundRC":{"allowed":1}}}\\n' ;;
+  status) printf '{"state":{"foundRC":{"allowed":true}}}\\n' ;;
 esac`);
 
     const result = await status.execute({ projectDir });
     expect(result.success).toBe(true);
     if (result.success) expect(result.data).toMatchObject({ allowed: true, allowedSource: "direnv status --json" });
+  });
+
+  // direnv's AllowStatus enum: 0 = allowed, 1 = not allowed, 2 = denied.
+  it.each([
+    [0, true],
+    [1, false],
+    [2, false],
+    [7, false],
+  ])("maps the numeric allow status %i to allowed=%s", async (value, expected) => {
+    const projectDir = await project();
+    await fakeDirenv(`case "$1" in
+  version) echo "2.34.0" ;;
+  status) printf '{"state":{"foundRC":{"allowed":${value}}}}\\n' ;;
+esac`);
+
+    const result = await status.execute({ projectDir });
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data).toMatchObject({ allowed: expected });
+    if (value === 7) {
+      expect(result.data.allowedSource).toContain("unknown allowed value 7");
+      expect(result.data.hint).toContain("unrecognized");
+    }
+  });
+
+  it("draws no trust conclusion when foundRC is null", async () => {
+    const projectDir = await project();
+    await fakeDirenv(`case "$1" in
+  version) echo "2.34.0" ;;
+  status) printf '{"state":{"foundRC":null}}\\n' ;;
+esac`);
+
+    const result = await status.execute({ projectDir });
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data).toMatchObject({ allowed: null, allowedSource: "direnv status --json" });
+    expect(result.data.hint).toContain("Could not determine");
   });
 
   it("falls back to the text output when --json is unsupported", async () => {
@@ -201,6 +265,21 @@ esac`);
     const result = await status.execute({ projectDir });
     expect(result.success).toBe(true);
     if (result.success) expect(result.data).toMatchObject({ allowed: true, allowedSource: "direnv status" });
+  });
+
+  it("parses numeric trust from the text fallback", async () => {
+    const projectDir = await project();
+    for (const [value, expected] of [["0", true], ["1", false], ["2", false]] as const) {
+      await fakeDirenv(`case "$1" in
+  version) echo "2.1.0" ;;
+  status)
+    if [ "$2" = "--json" ]; then exit 1; fi
+    echo "Found RC allowed ${value}" ;;
+esac`);
+      const result = await status.execute({ projectDir });
+      expect(result.success).toBe(true);
+      if (result.success) expect(result.data).toMatchObject({ allowed: expected, allowedSource: "direnv status" });
+    }
   });
 
   it("reports a missing .envrc with a generate hint", async () => {

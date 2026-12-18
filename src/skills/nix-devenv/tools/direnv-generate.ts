@@ -1,7 +1,8 @@
 // tools.nix.direnv.generate implementation
 
-import { access, copyFile, mkdir, writeFile } from "fs/promises";
-import { join, resolve } from "path";
+import { constants } from "node:fs";
+import { mkdir, open, realpath } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { Tool, ToolResult, errorResult, successResult } from "../../../core/types.js";
 import { resolveWritablePath } from "../../../core/safe-path.js";
 import { withSpan } from "../../../core/tracing.js";
@@ -17,24 +18,82 @@ const ENVRC_CONTENT: Record<DirenvMode, string> = {
 export const DIRENV_ALLOW_NOTE =
   "This tool never runs `direnv allow`: allowing an .envrc executes shell code, so trusting it is your decision. Review the file, then run `direnv allow` yourself.";
 
+// O_NOFOLLOW exists on Linux/macOS; fall back to 0 where it does not.
+const O_NOFOLLOW = constants.O_NOFOLLOW ?? 0;
+const WRITE_FLAGS = constants.O_WRONLY | constants.O_CREAT | O_NOFOLLOW;
+
 /** Reject any `..` segment before the path is resolved. */
 function hasParentSegment(path: string): boolean {
   return path.split(/[\\/]+/).includes("..");
 }
 
-async function exists(path: string): Promise<boolean> {
+function errorCode(error: unknown): string | undefined {
+  return typeof error === "object" && error !== null ? (error as NodeJS.ErrnoException).code : undefined;
+}
+
+function describeWriteError(error: unknown, path: string): string {
+  const code = errorCode(error);
+  if (code === "EEXIST") {
+    return `${path} already exists; pass force: true to overwrite it (the existing file is kept as .envrc.bak)`;
+  }
+  if (code === "ELOOP") return `refusing to write through a symlink: ${path}`;
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Write `content` to `path` without following a symlink in the final
+ * component. `exclusive` also refuses an existing file (O_EXCL), so a
+ * concurrent create cannot be truncated without a backup.
+ */
+async function writeNoFollow(path: string, content: string, exclusive: boolean): Promise<void> {
+  const flags = WRITE_FLAGS | (exclusive ? constants.O_EXCL : constants.O_TRUNC);
+  const handle = await open(path, flags, 0o644);
   try {
-    await access(path);
-    return true;
-  } catch {
-    return false;
+    await handle.writeFile(content);
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Read `source` and write it to `destination` without following symlinks. */
+async function copyNoFollow(source: string, destination: string): Promise<void> {
+  const from = await open(source, constants.O_RDONLY | O_NOFOLLOW);
+  let content: Buffer;
+  try {
+    content = await from.readFile();
+  } finally {
+    await from.close();
+  }
+  const to = await open(destination, WRITE_FLAGS | constants.O_TRUNC, 0o644);
+  try {
+    await to.writeFile(content);
+  } finally {
+    await to.close();
+  }
+}
+
+/**
+ * Re-resolve the target's parent immediately before a write. Node has no
+ * openat-style directory anchoring, so this narrows but does not close the
+ * race: a local attacker who can write to projectDir could still swap a
+ * parent component between this check and the syscall.
+ */
+async function parentMismatch(projectDir: string, target: string): Promise<string | undefined> {
+  try {
+    const [base, parent] = await Promise.all([realpath(projectDir), realpath(dirname(target))]);
+    if (base !== parent) return `refusing to write: ${dirname(target)} resolves outside ${base}`;
+    return undefined;
+  } catch (error) {
+    return `refusing to write: cannot verify ${dirname(target)}: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
 
 export function createDirenvGenerateTool(): Tool {
   return {
     name: "nix.direnv.generate",
-    description: "Generate .envrc for direnv (use flake or use devenv); optionally write it inside projectDir, never runs direnv allow",
+    description:
+      "Generate .envrc for direnv (use flake or use devenv); optionally write it inside projectDir, never runs direnv allow. " +
+      "Writes use O_NOFOLLOW and re-check the parent directory, but Node cannot anchor a directory like openat, so a local attacker who can write to projectDir could still race a parent component.",
     parameters: {
       type: "object",
       properties: {
@@ -78,20 +137,45 @@ export function createDirenvGenerateTool(): Tool {
           const target = await resolveWritablePath(projectDir, ".envrc");
           if ("error" in target) return errorResult(`refusing to write .envrc: ${target.error}`);
 
-          let backup: string | undefined;
-          if (await exists(target.path)) {
-            if (!options.force) {
-              return errorResult(
-                `${target.path} already exists; pass force: true to overwrite it (the existing file is kept as .envrc.bak)`
-              );
+          let parentError = await parentMismatch(projectDir, target.path);
+          if (parentError) return errorResult(parentError);
+
+          if (!options.force) {
+            try {
+              // O_EXCL: a concurrent create fails instead of being truncated.
+              await writeNoFollow(target.path, content, true);
+            } catch (error) {
+              return errorResult(describeWriteError(error, target.path));
             }
-            const backupTarget = await resolveWritablePath(projectDir, ".envrc.bak");
-            if ("error" in backupTarget) return errorResult(`refusing to write .envrc.bak: ${backupTarget.error}`);
-            await copyFile(target.path, backupTarget.path);
-            backup = backupTarget.path;
+            return successResult({ ...summary, path: target.path, written: true, message: DIRENV_ALLOW_NOTE });
           }
 
-          await writeFile(target.path, content);
+          // Force: never truncate a file that was not backed up first.
+          let backup: string | undefined;
+          try {
+            await writeNoFollow(target.path, content, true);
+          } catch (error) {
+            if (errorCode(error) !== "EEXIST") return errorResult(describeWriteError(error, target.path));
+
+            const backupTarget = await resolveWritablePath(projectDir, ".envrc.bak");
+            if ("error" in backupTarget) return errorResult(`refusing to write .envrc.bak: ${backupTarget.error}`);
+            parentError = await parentMismatch(projectDir, backupTarget.path);
+            if (parentError) return errorResult(parentError);
+            try {
+              await copyNoFollow(target.path, backupTarget.path);
+            } catch (copyError) {
+              return errorResult(describeWriteError(copyError, target.path));
+            }
+            backup = backupTarget.path;
+
+            parentError = await parentMismatch(projectDir, target.path);
+            if (parentError) return errorResult(parentError);
+            try {
+              await writeNoFollow(target.path, content, false);
+            } catch (writeError) {
+              return errorResult(describeWriteError(writeError, target.path));
+            }
+          }
           return successResult({
             ...summary,
             path: target.path,

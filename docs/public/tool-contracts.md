@@ -127,6 +127,22 @@ or fails with a clear error; the limits below are what still depends on the host
   `.envrc` symlink that resolves outside the directory is refused. An existing
   `.envrc` is not overwritten unless `force: true`, which first copies it to
   `.envrc.bak`.
+- The write itself is hardened as far as Node allows: the non-force branch uses
+  exclusive creation (`O_CREAT|O_EXCL`), so a concurrent create fails with the
+  "pass force" error instead of being truncated; the final component is opened
+  with `O_NOFOLLOW` (never through a symlink); and the parent directory's
+  realpath is re-checked immediately before each write and before the
+  `.envrc.bak` copy. Residual limit: Node has no `openat`-style directory
+  anchoring, so a local attacker who can write to `projectDir` could still swap
+  a parent component between the check and the syscall. The confinement is
+  best-effort, not absolute.
+- `nix.direnv.status` reads the trust state from `direnv status` output without
+  executing `.envrc`. direnv's allow status is an enum: `0` = allowed,
+  `1` = not allowed, `2` = denied; only `0` is reported as allowed, and an
+  unrecognized number is reported as not allowed with the value in
+  `allowedSource`. Boolean values from forks are honored. `foundRC: null`
+  produces no trust conclusion (`allowed: null`), and the text fallback accepts
+  both `Found RC allowed true|false` and the numeric form.
 - It never runs `direnv allow`: allowing an `.envrc` executes shell code, so
   trusting it is the user's decision. The tool output says so.
 - `nix.direnv.status` is read-only. It reports whether direnv is on `PATH`
@@ -138,9 +154,11 @@ or fails with a clear error; the limits below are what still depends on the host
   direnv support) to cache devShell loads.
 - `nix.direnvExec` (default `false`) makes `NixExecutor` run commands through
   `direnv exec <dir> <argv...>` when the command cwd has an `.envrc`; the
-  command stays an argv array, never a shell. If direnv is missing while
-  enabled it fails with an actionable `DIRENV_NOT_FOUND` error. With the
-  default, command behavior is unchanged.
+  command stays an argv array, never a shell. The DIR argument is absolute even
+  when the command cwd is relative (direnv would otherwise resolve it against
+  the child cwd twice), while the child keeps running in the original cwd. If
+  direnv is missing while enabled it fails with an actionable
+  `DIRENV_NOT_FOUND` error. With the default, command behavior is unchanged.
 
 ## `ci-pipeline`
 
