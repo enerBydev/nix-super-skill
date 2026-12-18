@@ -130,11 +130,13 @@ or fails with a clear error; the limits below are what still depends on the host
 - The write itself is hardened as far as Node allows: the non-force branch uses
   exclusive creation (`O_CREAT|O_EXCL`), so a concurrent create fails with the
   "pass force" error instead of being truncated; the final component is opened
-  with `O_NOFOLLOW` (never through a symlink); and the parent directory's
-  realpath is re-checked immediately before each write and before the
-  `.envrc.bak` copy. Residual limit: Node has no `openat`-style directory
+  with `O_NOFOLLOW` (never through a symlink), for `.envrc` and for the
+  `.envrc.bak` write; and the project directory is re-opened immediately
+  before each write to compare its device/inode identity with the identity
+  captured after validation, so a directory swapped for a symlink to another
+  directory is refused. Residual limit: Node has no `openat`-style directory
   anchoring, so a local attacker who can write to `projectDir` could still swap
-  a parent component between the check and the syscall. The confinement is
+  an ancestor component between the check and the syscall. The confinement is
   best-effort, not absolute.
 - `nix.direnv.status` reads the trust state from `direnv status` output without
   executing `.envrc`. direnv's allow status is an enum: `0` = allowed,

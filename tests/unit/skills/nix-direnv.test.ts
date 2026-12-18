@@ -269,7 +269,7 @@ esac`);
 
   it("parses numeric trust from the text fallback", async () => {
     const projectDir = await project();
-    for (const [value, expected] of [["0", true], ["1", false], ["2", false]] as const) {
+    for (const [value, expected] of [["0", true], ["1", false], ["2", false], ["9", false]] as const) {
       await fakeDirenv(`case "$1" in
   version) echo "2.1.0" ;;
   status)
@@ -278,7 +278,14 @@ esac`);
 esac`);
       const result = await status.execute({ projectDir });
       expect(result.success).toBe(true);
-      if (result.success) expect(result.data).toMatchObject({ allowed: expected, allowedSource: "direnv status" });
+      if (!result.success) continue;
+      expect(result.data).toMatchObject({ allowed: expected });
+      if (value === "9") {
+        expect(result.data.allowedSource).toContain("unknown allowed value 9");
+        expect(result.data.hint).toContain("unrecognized");
+      } else {
+        expect(result.data.allowedSource).toBe("direnv status");
+      }
     }
   });
 

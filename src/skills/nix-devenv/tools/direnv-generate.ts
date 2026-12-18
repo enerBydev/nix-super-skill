@@ -1,8 +1,8 @@
 // tools.nix.direnv.generate implementation
 
 import { constants } from "node:fs";
-import { mkdir, open, realpath } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { mkdir, open, stat } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { Tool, ToolResult, errorResult, successResult } from "../../../core/types.js";
 import { resolveWritablePath } from "../../../core/safe-path.js";
 import { withSpan } from "../../../core/tracing.js";
@@ -45,7 +45,7 @@ function describeWriteError(error: unknown, path: string): string {
  * component. `exclusive` also refuses an existing file (O_EXCL), so a
  * concurrent create cannot be truncated without a backup.
  */
-async function writeNoFollow(path: string, content: string, exclusive: boolean): Promise<void> {
+async function writeNoFollow(path: string, content: string | Buffer, exclusive: boolean): Promise<void> {
   const flags = WRITE_FLAGS | (exclusive ? constants.O_EXCL : constants.O_TRUNC);
   const handle = await open(path, flags, 0o644);
   try {
@@ -55,36 +55,50 @@ async function writeNoFollow(path: string, content: string, exclusive: boolean):
   }
 }
 
-/** Read `source` and write it to `destination` without following symlinks. */
-async function copyNoFollow(source: string, destination: string): Promise<void> {
-  const from = await open(source, constants.O_RDONLY | O_NOFOLLOW);
-  let content: Buffer;
+/** Read `source` without following a symlink in the final component. */
+async function readNoFollow(source: string): Promise<Buffer> {
+  const handle = await open(source, constants.O_RDONLY | O_NOFOLLOW);
   try {
-    content = await from.readFile();
+    return await handle.readFile();
   } finally {
-    await from.close();
-  }
-  const to = await open(destination, WRITE_FLAGS | constants.O_TRUNC, 0o644);
-  try {
-    await to.writeFile(content);
-  } finally {
-    await to.close();
+    await handle.close();
   }
 }
 
+interface DirIdentity {
+  dev: number;
+  ino: number;
+}
+
+/** Identity of the directory a path resolves to (follows symlinks). */
+async function directoryIdentity(path: string): Promise<DirIdentity> {
+  const stats = await stat(path);
+  if (!stats.isDirectory()) throw new Error(`${path} is not a directory`);
+  return { dev: stats.dev, ino: stats.ino };
+}
+
 /**
- * Re-resolve the target's parent immediately before a write. Node has no
- * openat-style directory anchoring, so this narrows but does not close the
- * race: a local attacker who can write to projectDir could still swap a
- * parent component between this check and the syscall.
+ * Re-open the project directory immediately before a write and compare its
+ * identity (device + inode) with the one captured after validation. This
+ * catches a project directory swapped for a symlink to another directory.
+ * Node has no openat-style anchoring, so an ancestor swap between this check
+ * and the path-based write remains possible.
  */
-async function parentMismatch(projectDir: string, target: string): Promise<string | undefined> {
+async function identityMismatch(projectDir: string, expected: DirIdentity): Promise<string | undefined> {
   try {
-    const [base, parent] = await Promise.all([realpath(projectDir), realpath(dirname(target))]);
-    if (base !== parent) return `refusing to write: ${dirname(target)} resolves outside ${base}`;
-    return undefined;
+    const handle = await open(projectDir, constants.O_RDONLY);
+    try {
+      const stats = await handle.stat();
+      if (!stats.isDirectory()) return `refusing to write: ${projectDir} is no longer a directory`;
+      if (stats.dev !== expected.dev || stats.ino !== expected.ino) {
+        return `refusing to write: ${projectDir} changed identity since validation (it may have been swapped for another directory)`;
+      }
+      return undefined;
+    } finally {
+      await handle.close();
+    }
   } catch (error) {
-    return `refusing to write: cannot verify ${dirname(target)}: ${error instanceof Error ? error.message : String(error)}`;
+    return `refusing to write: cannot verify ${projectDir}: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
 
@@ -93,7 +107,7 @@ export function createDirenvGenerateTool(): Tool {
     name: "nix.direnv.generate",
     description:
       "Generate .envrc for direnv (use flake or use devenv); optionally write it inside projectDir, never runs direnv allow. " +
-      "Writes use O_NOFOLLOW and re-check the parent directory, but Node cannot anchor a directory like openat, so a local attacker who can write to projectDir could still race a parent component.",
+      "Writes open the final path with O_NOFOLLOW and re-open the project directory to compare its device/inode identity before each write, but Node cannot anchor a directory like openat, so a local attacker who can write to projectDir could still race an ancestor component.",
     parameters: {
       type: "object",
       properties: {
@@ -137,8 +151,9 @@ export function createDirenvGenerateTool(): Tool {
           const target = await resolveWritablePath(projectDir, ".envrc");
           if ("error" in target) return errorResult(`refusing to write .envrc: ${target.error}`);
 
-          let parentError = await parentMismatch(projectDir, target.path);
-          if (parentError) return errorResult(parentError);
+          const projectIdentity = await directoryIdentity(projectDir);
+          let identityError = await identityMismatch(projectDir, projectIdentity);
+          if (identityError) return errorResult(identityError);
 
           if (!options.force) {
             try {
@@ -159,17 +174,24 @@ export function createDirenvGenerateTool(): Tool {
 
             const backupTarget = await resolveWritablePath(projectDir, ".envrc.bak");
             if ("error" in backupTarget) return errorResult(`refusing to write .envrc.bak: ${backupTarget.error}`);
-            parentError = await parentMismatch(projectDir, backupTarget.path);
-            if (parentError) return errorResult(parentError);
+
+            let existing: Buffer;
             try {
-              await copyNoFollow(target.path, backupTarget.path);
-            } catch (copyError) {
-              return errorResult(describeWriteError(copyError, target.path));
+              existing = await readNoFollow(target.path);
+            } catch (readError) {
+              return errorResult(describeWriteError(readError, target.path));
+            }
+            identityError = await identityMismatch(projectDir, projectIdentity);
+            if (identityError) return errorResult(identityError);
+            try {
+              await writeNoFollow(backupTarget.path, existing, false);
+            } catch (backupError) {
+              return errorResult(describeWriteError(backupError, backupTarget.path));
             }
             backup = backupTarget.path;
 
-            parentError = await parentMismatch(projectDir, target.path);
-            if (parentError) return errorResult(parentError);
+            identityError = await identityMismatch(projectDir, projectIdentity);
+            if (identityError) return errorResult(identityError);
             try {
               await writeNoFollow(target.path, content, false);
             } catch (writeError) {

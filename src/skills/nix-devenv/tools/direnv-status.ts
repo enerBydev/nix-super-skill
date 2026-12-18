@@ -81,13 +81,16 @@ function parseAllowed(run: DirenvRun): Trust | undefined {
       // Older direnv versions have no --json; fall through to the text output.
     }
   }
-  // The text output is `Found RC allowed <true|false|0|1|2>`.
+  // The text output is `Found RC allowed <true|false|0|1|2>`. Only the known
+  // enum values get a plain source; any other number is explicitly unknown.
   const match = /Found RC allowed (true|false|\d+)/.exec(`${run.stdout}\n${run.stderr}`);
   if (match) {
     const value = match[1]!;
     if (value === "true") return { allowed: true, source: "direnv status" };
     if (value === "false") return { allowed: false, source: "direnv status" };
-    return trustFromEnum(Number(value), "direnv status");
+    const numeric = Number(value);
+    if (numeric === 0 || numeric === 1 || numeric === 2) return trustFromEnum(numeric, "direnv status");
+    return { allowed: false, source: `direnv status (unknown allowed value ${value})` };
   }
   return undefined;
 }
