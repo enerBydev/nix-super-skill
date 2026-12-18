@@ -34,8 +34,13 @@ export interface InstallOptions {
   xdgConfigHome?: string;
   /** Claude Code config directory; defaults to <home>/.claude. */
   claudeConfigDir?: string;
-  /** Gemini CLI config directory; defaults to <home>/.gemini. */
+  /**
+   * Gemini CLI config directory itself (the .gemini directory, not its
+   * parent); defaults to $GEMINI_CLI_HOME/.gemini or <home>/.gemini.
+   */
   geminiConfigDir?: string;
+  /** Gemini CLI home ($GEMINI_CLI_HOME); the global config is <geminiCliHome>/.gemini. */
+  geminiCliHome?: string;
 }
 
 export type ChangeAction = "created" | "updated" | "unchanged" | "skipped";
@@ -360,8 +365,14 @@ interface JsonMergeOptions {
 function mergeServerEntry(existing: unknown, managed: Record<string, unknown>): Record<string, unknown> {
   const base =
     existing !== null && typeof existing === "object" && !Array.isArray(existing)
-      ? (existing as Record<string, unknown>)
+      ? { ...(existing as Record<string, unknown>) }
       : {};
+  // The managed entry always registers a local stdio server. A remote
+  // selector left from an earlier registration would keep pointing the host
+  // at the old server (Gemini picks httpUrl > url > command), so drop both.
+  // Everything else (env, cwd, disabled, includeTools...) is preserved.
+  delete base["url"];
+  delete base["httpUrl"];
   return { ...base, ...managed };
 }
 
@@ -779,9 +790,15 @@ function claudeConfigRoot(options: InstallOptions): string {
   return options.claudeConfigDir ?? join(options.home, ".claude");
 }
 
-/** Gemini CLI's config directory: ~/.gemini (the docs document no env override). */
+/**
+ * Gemini CLI's global config directory. Upstream treats GEMINI_CLI_HOME as the
+ * home directory and appends .gemini (packages/core/src/utils/paths.ts and
+ * config/storage.ts), so the env var points at the parent while the
+ * geminiConfigDir option is the .gemini directory itself.
+ */
 function geminiConfigRoot(options: InstallOptions): string {
-  return options.geminiConfigDir ?? join(options.home, ".gemini");
+  if (options.geminiConfigDir) return options.geminiConfigDir;
+  return join(options.geminiCliHome ?? options.home, ".gemini");
 }
 
 function hostRoot(options: InstallOptions): string {
@@ -1154,5 +1171,6 @@ export function defaultInstallOptions(parsed: ParsedInstallArgs, cliPath: string
     // An empty value is treated as unset, like other XDG consumers.
     xdgConfigHome: process.env["XDG_CONFIG_HOME"] || undefined,
     claudeConfigDir: process.env["CLAUDE_CONFIG_DIR"] || undefined,
+    geminiCliHome: process.env["GEMINI_CLI_HOME"] || undefined,
   };
 }

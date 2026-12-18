@@ -150,6 +150,15 @@ export function dottedToolExamples(markdown) {
   return [...new Set(markdown.match(/\bnix\.[a-z0-9*]+(?:\.[a-z0-9*]+)*/g) ?? [])];
 }
 
+/**
+ * Gemini fully qualified MCP tool examples, e.g. mcp_nix-super-skill_nix.eval.
+ * They are extracted separately because the underscore before nix. is a word
+ * character, so dottedToolExamples never sees them.
+ */
+export function geminiToolExamples(markdown) {
+  return [...new Set(markdown.match(/mcp_nix-super-skill_nix\.[a-z0-9]+(?:\.[a-z0-9]+)*/g) ?? [])];
+}
+
 /** Maps a host-prefixed example back to the canonical tool name, or undefined when it names no tool. */
 export function canonicalToolForExample(example, inventory = TOOL_INVENTORY) {
   const flat = example
@@ -205,6 +214,11 @@ export function validateSkillMarkdown(markdown, { inventory = TOOL_INVENTORY } =
     }
   }
   for (const example of nixToolExamples(markdown)) {
+    if (!canonicalToolForExample(example, inventory)) {
+      errors.push(`${skillMarkdownPath} references ${example}, which is not in the tool inventory`);
+    }
+  }
+  for (const example of geminiToolExamples(markdown)) {
     if (!canonicalToolForExample(example, inventory)) {
       errors.push(`${skillMarkdownPath} references ${example}, which is not in the tool inventory`);
     }

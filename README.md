@@ -86,9 +86,11 @@ pre-existing `AGENTS.md`/`CLAUDE.md` keeps its unrelated content.
 
 Global directories honor the host environment: `XDG_CONFIG_HOME` for OpenCode
 (default `~/.config`), `CLAUDE_CONFIG_DIR` for Claude Code (default
-`~/.claude`) and `CODEX_HOME` for Codex (default `~/.codex`). Gemini uses
-`~/.gemini`; its docs document no environment override, so the install API
-exposes `geminiConfigDir` for embedders instead.
+`~/.claude`), `CODEX_HOME` for Codex (default `~/.codex`) and
+`GEMINI_CLI_HOME` for Gemini (the config dir is `$GEMINI_CLI_HOME/.gemini`,
+default `~/.gemini`, matching upstream `paths.ts`/`storage.ts`). The install
+API also exposes `geminiConfigDir`, which is the `.gemini` directory itself,
+not its parent.
 
 The registered server launches this CLI with `node <absolute path to cli.js> mcp`;
 no npx or network lookup happens at MCP startup. OpenCode and Codex are verified

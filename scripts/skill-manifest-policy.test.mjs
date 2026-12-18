@@ -8,6 +8,7 @@ import {
   canonicalToolForExample,
   dottedNameInInventory,
   dottedToolExamples,
+  geminiToolExamples,
   hostToolName,
   liveToolInventory,
   nixToolExamples,
@@ -149,6 +150,31 @@ test("extracts unique underscore examples from markdown", () => {
     "nix_develop",
     "nix_eval",
   ]);
+});
+
+test("extracts Gemini fully qualified examples the dotted extractor misses", () => {
+  const markdown = "mcp_nix-super-skill_nix.eval and mcp_nix-super-skill_nix.eval, mcp_nix-super-skill_nix.bogus";
+  assert.deepEqual(geminiToolExamples(markdown), [
+    "mcp_nix-super-skill_nix.eval",
+    "mcp_nix-super-skill_nix.bogus",
+  ]);
+  // Unchanged: the leading underscore is a word character, so the dotted
+  // extractor still ignores these examples.
+  assert.deepEqual(dottedToolExamples(markdown), []);
+});
+
+test("validates Gemini fully qualified examples against the inventory", () => {
+  const bogus = realSkillMarkdown.replace("mcp_nix-super-skill_nix.eval", "mcp_nix-super-skill_nix.bogus");
+  const errors = validateSkillMarkdown(bogus);
+  assert.ok(
+    errors.some(
+      (error) => error.includes("mcp_nix-super-skill_nix.bogus") && error.includes("not in the tool inventory")
+    ),
+    JSON.stringify(errors)
+  );
+  assert.ok(
+    !validateSkillMarkdown(realSkillMarkdown).some((error) => error.includes("mcp_nix-super-skill_nix.eval"))
+  );
 });
 
 test("renaming a dotted example to a nonexistent tool fails", () => {

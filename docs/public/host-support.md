@@ -74,9 +74,11 @@ Global paths follow the host environment: OpenCode uses
 `$XDG_CONFIG_HOME/opencode` (default `~/.config/opencode`), Claude Code uses
 `$CLAUDE_CONFIG_DIR` (default `~/.claude`, including the user
 `.claude.json`), and Codex uses `$CODEX_HOME` (default `~/.codex`). An empty
-variable is treated as unset. Gemini uses `~/.gemini`; its documentation
-lists no environment override, so the install API exposes a
-`geminiConfigDir` option instead (default `~/.gemini`).
+variable is treated as unset. Gemini uses `$GEMINI_CLI_HOME/.gemini` when
+`GEMINI_CLI_HOME` is set and `~/.gemini` otherwise (upstream
+`packages/core/src/utils/paths.ts` and `config/storage.ts`); the install API
+also exposes `geminiConfigDir`, the `.gemini` directory itself, not its
+parent (default `~/.gemini`).
 
 The managed instruction block is written to `AGENTS.md` for OpenCode
 (`$XDG_CONFIG_HOME/opencode/AGENTS.md` globally, project root with
@@ -261,7 +263,8 @@ official Gemini CLI documentation, not on a run:
 
 - **Discovery: generated, not tested.** `nix-super-skill install --host gemini`
   writes `mcpServers.nix-super-skill` with `command` and `args` to
-  `~/.gemini/settings.json` (global) or `<project>/.gemini/settings.json`
+  `~/.gemini/settings.json` (global; `$GEMINI_CLI_HOME/.gemini/settings.json`
+  when `GEMINI_CLI_HOME` is set) or `<project>/.gemini/settings.json`
   (project), and copies `SKILL.md`/`USAGE.md` to
   `~/.gemini/skills/nix-super-skill/` (global) or
   `<project>/.gemini/skills/nix-super-skill/` (project). Gemini documents

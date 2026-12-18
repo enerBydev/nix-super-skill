@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   InstallOptions,
+  defaultInstallOptions,
   isTransientInstallPath,
   markersFor,
   mergeClaudeConfig,
@@ -528,6 +529,32 @@ describe("Gemini install", () => {
     expect(claudeMd).not.toContain(":gemini");
   });
 
+  it("honors GEMINI_CLI_HOME for global installs", async () => {
+    const geminiHome = join(tempDir, "gemini-home");
+    await install({ host: "gemini", geminiCliHome: geminiHome });
+    const geminiDir = join(geminiHome, ".gemini");
+    expect(existsSync(join(geminiDir, "settings.json"))).toBe(true);
+    expect(existsSync(join(skillFiles(geminiDir), "SKILL.md"))).toBe(true);
+    expect(existsSync(join(geminiDir, "GEMINI.md"))).toBe(true);
+    expect(existsSync(join(home, ".gemini"))).toBe(false);
+  });
+
+  it("lets geminiConfigDir win over GEMINI_CLI_HOME", async () => {
+    const geminiHome = join(tempDir, "gemini-home");
+    const explicit = join(tempDir, "explicit-gemini");
+    await install({ host: "gemini", geminiCliHome: geminiHome, geminiConfigDir: explicit });
+    expect(existsSync(join(explicit, "settings.json"))).toBe(true);
+    expect(existsSync(join(explicit, "skills", "nix-super-skill", "SKILL.md"))).toBe(true);
+    expect(existsSync(join(geminiHome, ".gemini"))).toBe(false);
+  });
+
+  it("ignores GEMINI_CLI_HOME for project installs", async () => {
+    const geminiHome = join(tempDir, "gemini-home");
+    await install({ host: "gemini", scope: "project", geminiCliHome: geminiHome });
+    expect(existsSync(join(project, ".gemini", "settings.json"))).toBe(true);
+    expect(existsSync(join(geminiHome))).toBe(false);
+  });
+
   it("writes nothing on --dry-run", async () => {
     const report = await install({ host: "gemini", dryRun: true });
     expect(report.dryRun).toBe(true);
@@ -567,6 +594,115 @@ describe("Gemini install", () => {
       "nix-super-skill": { command: "node", args: ["cli.js", "mcp"] },
     });
     expect(mergeGeminiConfig(content, "nix-super-skill", { command: "node", args: ["cli.js", "mcp"] }).changed).toBe(false);
+  });
+});
+
+describe("defaultInstallOptions", () => {
+  it("reads GEMINI_CLI_HOME and treats an empty value as unset", () => {
+    const previous = process.env["GEMINI_CLI_HOME"];
+    try {
+      process.env["GEMINI_CLI_HOME"] = "/tmp/gemini-home";
+      expect(defaultInstallOptions(parseInstallArgs([]), "/cli.js").geminiCliHome).toBe("/tmp/gemini-home");
+      process.env["GEMINI_CLI_HOME"] = "";
+      expect(defaultInstallOptions(parseInstallArgs([]), "/cli.js").geminiCliHome).toBeUndefined();
+    } finally {
+      if (previous === undefined) delete process.env["GEMINI_CLI_HOME"];
+      else process.env["GEMINI_CLI_HOME"] = previous;
+    }
+  });
+});
+
+describe("managed stdio registration", () => {
+  it("drops stale remote selectors from the Gemini entry and keeps the rest", async () => {
+    const settingsPath = join(home, ".gemini", "settings.json");
+    await mkdir(join(home, ".gemini"), { recursive: true });
+    await writeFile(
+      settingsPath,
+      JSON.stringify(
+        {
+          mcpServers: {
+            "nix-super-skill": { url: "https://old.example/sse", httpUrl: "https://old.example/http", env: { TOKEN: "keep" } },
+            other: { url: "https://other.example/sse" },
+          },
+        },
+        null,
+        2
+      ) + "\n"
+    );
+
+    await install({ host: "gemini" });
+
+    const merged = await readJson(settingsPath);
+    const servers = merged["mcpServers"] as Record<string, any>;
+    expect(servers["nix-super-skill"].url).toBeUndefined();
+    expect(servers["nix-super-skill"].httpUrl).toBeUndefined();
+    expect(servers["nix-super-skill"].env).toEqual({ TOKEN: "keep" });
+    expect(servers["nix-super-skill"].command).toBe("/usr/bin/node");
+    expect(servers["other"]).toEqual({ url: "https://other.example/sse" });
+
+    const first = await readFile(settingsPath, "utf8");
+    await install({ host: "gemini" });
+    expect(await readFile(settingsPath, "utf8")).toBe(first);
+  });
+
+  it("drops stale remote selectors from the Claude entry and keeps the rest", async () => {
+    const configPath = join(project, ".mcp.json");
+    await writeFile(
+      configPath,
+      JSON.stringify(
+        {
+          mcpServers: {
+            "nix-super-skill": { type: "sse", url: "https://old.example/sse", env: { TOKEN: "keep" } },
+            other: { type: "sse", url: "https://other.example/sse" },
+          },
+        },
+        null,
+        2
+      ) + "\n"
+    );
+
+    await install({ host: "claude", scope: "project" });
+
+    const merged = await readJson(configPath);
+    const servers = merged["mcpServers"] as Record<string, any>;
+    expect(servers["nix-super-skill"]).toEqual({
+      type: "stdio",
+      command: "/usr/bin/node",
+      args: [join(tempDir, "package", "dist", "cli.js"), "mcp"],
+      env: { TOKEN: "keep" },
+    });
+    expect(servers["other"]).toEqual({ type: "sse", url: "https://other.example/sse" });
+  });
+
+  it("drops a stale remote selector from the OpenCode entry and keeps the rest", async () => {
+    const configPath = join(home, ".config", "opencode", "opencode.json");
+    await mkdir(join(home, ".config", "opencode"), { recursive: true });
+    await writeFile(
+      configPath,
+      JSON.stringify(
+        {
+          mcp: {
+            servers: {
+              "nix-super-skill": { type: "remote", url: "https://old.example/mcp", disabled: true },
+              other: { type: "remote", url: "https://other.example/mcp" },
+            },
+          },
+        },
+        null,
+        2
+      ) + "\n"
+    );
+
+    await install();
+
+    const merged = await readJson(configPath);
+    const servers = (merged["mcp"] as any).servers;
+    expect(servers["nix-super-skill"]).toEqual({
+      type: "local",
+      command: ["/usr/bin/node", join(tempDir, "package", "dist", "cli.js"), "mcp"],
+      disabled: true,
+    });
+    expect(servers["other"]).toEqual({ type: "remote", url: "https://other.example/mcp" });
   });
 });
 
