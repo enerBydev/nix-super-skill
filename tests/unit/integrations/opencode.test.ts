@@ -1,4 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { parse } from "yaml";
 import { NixExecutor } from "../../../src/core/nix-executor.js";
 import { register } from "../../../src/core/metrics.js";
 import type { KnowledgeGraph } from "../../../src/core/knowledge-graph.js";
@@ -75,22 +77,25 @@ describe("OpenCode tool hooks", () => {
   });
 });
 
+function createRegisteredTools() {
+  const executor = new NixExecutor({
+    nixBinary: "nix",
+    experimentalFeatures: [],
+    sandbox: true,
+    maxBuildTime: 1000,
+  });
+  const knowledgeGraph = {
+    query: vi.fn().mockResolvedValue(successResult({ results: [] })),
+    graph: vi.fn().mockResolvedValue(successResult([])),
+    findExamples: vi.fn().mockResolvedValue(successResult([])),
+  } as unknown as KnowledgeGraph;
+  const pipelineEngine = new PipelineEngine(undefined, []);
+  return createOpenCodeTools(executor, knowledgeGraph, pipelineEngine);
+}
+
 describe("OpenCode tool factory", () => {
   it("registers every skill tool with a unique name and executable handler", () => {
-    const executor = new NixExecutor({
-      nixBinary: "nix",
-      experimentalFeatures: [],
-      sandbox: true,
-      maxBuildTime: 1000,
-    });
-    const knowledgeGraph = {
-      query: vi.fn().mockResolvedValue(successResult({ results: [] })),
-      graph: vi.fn().mockResolvedValue(successResult([])),
-      findExamples: vi.fn().mockResolvedValue(successResult([])),
-    } as unknown as KnowledgeGraph;
-    const pipelineEngine = new PipelineEngine(undefined, []);
-
-    const tools = createOpenCodeTools(executor, knowledgeGraph, pipelineEngine);
+    const tools = createRegisteredTools();
 
     expect(tools.length).toBe(32);
     expect(new Set(tools.map((tool) => tool.name)).size).toBe(tools.length);
@@ -108,6 +113,22 @@ describe("OpenCode tool factory", () => {
       expect(typeof tool.execute).toBe("function");
       expect(tool.parameters).toMatchObject({ type: "object" });
     }
+  });
+
+  it("keeps the packaged skill manifest in sync with the registered tools", () => {
+    const manifest = parse(readFileSync(".opencode/skill/nix-super-skill/skill.yaml", "utf8")) as {
+      tools: string[];
+    };
+    const registered = createRegisteredTools().map((tool) => tool.name).sort();
+    const declared = [...manifest.tools].sort();
+
+    // Pin both counts so adding a tool must deliberately update the registry,
+    // the packaged manifest and this number together.
+    expect(registered.length).toBe(32);
+    expect(declared.length).toBe(32);
+    // Sorted-array equality fails in both directions: a tool registered but
+    // not declared, and a tool declared but not registered.
+    expect(declared).toEqual(registered);
   });
 
   it("logs pre and post tool activity", async () => {
