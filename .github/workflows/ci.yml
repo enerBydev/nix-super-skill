@@ -103,6 +103,9 @@ jobs:
   opencode-host-proof:
     name: OpenCode Activation Proof
     runs-on: ubuntu-latest
+    # The proof's own worst case is ~12 minutes; this covers checkout, npm ci,
+    # build and the OpenCode CLI install too, and fails a hung run early.
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -130,7 +133,8 @@ jobs:
         run: opencode --version
 
       - name: Run OpenCode activation proof
-        run: node scripts/check-opencode-plugin.mjs
+        # Strict: a missing build output or OpenCode CLI fails instead of skipping.
+        run: node scripts/check-opencode-plugin.mjs --strict
 
   e2e-tests:
     name: E2E Tests

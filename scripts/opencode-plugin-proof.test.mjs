@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmod, cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import {
   CONTROL_PROMPT,
@@ -16,6 +20,7 @@ import {
   pollMcpConnection,
   pollSkillListed,
   promptPayload,
+  runOpenCodePluginProof,
   skillBodyExcerpt,
   skillID,
 } from "./lib/opencode-plugin-proof.mjs";
@@ -168,4 +173,90 @@ test("pollSkillListed is bounded and reports the last ids", async () => {
   const result = await pollSkillListed(async () => skillResponse(["opencode"]), { timeoutMs: 0, intervalMs: 0 });
   assert.equal(result.listed, false);
   assert.deepEqual(result.lastIDs, ["opencode"]);
+});
+
+test("strict mode turns a missing build output into FAIL instead of SKIP", async () => {
+  const missing = "/nonexistent/nix-super-skill-cli.js";
+  const lenient = await runOpenCodePluginProof({ opencode: process.execPath, cli: missing });
+  assert.equal(lenient.status, "SKIP");
+  assert.equal(lenient.failures, 0);
+  assert.equal(lenient.skips, 1);
+  assert.match(lenient.checks[0].detail, /missing .*run npm run build/);
+
+  const strict = await runOpenCodePluginProof({ opencode: process.execPath, cli: missing, strict: true });
+  assert.equal(strict.status, "FAIL");
+  assert.equal(strict.failures, 1);
+  assert.equal(strict.skips, 0);
+});
+
+test("strict mode turns a missing OpenCode CLI into FAIL instead of SKIP", async () => {
+  const missing = "opencode-command-that-does-not-exist";
+  const lenient = await runOpenCodePluginProof({ opencode: missing, cli: "/nonexistent/x.js" });
+  assert.equal(lenient.status, "SKIP");
+  assert.match(lenient.checks[0].detail, /not installed/);
+
+  const strict = await runOpenCodePluginProof({ opencode: missing, cli: "/nonexistent/x.js", strict: true });
+  assert.equal(strict.status, "FAIL");
+  assert.equal(strict.failures, 1);
+});
+
+const scriptsDir = import.meta.dirname;
+
+/**
+ * Run the real standalone script from a throwaway checkout root that has no
+ * dist/, with a PATH that contains either a fake opencode executable or none.
+ */
+async function runStandalone({ flag, opencodeOnPath }) {
+  const root = await mkdtemp(join(tmpdir(), "proof-script-"));
+  try {
+    await mkdir(join(root, "scripts", "lib"), { recursive: true });
+    await cp(join(scriptsDir, "check-opencode-plugin.mjs"), join(root, "scripts", "check-opencode-plugin.mjs"));
+    await cp(join(scriptsDir, "lib", "opencode-plugin-proof.mjs"), join(root, "scripts", "lib", "opencode-plugin-proof.mjs"));
+    const bin = join(root, "bin");
+    await mkdir(bin);
+    if (opencodeOnPath) {
+      const fake = join(bin, "opencode");
+      await writeFile(fake, "#!/bin/sh\nexit 0\n");
+      await chmod(fake, 0o755);
+    }
+    const result = spawnSync(
+      process.execPath,
+      [join(root, "scripts", "check-opencode-plugin.mjs"), ...(flag ? [flag] : [])],
+      // Only the temp bin dir: the real opencode must not leak into the test.
+      { env: { ...process.env, PATH: bin }, encoding: "utf8", timeout: 60_000 }
+    );
+    return { code: result.status, output: (result.stdout ?? "") + (result.stderr ?? "") };
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+}
+
+test("standalone script exits 0 and SKIPs without a build", async () => {
+  const result = await runStandalone({ opencodeOnPath: true });
+  assert.equal(result.code, 0);
+  assert.match(result.output, /SKIP OpenCode \/ activation: missing /);
+});
+
+test("standalone script --strict exits non-zero when dist/cli.js is missing", async () => {
+  const result = await runStandalone({ flag: "--strict", opencodeOnPath: true });
+  assert.equal(result.code, 1);
+  assert.match(result.output, /FAIL OpenCode \/ activation: missing /);
+});
+
+test("standalone script --require-build is an alias for strict", async () => {
+  const result = await runStandalone({ flag: "--require-build", opencodeOnPath: true });
+  assert.equal(result.code, 1);
+  assert.match(result.output, /FAIL OpenCode \/ activation: missing /);
+});
+
+test("standalone script exits 0 and SKIPs when the OpenCode CLI is absent", async () => {
+  const result = await runStandalone({ opencodeOnPath: false });
+  assert.equal(result.code, 0);
+  assert.match(result.output, /SKIP OpenCode \/ activation: opencode CLI not installed/);
+});
+
+test("standalone script --strict exits non-zero when the OpenCode CLI is absent", async () => {
+  const result = await runStandalone({ flag: "--strict", opencodeOnPath: false });
+  assert.equal(result.code, 1);
+  assert.match(result.output, /FAIL OpenCode \/ activation: opencode CLI not installed/);
 });

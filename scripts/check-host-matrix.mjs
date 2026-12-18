@@ -191,7 +191,9 @@ async function checkOpenCode() {
   const version = versionOf("opencode");
   // The deterministic activation proof is shared with
   // scripts/check-opencode-plugin.mjs and the vitest host test; it reports
-  // through this matrix formatter.
+  // through this matrix formatter. Non-strict on purpose: like the other host
+  // checks, the matrix skips a host CLI or build output that is absent
+  // locally. The CI job runs the standalone script in strict mode instead.
   await runOpenCodePluginProof({ root, report });
   const projectDir = await mkdtemp(join(tmpdir(), "nss-opencode-"));
   try {

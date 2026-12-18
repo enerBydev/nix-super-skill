@@ -182,10 +182,21 @@ call or credentials:
 - `GET /api/skill` lists `nix-super-skill`.
 
 The proof raises only the host's MCP startup budget in the throwaway project
-config; it does not change the installer, the plugin or the MCP server. It
-skips (not fails) when the `opencode` CLI or `dist/cli.js` is missing. CI runs
-it with the OpenCode CLI pinned exactly to `@opencode/cli@2.4.3`, the version
-verified here.
+config; it does not change the installer, the plugin or the MCP server.
+
+Locally it skips (not fails) when the `opencode` CLI or `dist/cli.js` is
+missing. Strict mode (`--strict`, alias `--require-build`) turns both into
+failures; the CI job uses it because it builds the project and installs the CLI
+first, so a skip there would be a silent pass. `npm run check:hosts` runs the
+proof in non-strict mode on purpose, matching its other host checks, which skip
+host CLIs that are not installed.
+
+The proof is bounded. Worst case for one run is about 12 minutes: install 2,
+server start 2, Nix prompt retry 2, control prompt 1, MCP connection 3, skill
+list 1, teardown. The CI job sets `timeout-minutes: 25`, which also covers
+checkout, `npm ci`, the build and the CLI install, so a hung run fails instead
+of consuming the default limit. CI pins the OpenCode CLI exactly to
+`@opencode/cli@2.4.3`, the version verified here.
 
 ### Codex
 
@@ -257,7 +268,8 @@ performs the deterministic, no-LLM checks:
   the `opencode mcp list` status as information only;
 - runs the OpenCode activation proof (isolated `HOME`, installed plugin, Nix
   prompt with id and expanded body, control prompt without the skill,
-  `GET /api/mcp` connection, `GET /api/skill` listing);
+  `GET /api/mcp` connection, `GET /api/skill` listing) in non-strict mode, so
+  a missing host CLI or build is skipped rather than failed;
 - registers and discovers a Codex stdio server in an isolated `CODEX_HOME`,
   then drives `codex app-server` JSON-RPC to connect to it, verify the tool
   list, and call `nix.pipeline.list` and (when Nix is available) `nix.eval`;

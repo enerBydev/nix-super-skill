@@ -92,9 +92,10 @@ no npx or network lookup happens at MCP startup. OpenCode and Codex are verified
 and a deterministic OpenCode activation proof runs in CI: the installed plugin
 must attach the skill id and its expanded body to a Nix prompt, leave a control
 prompt untouched, and show the MCP server connected in `GET /api/mcp` - all
-with `resume: false`, so no model call and no credentials are needed. Claude
-Code's `.mcp.json` is read by the host but the server stays pending until the
-directory is trusted. See the
+with `resume: false`, so no model call and no credentials are needed. In CI it
+runs in strict mode (a missing build or OpenCode CLI fails instead of
+skipping) inside a 25-minute job timeout. Claude Code's `.mcp.json` is read by
+the host but the server stays pending until the directory is trusted. See the
 [host support and execution matrix](./docs/public/host-support.md).
 
 Then in OpenCode:

@@ -18,10 +18,13 @@ import { join, resolve } from "node:path";
 export const SKILL_ID = "nix-super-skill";
 export const NIX_PROMPT = "nix build .#hello";
 export const CONTROL_PROMPT = "write me a haiku about penguins";
-export const SERVER_START_TIMEOUT_MS = 90_000;
-export const MCP_CONNECT_TIMEOUT_MS = 120_000;
-export const PROMPT_TIMEOUT_MS = 60_000;
-export const SKILL_LIST_TIMEOUT_MS = 30_000;
+// Budgets are sized for a cold GitHub runner: generous enough not to flake
+// on slow module loading, but every wait is bounded (see the worst-case
+// arithmetic in docs/public/host-support.md).
+export const SERVER_START_TIMEOUT_MS = 120_000;
+export const MCP_CONNECT_TIMEOUT_MS = 180_000;
+export const PROMPT_TIMEOUT_MS = 90_000;
+export const SKILL_LIST_TIMEOUT_MS = 60_000;
 export const API_REQUEST_TIMEOUT_MS = 30_000;
 // OpenCode's default MCP startup budget is short enough that a slow machine can
 // turn a working connection into "Request timed out". The proof raises the host
@@ -314,6 +317,9 @@ export async function runOpenCodePluginProof(options = {}) {
     cli = join(root, "dist", "cli.js"),
     report = () => {},
     opencode = "opencode",
+    // Strict mode is for CI, where a preceding step guarantees the build and
+    // the CLI: a missing prerequisite is then a broken pipeline, not a skip.
+    strict = false,
     serverStartTimeoutMs = SERVER_START_TIMEOUT_MS,
     mcpTimeoutMs = MCP_CONNECT_TIMEOUT_MS,
     promptTimeoutMs = PROMPT_TIMEOUT_MS,
@@ -334,11 +340,15 @@ export async function runOpenCodePluginProof(options = {}) {
   };
 
   if (!commandExists(opencode)) {
-    record("activation", "SKIP", "opencode CLI not installed; install " + opencode + " to run this proof");
+    record(
+      "activation",
+      strict ? "FAIL" : "SKIP",
+      "opencode CLI not installed; install " + opencode + " to run this proof"
+    );
     return finish(undefined);
   }
   if (!existsSync(cli)) {
-    record("activation", "SKIP", "missing " + cli + "; run npm run build first");
+    record("activation", strict ? "FAIL" : "SKIP", "missing " + cli + "; run npm run build first");
     return finish(undefined);
   }
 
