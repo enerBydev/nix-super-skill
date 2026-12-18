@@ -12,6 +12,8 @@ export const NixConfigSchema = z.object({
   sandbox: z.boolean().default(true),
   maxBuildTime: z.number().int().positive().default(300000), // 5 min
   nixpkgsPath: z.string().optional(),
+  // Wrap commands in `direnv exec <dir>` when the command cwd has an .envrc.
+  direnvExec: z.boolean().default(false),
 });
 
 export const KnowledgeGraphConfigSchema = z.object({
@@ -162,6 +164,7 @@ function environmentConfig(env: NodeJS.ProcessEnv): RawConfig {
   assign(config.nix, "sandbox", "NIX_SUPER_SKILL_SANDBOX", (value) => parseBoolean("NIX_SUPER_SKILL_SANDBOX", value));
   assign(config.nix, "maxBuildTime", "NIX_SUPER_SKILL_MAX_BUILD_TIME", (value) => parseNumber("NIX_SUPER_SKILL_MAX_BUILD_TIME", value));
   assign(config.nix, "experimentalFeatures", "NIX_SUPER_SKILL_EXPERIMENTAL_FEATURES", (value) => value.split(/[\s,]+/).filter(Boolean));
+  assign(config.nix, "direnvExec", "NIX_SUPER_SKILL_DIRENV_EXEC", (value) => parseBoolean("NIX_SUPER_SKILL_DIRENV_EXEC", value));
   assign(config.knowledgeGraph, "dataDir", "NIX_SUPER_SKILL_DATA_DIR");
   assign(config.knowledgeGraph, "embeddingsModel", "NIX_SUPER_SKILL_EMBEDDINGS_MODEL");
   assign(config.knowledgeGraph, "chunkSize", "NIX_SUPER_SKILL_CHUNK_SIZE", (value) => parseNumber("NIX_SUPER_SKILL_CHUNK_SIZE", value));

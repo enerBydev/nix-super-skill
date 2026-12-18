@@ -89,7 +89,7 @@ during pre-flight, before any file is written.
 The reference interoperability check uses the official MCP SDK client against the
 built server (`dist/cli.js mcp`) over real stdio. Observed:
 
-- `tools/list` returned 30 tools, including `nix.eval`, `nix.devenv.generate`,
+- `tools/list` returned 32 tools, including `nix.eval`, `nix.devenv.generate`,
   and `nix.pipeline.list`.
 - `nix.eval` with `{ "expression": "1 + 1" }` returned the text `2`.
 - `nix.devenv.generate` with `{ "projectDir": <temp>, "language": "rust" }`
@@ -168,7 +168,7 @@ Version: codex-cli 0.167.2.
 - **MCP: validated.** The deterministic check drives `codex app-server` over
   stdio JSON-RPC with an isolated `CODEX_HOME`. After `initialize`,
   `initialized`, and `thread/start`, `mcpServerStatus/list` reported
-  `runtimeStatus: connected` for `nix-super-skill`, with 30 tools and the
+  `runtimeStatus: connected` for `nix-super-skill`, with 32 tools and the
   server's advertised metadata. The app-server protocol is a Codex CLI
   interface, not a stable public API.
 - **Tools: validated.** Over the same app-server connection,

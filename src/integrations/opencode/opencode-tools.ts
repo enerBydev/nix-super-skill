@@ -23,6 +23,8 @@ import { createDevenvShellTool } from "../../skills/nix-devenv/tools/devenv-shel
 import { createDevenvGenerateTool } from "../../skills/nix-devenv/tools/devenv-generate.js";
 import { createDevenvValidateTool } from "../../skills/nix-devenv/tools/devenv-validate.js";
 import { createDevenvExportTool } from "../../skills/nix-devenv/tools/devenv-export.js";
+import { createDirenvGenerateTool } from "../../skills/nix-devenv/tools/direnv-generate.js";
+import { createDirenvStatusTool } from "../../skills/nix-devenv/tools/direnv-status.js";
 import { createKnowledgeQueryTool, KnowledgeQueryToolOptions } from "../../skills/nix-knowledge/tools/knowledge-query.js";
 import { createKnowledgeGraphTool } from "../../skills/nix-knowledge/tools/knowledge-graph.js";
 import { createKnowledgeExamplesTool } from "../../skills/nix-knowledge/tools/knowledge-examples.js";
@@ -66,6 +68,10 @@ export function createOpenCodeTools(
     createDevenvGenerateTool(),
     createDevenvValidateTool(executor),
     createDevenvExportTool(executor),
+
+    // direnv tools
+    createDirenvGenerateTool(),
+    createDirenvStatusTool(),
 
     // NixOS and Home Manager tools (explicit inputs required for mutations)
     createNixosRebuildTool(),

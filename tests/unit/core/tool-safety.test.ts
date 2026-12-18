@@ -29,7 +29,7 @@ function namedTool(name: string): Tool {
 
 describe("tool safety classification", () => {
   it("classifies every tool in the packaged manifest", () => {
-    expect(manifest.tools.length).toBe(30);
+    expect(manifest.tools.length).toBe(32);
     for (const name of manifest.tools) {
       expect(TOOL_SAFETY[name], `missing classification for ${name}`).toBeDefined();
       expect(["read-only", "mutating", "high-risk"]).toContain(toolSafety(name).level);

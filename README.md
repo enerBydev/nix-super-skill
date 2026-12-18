@@ -283,7 +283,7 @@ gh variable set MINING_NIXPKGS_QUERY --body postgresql
 
 ## Tools Reference
 
-The integrations expose the same 30 tools. This is the complete inventory; MCP `tools/list` (or `GET /tools` on the REST API) is authoritative for each tool's JSON Schema and argument names.
+The integrations expose the same 32 tools. This is the complete inventory; MCP `tools/list` (or `GET /tools` on the REST API) is authoritative for each tool's JSON Schema and argument names.
 
 **Access** marks whether a tool is read-only or can mutate state. Mutating tools write files, store paths, processes, or system configuration, so they need explicit user intent and a concrete target.
 
@@ -317,6 +317,14 @@ The integrations expose the same 30 tools. This is the complete inventory; MCP `
 | `generate` | Mutating | Write `devenv.yaml` from a language/framework/services specification |
 | `validate` | Read-only | Validate `devenv.yaml` syntax and required fields |
 | `export` | Mutating | Export devenv configuration to Docker Compose or CI format |
+
+### Direnv (`tools.nix.direnv.*`)
+| Tool | Access | Purpose |
+|------|--------|---------|
+| `generate` | Mutating (statically classified because `write` is a per-call argument; `write: false` only returns a preview and writes no file) | Generate `.envrc` (`use flake` or `use devenv`); returns content by default, writes only with `write: true`, and replaces an existing file only with `force` (kept as `.envrc.bak`) |
+| `status` | Read-only | Report whether direnv is on `PATH` and its version, whether `.envrc` exists, and whether it appears allowed (never executes it) |
+
+`nix.direnv.generate` never runs `direnv allow`: allowing an `.envrc` executes shell code, so trusting it stays a user action. `use flake` / `use devenv` need direnv plus nix-direnv (or devenv's direnv support). Set `nix.direnvExec: true` to run Nix commands through `direnv exec <dir>` when the command cwd has an `.envrc`.
 
 ### NixOS (`tools.nix.nixos.*`)
 | Tool | Access | Purpose |
@@ -451,6 +459,7 @@ nix:
   experimentalFeatures: ["flakes", "nix-command", "ca-derivations"]
   sandbox: true
   maxBuildTime: 300000
+  direnvExec: false # run commands through `direnv exec <dir>` when <dir>/.envrc exists
 
 knowledgeGraph:
   embeddingsModel: "nomic-embed-text-v1"
@@ -467,7 +476,7 @@ updater:
   updateInterval: "24h"
 ```
 
-Configuration precedence is defaults → YAML → environment. Use `NIX_SUPER_SKILL_CONFIG` for a custom file. Common overrides include `NIX_SUPER_SKILL_NIX_BINARY`, `NIX_SUPER_SKILL_DATA_DIR`, `NIX_SUPER_SKILL_SANDBOX`, `NIX_SUPER_SKILL_MAX_BUILD_TIME`, `NIX_SUPER_SKILL_MIN_SCORE`, `NIX_SUPER_SKILL_VECTOR_BACKEND`, `NIX_SUPER_SKILL_LOG_LEVEL`, and `NIX_SUPER_SKILL_GITHUB_TOKEN` (or `GITHUB_TOKEN`).
+Configuration precedence is defaults → YAML → environment. Use `NIX_SUPER_SKILL_CONFIG` for a custom file. Common overrides include `NIX_SUPER_SKILL_NIX_BINARY`, `NIX_SUPER_SKILL_DATA_DIR`, `NIX_SUPER_SKILL_SANDBOX`, `NIX_SUPER_SKILL_MAX_BUILD_TIME`, `NIX_SUPER_SKILL_DIRENV_EXEC`, `NIX_SUPER_SKILL_MIN_SCORE`, `NIX_SUPER_SKILL_VECTOR_BACKEND`, `NIX_SUPER_SKILL_LOG_LEVEL`, and `NIX_SUPER_SKILL_GITHUB_TOKEN` (or `GITHUB_TOKEN`).
 
 ## Development
 
@@ -493,6 +502,7 @@ npm run rest
 - **Nix** with flakes enabled (`nix --version` ≥ 2.18)
 - **Devenv** (optional, for `nix.devenv.up`/`shell`; `nix.devenv.generate` writes `devenv.nix`)
 - **nixos-option** (optional: `nix.option`/`nix.nixos.option` use it when installed and otherwise fall back to a local nixpkgs evaluation; `nix profile install nixpkgs#nixos-option`)
+- **direnv** (optional, for `nix.direnv.*` and `nix.direnvExec`; pair it with nix-direnv)
 - Embedding models are loaded on demand through `@huggingface/transformers`; the first use may download model files
 
 ## Releases

@@ -5,3 +5,5 @@ export { createDevenvShellTool } from "./devenv-shell.js";
 export { createDevenvGenerateTool } from "./devenv-generate.js";
 export { createDevenvValidateTool } from "./devenv-validate.js";
 export { createDevenvExportTool } from "./devenv-export.js";
+export { createDirenvGenerateTool } from "./direnv-generate.js";
+export { createDirenvStatusTool } from "./direnv-status.js";
