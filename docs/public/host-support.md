@@ -280,9 +280,13 @@ official Gemini CLI documentation, not on a run:
   `mcp_<serverName>_<toolName>`, with characters outside `[A-Za-z0-9_\-.:]`
   replaced by `_`. This server's tools are therefore expected as
   `mcp_nix-super-skill_nix.eval`: the dot in `nix.eval` is allowed, and the
-  server name `nix-super-skill` is untouched because hyphens are allowed (the
-  docs recommend hyphens over underscores, since the policy parser splits the
-  FQN on the first underscore after `mcp_`). This is expected from the
+  server name `nix-super-skill` is untouched because hyphens are allowed.
+  Gemini's docs warn against underscores in server names because their tool
+  name parser splits the FQN on the first underscore after `mcp_`; that is
+  Gemini's rule, quoted from its documentation. Our own policy script
+  (`scripts/skill-manifest-policy.mjs`) does not parse FQNs at all: it strips
+  the hardcoded prefix `mcp_nix-super-skill_` from an example and matches the
+  remainder against the tool inventory. This is expected from the
   documentation, never verified:
   <https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md>.
 - **Tools: generated, not tested.** No Gemini tool listing or invocation was

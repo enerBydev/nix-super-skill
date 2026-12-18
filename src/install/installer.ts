@@ -313,13 +313,21 @@ function setObjectMember(
   const innerIndent = objectIndent + unit;
   const hasMembers = (node.members?.size ?? 0) > 0;
   const entry = JSON.stringify(key) + ": " + prettyEntry(value, innerIndent);
-  // Reuse an existing trailing comma so the insertion never yields ",,".
-  const trailingComma = hasMembers && /,\s*$/.test(text.slice(0, closing));
-  const insertion = !hasMembers
-    ? "\n" + innerIndent + entry + "\n" + objectIndent
-    : trailingComma
-      ? innerIndent + entry + "\n" + objectIndent
-      : ",\n" + innerIndent + entry;
+  if (hasMembers) {
+    // Insert before the whitespace that precedes the closing brace, so the
+    // separator stays attached to the last value (",\n  new") instead of
+    // landing after that whitespace ("}\n  ,"). An existing trailing comma
+    // is reused so the insertion never yields ",,".
+    const before = text.slice(0, closing);
+    const whitespace = /[ \t\r\n]*$/.exec(before)![0];
+    const head = before.slice(0, before.length - whitespace.length);
+    const separator = /,\s*$/.test(before) ? "" : ",";
+    return {
+      text: head + separator + "\n" + innerIndent + entry + whitespace + text.slice(closing),
+      changed: true,
+    };
+  }
+  const insertion = "\n" + innerIndent + entry + "\n" + objectIndent;
   return { text: text.slice(0, closing) + insertion + text.slice(closing), changed: true };
 }
 
@@ -417,13 +425,25 @@ export function mergeClaudeConfig(
 
 /**
  * Merge mcpServers.<name> into ~/.gemini/settings.json or the project
- * .gemini/settings.json. Gemini settings are strict JSON (no JSONC).
+ * .gemini/settings.json. Gemini settings are strict JSON (no JSONC), so a
+ * file with comments or trailing commas is rejected before any edit: the
+ * comments are the user's content and must not be silently stripped.
  */
 export function mergeGeminiConfig(
   text: string,
   serverName: string,
   serverEntry: Record<string, unknown>
 ): { content: string; changed: boolean } {
+  try {
+    JSON.parse(text);
+  } catch (error) {
+    throw new Error(
+      "Gemini settings.json must be strict JSON; comments or trailing commas are not supported by Gemini CLI - " +
+        "remove them or move them to a JSONC-capable host (" +
+        (error instanceof Error ? error.message : String(error)) +
+        ")"
+    );
+  }
   return mergeMcpServersConfig(text, serverName, serverEntry);
 }
 

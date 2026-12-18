@@ -115,13 +115,31 @@ test("a row with the right tool but the wrong host label fails", () => {
 });
 
 test("an unverified host row must say expected", () => {
+  // A synthetic, otherwise-valid document isolates the rule: the fixture is
+  // proven valid first, so the only error after a mutation is the one under test.
+  const fixture =
+    [
+      "---",
+      "name: nix-super-skill",
+      "description: fixture",
+      "---",
+      "",
+      "| Host | `nix.eval` appears as |",
+      "|------|----------------------|",
+      ...HOST_NAME_EXPECTATIONS.map(
+        ({ host, label, verified }) =>
+          `| ${label} | ${hostToolName("nix.eval", host)}${verified ? "" : " (expected, not verified here)"} |`
+      ),
+    ].join("\n") + "\n";
+  assert.deepEqual(validateSkillMarkdown(fixture), [], "the synthetic fixture must be valid before mutation");
   for (const { label, verified } of HOST_NAME_EXPECTATIONS.filter((entry) => !entry.verified)) {
-    const line = realSkillMarkdown.split(/\r?\n/).find((entry) => entry.startsWith(`| ${label} |`));
-    assert.ok(line, `fixture must have a ${label} row`);
-    const claimed = realSkillMarkdown.replace(line, line.replace(" (expected, not verified here)", ""));
+    const row = fixture.split("\n").find((line) => line.startsWith(`| ${label} |`));
+    assert.ok(row, `fixture must have a ${label} row`);
+    const claimed = fixture.replace(row, row.replace(" (expected, not verified here)", ""));
+    const errors = validateSkillMarkdown(claimed);
     assert.ok(
-      validateSkillMarkdown(claimed).some((error) => error.includes("must say expected")),
-      `removing expected from the ${label} row must fail`
+      errors.some((error) => error.includes(label) && error.includes("must say expected")),
+      `removing expected from the ${label} row must fail with its own error: ${JSON.stringify(errors)}`
     );
   }
 });

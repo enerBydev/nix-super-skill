@@ -161,7 +161,7 @@ Unknown prompt names, missing required arguments, unknown resource URIs, and a m
 
 ### Host integration status
 
-Status per host and layer. "Validated" means an executable check or a recorded agent session, not universal support. See the [host support and execution matrix](./docs/public/host-support.md) for evidence and the deterministic check.
+Status per host and layer. "Validated" means an executable check or a recorded agent session, not universal support. "Generated, not tested" means the installer writes the host's documented configuration but the host never executed it. See the [host support and execution matrix](./docs/public/host-support.md) for evidence and the deterministic check.
 
 Layers: **discovery** (host finds the configuration), **instructions** (skill or instruction files loaded), **MCP** (server connection), **tools** (tool listing and invocation), **hooks / slash commands** (host-specific extensions).
 
@@ -171,7 +171,7 @@ Layers: **discovery** (host finds the configuration), **instructions** (skill or
 | OpenCode | Validated | Validated (skill expanded on plugin attach) | Validated (agent session) | Validated (agent session) | Validated (plugin load + prompt hook) |
 | Claude Code | Validated (registration) | Not tested | Blocked (directory trust) | Not tested | Not tested |
 | Codex | Validated | Not tested | Validated | Validated | N/A |
-| Gemini | Not tested | Not tested | Not tested | Not tested | Not tested |
+| Gemini | Generated, not tested | Generated, not tested | Generated, not tested | Generated, not tested | Generated, not tested (no hook shipped) |
 
 Native discovery and loading differ by host. MCP interoperability does not imply that every host automatically installs the skill, registers hooks, or exposes slash commands. In OpenCode v2.4.3, `opencode debug config` resolves a project MCP server while `opencode mcp list` has been inconsistent (`connected`, `pending`, `failed`, or not listed); treat `debug config` as authoritative for discovery.
 

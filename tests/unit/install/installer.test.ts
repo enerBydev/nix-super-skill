@@ -455,6 +455,32 @@ describe("Gemini install", () => {
     expect(await readFile(settingsPath, "utf8")).toBe(merged);
   });
 
+  it("rejects a comments-only settings.json untouched, with no backup or partial install", async () => {
+    const settingsPath = join(home, ".gemini", "settings.json");
+    await mkdir(join(home, ".gemini"), { recursive: true });
+    const commentsOnly = '{ // comment\n "theme": "dark"\n }\n';
+    await writeFile(settingsPath, commentsOnly);
+
+    await expect(install({ host: "gemini" })).rejects.toThrow(/Gemini settings\.json must be strict JSON/);
+
+    expect(await readFile(settingsPath, "utf8")).toBe(commentsOnly);
+    expect(existsSync(settingsPath + ".bak")).toBe(false);
+    expect(existsSync(join(home, ".gemini", "skills"))).toBe(false);
+    expect(existsSync(join(home, ".gemini", "GEMINI.md"))).toBe(false);
+  });
+
+  it("keeps the separator next to the last value when inserting", async () => {
+    const settingsPath = join(home, ".gemini", "settings.json");
+    await mkdir(join(home, ".gemini"), { recursive: true });
+    await writeFile(settingsPath, '{\n  "theme": "dark"\n  }\n');
+
+    await install({ host: "gemini" });
+
+    const content = await readFile(settingsPath, "utf8");
+    expect(content).not.toMatch(/\n\s*,/);
+    expect(() => JSON.parse(content)).not.toThrow();
+  });
+
   it("requires strict JSON: a JSONC settings.json is rejected untouched", async () => {
     const settingsPath = join(home, ".gemini", "settings.json");
     await mkdir(join(home, ".gemini"), { recursive: true });
