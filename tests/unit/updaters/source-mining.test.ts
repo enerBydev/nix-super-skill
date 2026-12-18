@@ -135,6 +135,10 @@ describe("SourceMiningUpdater", () => {
   it("skips an overlapping mining run instead of mining twice", async () => {
     let calls = 0;
     let release!: () => void;
+    let searchStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      searchStarted = resolve;
+    });
     updater({
       nixpkgs: {
         channel: "nixos-unstable",
@@ -143,13 +147,14 @@ describe("SourceMiningUpdater", () => {
           calls += 1;
           return new Promise((resolve) => {
             release = () => resolve({ success: true, data: packages });
+            searchStarted();
           });
         },
       },
     }).registerJobs(scheduler);
 
     const first = scheduler.runJobNow(NIXPKGS_MINING_JOB);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await started;
     await scheduler.runJobNow(NIXPKGS_MINING_JOB);
     release();
     await first;
