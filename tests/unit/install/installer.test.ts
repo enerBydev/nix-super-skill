@@ -794,6 +794,21 @@ describe("JSONC separator insertion", () => {
       strict: false,
       text: '{\n  "mcpServers": {\n    "other": { "command": "x" }\n    /* keep */\n  }\n}\n',
     },
+    {
+      name: "same-line comment containing a comma",
+      strict: false,
+      text: '{\n  "mcpServers": {\n    "other": { "command": "x" } // keep, for later\n  }\n}\n',
+    },
+    {
+      name: "own-line comment containing a comma",
+      strict: false,
+      text: '{\n  "mcpServers": {\n    "other": { "command": "x" }\n    // keep, for later\n  }\n}\n',
+    },
+    {
+      name: "block comment containing a comma",
+      strict: false,
+      text: '{\n  "mcpServers": {\n    "other": { "command": "x" }\n    /* keep, for later */\n  }\n}\n',
+    },
     { name: "empty object", strict: true, text: '{ "mcpServers": {} }\n' },
   ];
 
@@ -805,6 +820,9 @@ describe("JSONC separator insertion", () => {
       expect(parsed.mcpServers["nix-super-skill"]).toEqual(entry);
       if (name !== "empty object") expect(parsed.mcpServers.other).toEqual({ command: "x" });
       if (strict) expect(() => JSON.parse(first.content)).not.toThrow();
+      // A comma inside a comment must never become the object separator.
+      expect(first.content).not.toContain(",,");
+      expect(first.content).not.toMatch(/\n\s*,/);
       const second = mergeClaudeConfig(first.content, "nix-super-skill", entry);
       expect(second.changed).toBe(false);
       expect(second.content).toBe(first.content);
@@ -832,6 +850,18 @@ describe("JSONC separator insertion", () => {
       name: "block comment before the closing brace",
       text: '{\n  "mcp": {\n    "servers": {\n      "other": { "command": "x" }\n      /* keep */\n    }\n  }\n}\n',
     },
+    {
+      name: "same-line comment containing a comma",
+      text: '{\n  "mcp": {\n    "servers": {\n      "other": { "command": "x" } // keep, for later\n    }\n  }\n}\n',
+    },
+    {
+      name: "own-line comment containing a comma",
+      text: '{\n  "mcp": {\n    "servers": {\n      "other": { "command": "x" }\n      // keep, for later\n    }\n  }\n}\n',
+    },
+    {
+      name: "block comment containing a comma",
+      text: '{\n  "mcp": {\n    "servers": {\n      "other": { "command": "x" }\n      /* keep, for later */\n    }\n  }\n}\n',
+    },
     { name: "empty servers object", text: '{ "mcp": { "servers": {} } }\n' },
   ];
 
@@ -842,6 +872,9 @@ describe("JSONC separator insertion", () => {
       const parsed = parseJsonc<any>(first.content, { allowTrailingCommas: true });
       expect(parsed.mcp.servers["nix-super-skill"]).toEqual(entry);
       if (name !== "empty servers object") expect(parsed.mcp.servers.other).toEqual({ command: "x" });
+      // A comma inside a comment must never become the object separator.
+      expect(first.content).not.toContain(",,");
+      expect(first.content).not.toMatch(/\n\s*,/);
       const second = mergeOpenCodeConfig(first.content, "nix-super-skill", entry, { jsonc: true });
       expect(second.changed).toBe(false);
       expect(second.content).toBe(first.content);
