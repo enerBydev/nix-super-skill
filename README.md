@@ -193,7 +193,7 @@ Layers: **discovery** (host finds the configuration), **instructions** (skill or
 |------|-----------|--------------|-----|-------|------------------------|
 | Generic MCP client | N/A | N/A | Validated | Validated | N/A |
 | OpenCode | Validated | Validated (skill expanded on plugin attach) | Validated (agent session) | Validated (agent session) | Validated (plugin load + prompt hook) |
-| Claude Code | Validated (registration) | Not tested | Blocked (directory trust) | Not tested | Not tested (command files and hook adapter generated) |
+| Claude Code | Validated (registration) | Not tested | Validated (connect with seeded trust and raised timeout; untrusted dirs stay Pending approval, see #184) | Not tested | Not tested (command files and hook adapter generated) |
 | Codex | Validated | Not tested | Validated | Validated | N/A |
 | Gemini | Generated, not tested | Generated, not tested | Generated, not tested | Generated, not tested | Generated, not tested (no hook shipped) |
 

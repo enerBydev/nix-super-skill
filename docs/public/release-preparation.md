@@ -12,17 +12,21 @@ tags or GitHub Releases, publish packages, or merge anything.
 | GitHub Release | `v0.7.0` (stable, latest) | `gh release list` |
 | `v0.7.0` tag commit | `0d1dbbb` (`chore(release): 0.7.0 (#155)`) | `git rev-parse v0.7.0^{commit}` |
 | `main` | `0d1dbbb` | `git log -1 origin/main` |
-| `develop` | `a2b9361` (`test(host): add deterministic OpenCode activation proof (#181)`) | `git log -1 origin/develop` |
-| `main..develop` | 8 commits, merge-base `0d1dbbb` | `git rev-list --count origin/main..origin/develop` |
+| `develop` | `456ff21` (`feat(claude): install command files, strict JSON and opt-in prompt hook (#191)`) | `git log -1 origin/develop` |
+| `main..develop` | 12 commits, merge-base `0d1dbbb` | `git rev-list --count origin/main..origin/develop` |
 | Version metadata | `0.7.0` in `package.json`, `package-lock.json`, `.release-please-manifest.json`, `.opencode/skill/nix-super-skill/skill.yaml` | Direct inspection |
 | `NPM_PUBLISH_ENABLED` | `true` | `gh variable list` |
 
 `main` is an ancestor of `develop` (the merge-base is `main` itself), so
 promotion carries no divergent history.
 
-The 8 commits in `main..develop`:
+The 12 commits in `main..develop`:
 
 ```text
+456ff21 feat(claude): install command files, strict JSON and opt-in prompt hook (#191)
+f473652 feat(install): add Gemini host support (unverified) (#183)
+8503f30 test(mining): wait for search start instead of a fixed sleep (#188)
+76f74b1 fix(tools): drop unregistered nix.flake.lock duplicate (#186)
 a2b9361 test(host): add deterministic OpenCode activation proof (#181)
 3478a38 feat(direnv): generate .envrc and optional direnv exec (#179)
 7386dd1 feat(mcp): register nix-workflow prompt and skill resources (#162) (#178)
@@ -45,9 +49,9 @@ Release Please uses the Node strategy with `bump-minor-pre-major: true`,
 | At least one `feat` | Minor (`0.8.0`) |
 | `!` or `BREAKING CHANGE:` | Minor (not `1.0.0`) |
 
-`main..develop` contains **5 `feat` commits**, 1 `test`, and 2 merge/maintenance
-commits, with **no breaking-change markers**. The next release from `develop`
-is therefore **`0.8.0`** (a MINOR bump), not `0.7.1`.
+`main..develop` contains **7 `feat` commits**, 1 `fix`, 2 `test`, and 2
+merge/maintenance commits, with **no breaking-change markers**. The next
+release from `develop` is therefore **`0.8.0`** (a MINOR bump), not `0.7.1`.
 
 Consequences:
 
@@ -67,7 +71,9 @@ The branch policy in [branching.md](./branching.md) enforces:
    release branch, accepts only the matching `release/0.8.0` as a PR source,
    has no publication rights, and is deleted afterwards.
 3. `release/0.8.0` is promoted to `main` with a **merge commit** (never squash
-   or rebase).
+   or rebase). `main` requires up-to-date branches (`strict` status checks), so
+   the promotion PR must be updated against its base before merging
+   (`gh pr update-branch <PR>` or a merge of `main` into the release branch).
 4. After CI on `main` succeeds, Release Please opens (or updates) the release
    PR against `main`.
 5. Merging the release PR creates tag `v0.8.0` and the GitHub Release.
@@ -85,6 +91,16 @@ approval. If a second approval is wanted, set the variable to `false` before the
 merge (an absent variable also means disabled), or rehearse with
 `workflow_dispatch` and `verify_only: true` first.
 
+## Known follow-ups
+
+Open at the time of writing; not release blockers unless the release notes say
+so:
+
+- **#184** - MCP startup latency: answer `initialize` before the heavy skill
+  context is built. Claude Code took 36-52 s to start the server on the loaded
+  validation host, above its 30 s default `MCP_TIMEOUT`.
+- **#185** - add a repeatable Claude Code host check to the matrix.
+
 ## OpenCode Registry
 
 Out of scope for this release. The V1 OpenCode Registry publish workflow
@@ -98,7 +114,7 @@ release prerequisite.
 ### 0. Preconditions
 
 - [ ] Re-run the baseline commands above and confirm `develop` is still
-      `a2b9361` (or record the new tip and recompute the version).
+      `456ff21` (or record the new tip and recompute the version).
 - [ ] No other open PR targets `develop` for this release.
 - [ ] Decide the `NPM_PUBLISH_ENABLED` policy (see Publication gate).
 - [ ] Confirm npm Trusted Publisher settings: `enerBydev/nix-super-skill` is
@@ -188,7 +204,7 @@ Review the release PR as an independent decision:
 - [ ] Title is `chore(release): 0.8.0`.
 - [ ] `package.json`, `package-lock.json`, `.release-please-manifest.json`, and
       `.opencode/skill/nix-super-skill/skill.yaml` all say `0.8.0`.
-- [ ] `CHANGELOG.md` covers the 5 features and the host-proof test, with no
+- [ ] `CHANGELOG.md` covers the 7 features, the fix and the 2 tests, with no
       duplicated entries.
 - [ ] No source-code changes are hidden in the release PR.
 - [ ] Merge with squash:
@@ -290,9 +306,10 @@ npm view nix-super-skill version                -> 0.7.0
 gh release list                                -> v0.7.0 latest
 git rev-parse v0.7.0^{commit}                    -> 0d1dbbb
 git log -1 origin/main                         -> 0d1dbbb
-git log -1 origin/develop                      -> a2b9361
-git rev-list --count origin/main..origin/develop -> 8
-git log --format=%s origin/main..origin/develop -> 5 feat, 1 test, 2 merge/chore, no breaking markers
+git log -1 origin/develop                      -> 456ff21
+git rev-list --count origin/main..origin/develop -> 12
+git log --format=%s origin/main..origin/develop -> 7 feat, 1 fix, 2 test, 2 merge/chore, no breaking markers
+gh api .../branches/main/protection             -> strict: true (branch must be up to date)
 gh variable list                               -> NPM_PUBLISH_ENABLED=true
 gh secret list                                 -> NPM_TOKEN, RELEASE_PLEASE_TOKEN (no OPENCODE_TOKEN)
 gh api .../branches/main/protection             -> 12 required status contexts

@@ -418,13 +418,8 @@ npm run check:hosts
 ```
 
 On the machine used for the host proof the recorded summary was `23 passed, 0
-failed, 1 skipped` (Gemini skipped), including the 10 OpenCode proof checks. On
-Linux, codex-cli 0.167.2 refuses to create its helper binaries under
-`$TMPDIR` (`Refusing to create helper binaries under temporary dir ...`), so
-the Codex MCP/tools checks fail with `MCP server status was "failed"` and the
-local summary is `20 passed, 1 failed, 1 skipped`; the OpenCode proof and the
-other host checks are unaffected. The script exits non-zero only when an
-executed deterministic check fails.
+failed, 1 skipped` (Gemini skipped), including the 10 OpenCode proof checks. The
+script exits non-zero only when an executed deterministic check fails.
 
 ## Not claimed
 
