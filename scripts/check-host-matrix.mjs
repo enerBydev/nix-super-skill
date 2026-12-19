@@ -8,6 +8,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { runClaudeHostProof } from "./lib/claude-host-proof.mjs";
+import { runGeminiHostProof } from "./lib/gemini-host-proof.mjs";
 import { runOpenCodePluginProof } from "./lib/opencode-plugin-proof.mjs";
 
 const root = resolve(import.meta.dirname, "..");
@@ -407,33 +408,29 @@ async function checkClaudeCode() {
   await runClaudeHostProof({ root, report });
 }
 
-function checkGemini() {
-  const host = "Gemini";
-  // The installer generates Gemini's documented configuration, but the CLI is
-  // not necessarily installed and this check has no verified non-LLM command,
-  // so Gemini is never reported as PASS.
-  if (!commandExists("gemini")) {
-    report(host, "all layers", "SKIP", "gemini CLI not installed; Gemini install support is generated, not tested");
-    return;
+async function checkGemini() {
+  // The deterministic Gemini host proof is shared with
+  // scripts/gemini-host-check.test.mjs. It only claims what `agy mcp list`
+  // proves: the installed MCP registration is discovered. Skill discovery and
+  // GEMINI.md loading need an authenticated session and are not covered.
+  // Non-strict on purpose, like the other host checks: the matrix skips a host
+  // CLI or build output that is absent locally.
+  await runGeminiHostProof({ root, report });
+  if (commandExists("gemini")) {
+    report("Gemini", "legacy CLI", "INFO", `@google/gemini-cli found (${versionOf("gemini")}); agy is the current Gemini agent CLI`);
   }
-  report(
-    host,
-    "all layers",
-    "SKIP",
-    `gemini CLI found (${versionOf("gemini")}) but this check has no verified, non-LLM command; install support is generated, not tested`
-  );
 }
 
 console.log("nix-super-skill host execution checks (no LLM calls)");
 console.log(`Repository: ${root}`);
-console.log(`Host CLIs: opencode=${commandExists("opencode") ? "yes" : "no"}, claude=${commandExists("claude") ? "yes" : "no"}, codex=${commandExists("codex") ? "yes" : "no"}, gemini=${commandExists("gemini") ? "yes" : "no"}`);
+console.log(`Host CLIs: opencode=${commandExists("opencode") ? "yes" : "no"}, claude=${commandExists("claude") ? "yes" : "no"}, codex=${commandExists("codex") ? "yes" : "no"}, agy=${commandExists("agy") ? "yes" : "no"}, gemini=${commandExists("gemini") ? "yes" : "no"}`);
 console.log("");
 
 await checkGenericMcp();
 await checkOpenCode();
 await checkCodex();
 await checkClaudeCode();
-checkGemini();
+await checkGemini();
 
 console.log("");
 console.log(`Summary: ${passes} passed, ${failures} failed, ${skips} skipped${timeouts > 0 ? `, ${timeouts} timed out` : ""}`);

@@ -427,12 +427,17 @@ describe("Gemini install", () => {
     args: [join(tempDir, "package", "dist", "cli.js"), "mcp"],
   });
 
-  it("copies skill files, settings.json and GEMINI.md globally", async () => {
+  it("copies skill files, mcp_config.json, settings.json and GEMINI.md globally", async () => {
     const report = await install({ host: "gemini" });
     const geminiDir = join(home, ".gemini");
     expect(await readFile(join(skillFiles(geminiDir), "SKILL.md"), "utf8")).toBe(SKILL_MD);
     expect(await readFile(join(skillFiles(geminiDir), "USAGE.md"), "utf8")).toBe(USAGE_MD);
 
+    // agy reads MCP servers here; the entry is exactly command+args (no disabled).
+    const mcpConfig = await readJson(join(geminiDir, "config", "mcp_config.json"));
+    expect(mcpConfig["mcpServers"]).toEqual({ "nix-super-skill": expectedServer() });
+
+    // The legacy @google/gemini-cli reads settings.json.
     const settings = await readJson(join(geminiDir, "settings.json"));
     expect(settings["mcpServers"]).toEqual({ "nix-super-skill": expectedServer() });
 
@@ -449,11 +454,52 @@ describe("Gemini install", () => {
     const geminiDir = join(project, ".gemini");
     expect(existsSync(join(skillFiles(geminiDir), "SKILL.md"))).toBe(true);
     expect(existsSync(join(skillFiles(geminiDir), "USAGE.md"))).toBe(true);
+    const mcpConfig = await readJson(join(geminiDir, "config", "mcp_config.json"));
+    expect(mcpConfig["mcpServers"]).toEqual({ "nix-super-skill": expectedServer() });
     const settings = await readJson(join(geminiDir, "settings.json"));
     expect(settings["mcpServers"]).toEqual({ "nix-super-skill": expectedServer() });
     expect(existsSync(join(project, "GEMINI.md"))).toBe(true);
     expect(existsSync(join(geminiDir, "GEMINI.md"))).toBe(false);
     expect(existsSync(join(home, ".gemini"))).toBe(false);
+  });
+
+  it("registers in config/mcp_config.json where agy reads it, preserving other servers and their fields", async () => {
+    const configPath = join(home, ".gemini", "config", "mcp_config.json");
+    await mkdir(join(home, ".gemini", "config"), { recursive: true });
+    const original =
+      JSON.stringify(
+        { mcpServers: { other: { command: "x", args: ["y"], disabled: true, env: { K: "v" } } } },
+        null,
+        2
+      ) + "\n";
+    await writeFile(configPath, original);
+
+    const first = await install({ host: "gemini" });
+    expect(first.changes.find((change) => change.path === configPath)?.action).toBe("updated");
+    const config = await readJson(configPath);
+    expect((config["mcpServers"] as any).other).toEqual({ command: "x", args: ["y"], disabled: true, env: { K: "v" } });
+    expect((config["mcpServers"] as any)["nix-super-skill"]).toEqual(expectedServer());
+    expect(await readFile(configPath + ".bak", "utf8")).toBe(original);
+    const merged = await readFile(configPath, "utf8");
+
+    const second = await install({ host: "gemini" });
+    expect(second.changes.find((change) => change.path === configPath)?.action).toBe("unchanged");
+    expect(await readFile(configPath, "utf8")).toBe(merged);
+  });
+
+  it("rejects a JSONC mcp_config.json untouched, before writing anything", async () => {
+    const configPath = join(home, ".gemini", "config", "mcp_config.json");
+    await mkdir(join(home, ".gemini", "config"), { recursive: true });
+    const jsonc = '{\n  // agy rejects comments too\n  "mcpServers": {},\n}\n';
+    await writeFile(configPath, jsonc);
+
+    await expect(install({ host: "gemini" })).rejects.toThrow(/Cannot update .*mcp_config\.json safely/);
+
+    expect(await readFile(configPath, "utf8")).toBe(jsonc);
+    expect(existsSync(configPath + ".bak")).toBe(false);
+    expect(existsSync(join(home, ".gemini", "settings.json"))).toBe(false);
+    expect(existsSync(join(home, ".gemini", "skills"))).toBe(false);
+    expect(existsSync(join(home, ".gemini", "GEMINI.md"))).toBe(false);
   });
 
   it("preserves unrelated settings and mcpServers entries, backs up, and is idempotent", async () => {
@@ -483,7 +529,7 @@ describe("Gemini install", () => {
     const commentsOnly = '{ // comment\n "theme": "dark"\n }\n';
     await writeFile(settingsPath, commentsOnly);
 
-    await expect(install({ host: "gemini" })).rejects.toThrow(/Gemini settings\.json must be strict JSON/);
+    await expect(install({ host: "gemini" })).rejects.toThrow(/Gemini JSON configuration must be strict JSON/);
 
     expect(await readFile(settingsPath, "utf8")).toBe(commentsOnly);
     expect(existsSync(settingsPath + ".bak")).toBe(false);
@@ -522,6 +568,7 @@ describe("Gemini install", () => {
 
     await install({ host: "gemini", geminiConfigDir: geminiDir });
 
+    expect(existsSync(join(geminiDir, "config", "mcp_config.json"))).toBe(true);
     expect(existsSync(join(geminiDir, "settings.json"))).toBe(true);
     expect(existsSync(join(skillFiles(geminiDir), "SKILL.md"))).toBe(true);
     expect(await readFile(instructions + ".bak", "utf8")).toBe("# My rules\n");
@@ -550,21 +597,46 @@ describe("Gemini install", () => {
     expect(claudeMd).not.toContain(":gemini");
   });
 
-  it("honors GEMINI_CLI_HOME for global installs", async () => {
+  it("keeps agy's MCP config under $HOME while GEMINI_CLI_HOME redirects the legacy CLI", async () => {
     const geminiHome = join(tempDir, "gemini-home");
     await install({ host: "gemini", geminiCliHome: geminiHome });
-    const geminiDir = join(geminiHome, ".gemini");
-    expect(existsSync(join(geminiDir, "settings.json"))).toBe(true);
-    expect(existsSync(join(skillFiles(geminiDir), "SKILL.md"))).toBe(true);
-    expect(existsSync(join(geminiDir, "GEMINI.md"))).toBe(true);
-    expect(existsSync(join(home, ".gemini"))).toBe(false);
+
+    // agy ignores GEMINI_CLI_HOME (observed with `agy mcp list`), so its file
+    // must stay where agy actually reads it.
+    const agyConfig = await readJson(join(home, ".gemini", "config", "mcp_config.json"));
+    expect(agyConfig["mcpServers"]).toEqual({ "nix-super-skill": expectedServer() });
+    expect(existsSync(join(home, ".gemini", "settings.json"))).toBe(false);
+    expect(existsSync(join(geminiHome, ".gemini", "config", "mcp_config.json"))).toBe(false);
+
+    // The legacy gemini-cli honors GEMINI_CLI_HOME.
+    const legacyDir = join(geminiHome, ".gemini");
+    const settings = await readJson(join(legacyDir, "settings.json"));
+    expect(settings["mcpServers"]).toEqual({ "nix-super-skill": expectedServer() });
+    expect(existsSync(join(skillFiles(legacyDir), "SKILL.md"))).toBe(true);
+    expect(existsSync(join(legacyDir, "GEMINI.md"))).toBe(true);
+  });
+
+  it("puts both Gemini MCP configs under $HOME without GEMINI_CLI_HOME or geminiConfigDir", async () => {
+    await install({ host: "gemini" });
+    const geminiDir = join(home, ".gemini");
+    expect(await readJson(join(geminiDir, "config", "mcp_config.json"))).toEqual({
+      mcpServers: { "nix-super-skill": expectedServer() },
+    });
+    expect(await readJson(join(geminiDir, "settings.json"))).toEqual({
+      mcpServers: { "nix-super-skill": expectedServer() },
+    });
   });
 
   it("lets geminiConfigDir win over GEMINI_CLI_HOME", async () => {
     const geminiHome = join(tempDir, "gemini-home");
     const explicit = join(tempDir, "explicit-gemini");
     await install({ host: "gemini", geminiCliHome: geminiHome, geminiConfigDir: explicit });
-    expect(existsSync(join(explicit, "settings.json"))).toBe(true);
+    expect(await readJson(join(explicit, "config", "mcp_config.json"))).toEqual({
+      mcpServers: { "nix-super-skill": expectedServer() },
+    });
+    expect(await readJson(join(explicit, "settings.json"))).toEqual({
+      mcpServers: { "nix-super-skill": expectedServer() },
+    });
     expect(existsSync(join(explicit, "skills", "nix-super-skill", "SKILL.md"))).toBe(true);
     expect(existsSync(join(geminiHome, ".gemini"))).toBe(false);
   });
@@ -572,6 +644,7 @@ describe("Gemini install", () => {
   it("ignores GEMINI_CLI_HOME for project installs", async () => {
     const geminiHome = join(tempDir, "gemini-home");
     await install({ host: "gemini", scope: "project", geminiCliHome: geminiHome });
+    expect(existsSync(join(project, ".gemini", "config", "mcp_config.json"))).toBe(true);
     expect(existsSync(join(project, ".gemini", "settings.json"))).toBe(true);
     expect(existsSync(join(geminiHome))).toBe(false);
   });
@@ -615,6 +688,7 @@ describe("Gemini install", () => {
       "nix-super-skill": { command: "node", args: ["cli.js", "mcp"] },
     });
     expect(mergeGeminiConfig(content, "nix-super-skill", { command: "node", args: ["cli.js", "mcp"] }).changed).toBe(false);
+    expect(() => mergeGeminiConfig('{ "mcpServers": {}, }\n', "nix-super-skill", { command: "node" })).toThrow(/strict JSON/);
   });
 });
 
