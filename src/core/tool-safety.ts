@@ -30,7 +30,6 @@ export const TOOL_SAFETY: Readonly<Record<string, ToolSafety>> = Object.freeze({
   "nix.flake.show": { level: "read-only", summary: "Reads flake outputs" },
   "nix.flake.check": { level: "read-only", summary: "Evaluates and builds flake checks; no project files change" },
   "nix.flake.update": { level: "mutating", summary: "Rewrites flake inputs and flake.lock" },
-  "nix.flake.lock": { level: "mutating", summary: "Rewrites flake.lock" },
   "nix.flake.template": { level: "read-only", summary: "Lists or describes templates; create only returns guidance" },
   "nix.devenv.up": { level: "high-risk", summary: "Starts project processes and services" },
   "nix.devenv.shell": { level: "high-risk", summary: "Enters a shell and can execute arbitrary commands" },
