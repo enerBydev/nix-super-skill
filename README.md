@@ -116,10 +116,14 @@ must attach the skill id and its expanded body to a Nix prompt, leave a control
 prompt untouched, and show the MCP server connected in `GET /api/mcp` - all
 with `resume: false`, so no model call and no credentials are needed. In CI it
 runs in strict mode (a missing build or OpenCode CLI fails instead of
-skipping) inside a 25-minute job timeout. Claude Code's `.mcp.json` is read by
-the host: without directory trust the server stays pending, and with trust it
-connects (startup took 36-52 s, so raise `MCP_TIMEOUT` when the default 30 s
-times out, #184), but its tools were not exercised. Gemini
+skipping) inside a 25-minute job timeout. Claude Code starts registered servers
+only in a trusted directory; a deterministic Claude Code host proof runs in CI
+too: it installs into an isolated `HOME`/`CLAUDE_CONFIG_DIR`, pre-seeds that
+trust in the isolated config (never the real `~/.claude.json`), raises
+`MCP_TIMEOUT` and observes the host spawn the server and report `Connected`,
+with no credentials and no model call, inside a 20-minute job timeout. The
+default 30 s health check can still expire under load (startup took 36-52 s,
+#184), and its tools were not exercised. Gemini
 configuration is generated but not tested: the CLI was not installed, so
 nothing was executed against the real host, and Gemini's skill activation is
 model-decided (`activate_skill` plus user confirmation), not a deterministic

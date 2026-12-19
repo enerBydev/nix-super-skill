@@ -39,8 +39,9 @@ so every Gemini cell above is generated configuration only: the installer
 writes the files Gemini documents, but no Gemini layer was executed.
 OpenCode plugin discovery and loading were re-checked on 2026-12-13 with
 OpenCode v2.4.3 in an isolated `HOME`, and the deterministic activation proof
-was executed on 2026-12-18 with the same version. Versions matter: host
-behavior changes between releases.
+was executed on 2026-12-18 with the same version. The deterministic Claude Code
+host proof was executed on 2026-12-19 with Claude Code 2.1.337. Versions matter:
+host behavior changes between releases.
 
 ## Deterministic vs model-decided
 
@@ -265,10 +266,11 @@ Version: codex-cli 0.167.2.
 
 Version: Claude Code 2.1.337.
 
-- **Discovery: validated as registration.**
-  `claude mcp add --scope project nix-super-skill -- node <path>/dist/cli.js mcp`
-  wrote the server to the project `.mcp.json`; `claude mcp get nix-super-skill`
-  reported `Scope: Project config`.
+- **Discovery: validated.** `claude mcp add --scope project nix-super-skill
+  -- node <path>/dist/cli.js mcp` wrote the server to the project `.mcp.json`;
+  `claude mcp get nix-super-skill` reported `Scope: Project config`. The
+  deterministic proof below also installs at user scope and reads that
+  registration back from an isolated `.claude.json`.
 - **Instructions: not tested.** The installer writes a managed
   `CLAUDE.md` block and one command file per catalog entry to
   `<config>/commands/nix-*.md` (for example `/nix-eval`), but loading either
@@ -281,11 +283,13 @@ Version: Claude Code 2.1.337.
   registered stdio server, and `claude mcp get nix-super-skill` reports
   `Status: Connected` when `MCP_TIMEOUT=180000` is set. Startup measured
   36-52 s on the loaded validation host against the 30 s default, tracked in
-  #184. Without trust the server stays at `⏸ Pending approval`, and
-  `claude mcp list` reports other user-scope servers as `Not checked (folder
-  not trusted)`. The check seeds the host's own trust state; it does not bypass
-  the permission prompt. Tool listing and calls still need a model turn and
-  were not exercised.
+  #184. Without trust the server stays at `⏸ Pending approval (run claude to
+  approve)` or `Not checked (folder not trusted)` and is not health-checked;
+  approval happens through the interactive workspace trust dialog, and this
+  CLI version documents no non-interactive command or flag that grants trust.
+  The check pre-seeds that trust state in an isolated config (never the real
+  one); it does not bypass the permission prompt in any real configuration.
+  Tool listing and calls still need a model turn and were not exercised.
 - **Tools: not tested.** Agent runs were blocked by provider model errors.
 - **Hooks / slash commands: generated and adapter-verified; host invocation not tested.**
   `install --host claude` writes command files and, with `--claude-hook`, merges a
@@ -300,10 +304,41 @@ Verified-vs-expected for the Claude Code layers:
 
 | Layer | Status | Evidence |
 |-------|--------|----------|
-| MCP connection | **Validated with seeded trust and a raised timeout** | With `projects.<path>.hasTrustDialogAccepted: true` and `enabledMcpjsonServers: ["nix-super-skill"]`, the host starts the server and `claude mcp get` reports `Status: Connected` under `MCP_TIMEOUT=180000`; startup took 36-52 s on the loaded validation host against the 30 s default (#184). Tool listing and calls were not exercised. |
+| MCP connection | **Validated (host started the server)** | The deterministic proof installs at user scope in an isolated config, pre-seeds directory trust, raises `MCP_TIMEOUT` and observes `claude mcp get`/`claude mcp list` spawn the stdio server and report `Connected` (startup 36-52 s on the loaded validation host against the 30 s default, #184). No tool was listed or called. |
 | Slash command files | **Generated and format-checked** | 15 files under `<config>/commands/`; tests assert YAML frontmatter (`description`, `argument-hint`, the `mcp__nix-super-skill__nix*` allowed-tools glob for read-only tools), `$ARGUMENTS`, the canonical tool name, and both possible callable spellings. The host loading them was not executed. |
 | Hook registration | **Generated and merge-verified** | `settings.json` keeps pre-existing hooks and settings, stays valid JSON, and a second install is a no-op. |
 | Hook adapter | **Verified against the documented contract** | Realistic payloads from the docs produce the expected `additionalContext`; empty or invalid stdin exits 0 with no output. The host invoking it was not executed. |
+
+**Deterministic host proof.** `scripts/check-claude-host.mjs` (also run by
+`npm run check:hosts`) installs the built skill with
+`nix-super-skill install --host claude` (global scope) into an isolated `HOME`
+and `CLAUDE_CONFIG_DIR`, so the real `~/.claude` and `~/.claude.json` are
+never touched. It pre-seeds `projects.<cwd>.hasTrustDialogAccepted = true` in
+the isolated `.claude.json` (the key the interactive trust dialog sets; the
+check prints that it did this - no user clicked anything and no prompt is
+bypassed), temporarily points the registered command at a recording shim that
+execs the real server, and runs `claude mcp get nix-super-skill` and
+`claude mcp list` with `MCP_TIMEOUT=180000` (the default 30 s budget is too
+short under load, see #184).
+
+It asserts that the registration exists and points at the built CLI, that the
+host actually executed it (the shim's recorded command line is reported), and
+that the status is neither `Pending approval` nor `Not checked`;
+`✔ Connected` is PASS. What it establishes: the host reads the registration,
+spawns our stdio server and completes the MCP initialize handshake. What it
+does not establish: that the model calls a tool, that the slash command files
+are loaded, that the `UserPromptSubmit` hook is invoked, or that `CLAUDE.md`
+instructions are loaded - those need a model turn or a live session.
+
+It reports three distinct outcomes: PASS when Connected, TIMEOUT when the host
+spawned the server but the health check timed out (including the measured time
+and a reference to #184; the host matrix does not count this as a failure), and
+FAIL when the server was not started at all (`Pending approval` /
+`Not checked`) or a prerequisite is missing in `--strict` mode. The standalone
+script exits 2 on TIMEOUT. Locally it skips (not fails) when the `claude` CLI
+or `dist/cli.js` is missing; the CI job `claude-host-proof` installs Claude
+Code 2.1.337, builds, and runs it with `--strict` inside a 20-minute job
+timeout, with no credentials and no model call.
 
 Activation path for Claude Code: the managed `CLAUDE.md` block (always
 loaded when the host loads instructions), the opt-in `UserPromptSubmit` hook
@@ -315,9 +350,8 @@ MCP tool naming is only partly verified. The documented full name is
 `mcp__<server>__<tool>`, so the server prefix is certain, but the official
 permissions reference only says that characters such as `.` become `_` in MCP
 names (<https://code.claude.com/docs/en/permissions>) without pinning whether a
-plain server's tool segment keeps the dot in `nix.eval`. Because the MCP
-connection stays `Pending approval` until the directory is trusted (and
-listing tools needs a model turn), the dot-vs-underscore form is **UNVERIFIED**.
+plain server's tool segment keeps the dot in `nix.eval`. Because listing
+tools needs a model turn, the dot-vs-underscore form is **UNVERIFIED**.
 The implementation therefore does not assert one spelling: command
 `allowed-tools` uses the `mcp__nix-super-skill__nix*` glob (allow-rule globs
 after a literal `mcp__<server>__` prefix are documented), the prose names the
@@ -404,8 +438,11 @@ performs the deterministic, no-LLM checks:
 - registers and discovers a Codex stdio server in an isolated `CODEX_HOME`,
   then drives `codex app-server` JSON-RPC to connect to it, verify the tool
   list, and call `nix.pipeline.list` and (when Nix is available) `nix.eval`;
-- registers a Claude Code project server in an isolated `HOME` and
-  `CLAUDE_CONFIG_DIR`, then records the health-check status;
+- runs the Claude Code host proof (isolated `HOME` and
+  `CLAUDE_CONFIG_DIR`, pre-seeded directory trust, raised `MCP_TIMEOUT`,
+  recorded host spawn, `claude mcp get`/`mcp list`) in non-strict mode, so a
+  missing host CLI or build is skipped rather than failed and a health-check
+  timeout is reported as TIMEOUT instead of a failure;
 - skips host CLIs that are not installed; Gemini always skips, because its
   install support is generated, not tested, and the check has no verified
   non-LLM command for it;
@@ -417,9 +454,11 @@ npm run build
 npm run check:hosts
 ```
 
-On the machine used for the host proof the recorded summary was `23 passed, 0
-failed, 1 skipped` (Gemini skipped), including the 10 OpenCode proof checks. The
-script exits non-zero only when an executed deterministic check fails.
+On the machine used for this change the summary was `26 passed, 0 failed, 1
+skipped` (Gemini skipped), including the 10 OpenCode proof checks and the
+Claude Code host proof. The script exits non-zero only when an executed
+deterministic check fails; a TIMEOUT is listed separately in the summary when it
+happens.
 
 ## Not claimed
 
@@ -428,10 +467,10 @@ script exits non-zero only when an executed deterministic check fails.
   are the limit (see Deterministic vs model-decided).
 - Codex instruction loading (the installer writes an `AGENTS.md` block, but
   loading it was not exercised).
-- Claude Code MCP tool execution or model tool calls, `CLAUDE.md` loading, command-file
-  loading, or the registered hook actually being invoked by the host. The MCP
-  connection itself was observed as Connected with seeded trust and a raised
-  timeout (see above).
+- Claude Code model tool calls, `CLAUDE.md` loading, command-file loading,
+  or the registered hook actually being invoked by the host. The MCP connection
+  itself is covered by the deterministic proof (host spawn plus `✔ Connected`
+  with pre-seeded trust and a raised timeout in an isolated config, see above).
 - Gemini discovery, MCP, tools, hooks, skill activation, or `GEMINI.md` loading (the install configuration is generated only).
 - OpenCode `AGENTS.md` loading, model-context directive injection, tool-hook
   execution, or the `/nix` slash command. What was validated is the plugin

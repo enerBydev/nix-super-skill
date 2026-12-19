@@ -136,6 +136,44 @@ jobs:
         # Strict: a missing build output or OpenCode CLI fails instead of skipping.
         run: node scripts/check-opencode-plugin.mjs --strict
 
+  claude-host-proof:
+    name: Claude Host Proof
+    runs-on: ubuntu-latest
+    # Worst case is two raised (180 s) MCP health checks plus host startup; this
+    # covers checkout, npm ci, build and the Claude Code CLI install too, and
+    # fails a hung run early.
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build project
+        run: npm run build
+
+      - name: Install Claude Code CLI
+        run: npm install -g @anthropic-ai/claude-code@2.1.337 # zizmor: ignore[adhoc-packages] exact Claude Code CLI version; not a project dependency.
+
+      # The proof SKIPs (exit 0) when the CLI is missing; in CI that would hide
+      # a broken install step, so fail here instead.
+      - name: Verify Claude Code CLI
+        run: claude --version
+
+      - name: Run Claude host proof
+        # Strict: a missing build output or Claude Code CLI fails instead of skipping.
+        # No credentials and no model call are needed.
+        run: node scripts/check-claude-host.mjs --strict
+
   e2e-tests:
     name: E2E Tests
     runs-on: ubuntu-latest
@@ -236,7 +274,7 @@ jobs:
   build:
     name: Build (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
-    needs: [lint-and-typecheck, unit-tests, integration-tests, opencode-host-proof, e2e-tests, benchmark-tests, coverage]
+    needs: [lint-and-typecheck, unit-tests, integration-tests, opencode-host-proof, claude-host-proof, e2e-tests, benchmark-tests, coverage]
     strategy:
       fail-fast: false
       matrix:
