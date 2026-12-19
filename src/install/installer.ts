@@ -510,10 +510,12 @@ export function mergeClaudeConfig(
 }
 
 /**
- * Merge mcpServers.<name> into ~/.gemini/settings.json or the project
- * .gemini/settings.json. Gemini settings are strict JSON (no JSONC), so a
- * file with comments or trailing commas is rejected before any edit: the
- * comments are the user's content and must not be silently stripped.
+ * Merge mcpServers.<name> into a Gemini JSON config: settings.json (read by
+ * the legacy @google/gemini-cli) or config/mcp_config.json (read by agy, the
+ * current Gemini agent CLI). Both are strict JSON (no JSONC) - agy rejects
+ * comments with a parse error - so a file with comments or trailing commas is
+ * rejected before any edit: the comments are the user's content and must not
+ * be silently stripped.
  */
 export function mergeGeminiConfig(
   text: string,
@@ -524,7 +526,7 @@ export function mergeGeminiConfig(
     JSON.parse(text);
   } catch (error) {
     throw new Error(
-      "Gemini settings.json must be strict JSON; comments or trailing commas are not supported by Gemini CLI - " +
+      "Gemini JSON configuration must be strict JSON; comments or trailing commas are not supported by the Gemini CLIs - " +
         "remove them or move them to a JSONC-capable host (" +
         (error instanceof Error ? error.message : String(error)) +
         ")"
@@ -961,10 +963,13 @@ function claudeConfigRoot(options: InstallOptions): string {
 }
 
 /**
- * Gemini CLI's global config directory. Upstream treats GEMINI_CLI_HOME as the
- * home directory and appends .gemini (packages/core/src/utils/paths.ts and
- * config/storage.ts), so the env var points at the parent while the
- * geminiConfigDir option is the .gemini directory itself.
+ * Gemini's global config directory. The legacy gemini-cli treats
+ * GEMINI_CLI_HOME as the home directory and appends .gemini
+ * (packages/core/src/utils/paths.ts and config/storage.ts), so the env var
+ * points at the parent while the geminiConfigDir option is the .gemini
+ * directory itself. agy 1.6.1 reads ~/.gemini even when GEMINI_CLI_HOME is
+ * set (observed with `agy mcp list`), so the env var only redirects the
+ * legacy CLI and explicit geminiConfigDir installs.
  */
 function geminiConfigRoot(options: InstallOptions): string {
   if (options.geminiConfigDir) return options.geminiConfigDir;
@@ -1209,9 +1214,18 @@ function plan(options: InstallOptions, sourceDir: string): InstallPlan {
       });
     }
   } else if (options.host === "gemini") {
-    // Gemini reads stdio servers from the top-level mcpServers object in
-    // settings.json; the tool FQN is mcp_<server>_<tool>.
+    // agy (the current Gemini agent CLI) reads stdio servers from
+    // <gemini dir>/config/mcp_config.json - verified with `agy mcp list` -
+    // and does not see settings.json's mcpServers. The legacy
+    // @google/gemini-cli still reads the top-level mcpServers object in
+    // settings.json, so both files get the same entry. The tool FQN is
+    // mcp_<server>_<tool>.
     const server = { command: options.execPath, args: [options.cliPath, "mcp"] };
+    configs.push({
+      path: join(hostRoot(options), "config", "mcp_config.json"),
+      backup: true,
+      merge: (current) => mergeGeminiConfig(current ?? "{}\n", SKILL_ID, server),
+    });
     configs.push({
       path: join(hostRoot(options), "settings.json"),
       backup: true,
