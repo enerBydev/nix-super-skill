@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { runClaudeHostProof } from "./lib/claude-host-proof.mjs";
 import { runGeminiHostProof } from "./lib/gemini-host-proof.mjs";
+import { runCodexInstructionProof } from "./lib/codex-instruction-proof.mjs";
 import { runOpenCodePluginProof } from "./lib/opencode-plugin-proof.mjs";
 
 const root = resolve(import.meta.dirname, "..");
@@ -399,6 +400,15 @@ async function checkCodex() {
   }
 }
 
+async function checkCodexInstructions() {
+  // The deterministic instruction-loading proof is shared with
+  // scripts/check-codex-instructions.mjs; it reports through this matrix
+  // formatter. Non-strict on purpose, like the other host checks: the matrix
+  // skips a host CLI or build output that is absent locally. The standalone
+  // script supports --strict for CI.
+  await runCodexInstructionProof({ root, report });
+}
+
 async function checkClaudeCode() {
   // The deterministic Claude host proof is shared with
   // scripts/check-claude-host.mjs; it reports through this matrix formatter.
@@ -429,6 +439,7 @@ console.log("");
 await checkGenericMcp();
 await checkOpenCode();
 await checkCodex();
+await checkCodexInstructions();
 await checkClaudeCode();
 await checkGemini();
 

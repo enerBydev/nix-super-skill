@@ -233,7 +233,7 @@ Layers: **discovery** (host finds the configuration), **instructions** (skill or
 | Generic MCP client | N/A | N/A | Validated | Validated | N/A |
 | OpenCode | Validated | Validated (skill expanded on plugin attach) | Validated (agent session) | Validated (agent session) | Validated (plugin load + prompt hook) |
 | Claude Code | Validated (registration) | Not tested | Validated (connect with seeded trust and raised timeout; untrusted dirs stay Pending approval, see #184) | Not tested | Not tested (command files and hook adapter generated) |
-| Codex | Validated | Not tested | Validated | Validated | N/A |
+| Codex | Validated | Validated (instruction loading; model behavior not tested) | Validated | Validated | N/A |
 | Gemini | Validated (`agy mcp list` reads the installed registration) | Generated, not tested | Generated, not tested (connecting needs an authenticated agy session) | Not tested | N/A (no hook shipped) |
 
 Native discovery and loading differ by host. MCP interoperability does not imply that every host automatically installs the skill, registers hooks, or exposes slash commands. In OpenCode v2.4.3, `opencode debug config` resolves a project MCP server while `opencode mcp list` has been inconsistent (`connected`, `pending`, `failed`, or not listed); treat `debug config` as authoritative for discovery.
