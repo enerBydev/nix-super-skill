@@ -2,7 +2,9 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { describeMcpStartupFailure, mcpLaunchHint, main, shutdownSkill } from "../../src/cli.js";
+import { EventEmitter } from "node:events";
+import { describeMcpStartupFailure, installShutdownHandlers, mcpLaunchHint, main, shutdownSkill } from "../../src/cli.js";
+import { createLazyOpenCodeSkill } from "../../src/integrations/opencode/lazy-skill.js";
 import { scheduler } from "../../src/updaters/scheduler.js";
 
 let tempDir: string;
@@ -118,16 +120,70 @@ describe("MCP launcher diagnostics", () => {
       await chmod(unreadable, 0o000);
       vi.stubEnv("NIX_SUPER_SKILL_CONFIG", unreadable);
 
-      const error = await main(["mcp"]).then(
+      // The MCP path builds the skill lazily, so a configuration failure is
+      // surfaced by the first tool use instead of before the handshake (#184).
+      const lazy = createLazyOpenCodeSkill();
+      const error = await lazy.tools().then(
         () => undefined,
         (failure: unknown) => failure
       );
+      await lazy.shutdown();
       expect(error).toBeInstanceOf(Error);
       const message = describeMcpStartupFailure(error, join(tempDir, "cli.js"));
       expect(message).toContain("permission denied");
       expect(message).toContain("configuration and data directory");
     }
   );
+});
+
+describe("signal handling", () => {
+  it("runs one graceful shutdown for repeated signals and exits 0", async () => {
+    const signals = new EventEmitter();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const shutdown = vi.fn(async () => {
+      await gate;
+    });
+    const exit = vi.fn();
+
+    installShutdownHandlers({ shutdown }, { exit, signals });
+
+    signals.emit("SIGTERM");
+    // The handler stays installed after the first signal: with process.once a
+    // second signal would hit the default action and kill the process.
+    expect(signals.listenerCount("SIGTERM")).toBe(1);
+    signals.emit("SIGTERM");
+    signals.emit("SIGINT");
+    expect(shutdown).toHaveBeenCalledTimes(1);
+    expect(exit).not.toHaveBeenCalled();
+
+    release();
+    await gate;
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(0);
+  });
+
+  it("exits non-zero when the shutdown fails", async () => {
+    const signals = new EventEmitter();
+    const exit = vi.fn();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    installShutdownHandlers(
+      {
+        shutdown: async () => {
+          throw new Error("database is locked");
+        },
+      },
+      { exit, signals }
+    );
+
+    signals.emit("SIGTERM");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("database is locked"));
+  });
 });
 
 describe("shutdown handling", () => {

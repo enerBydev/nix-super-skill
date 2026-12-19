@@ -126,8 +126,10 @@ too: it installs into an isolated `HOME`/`CLAUDE_CONFIG_DIR`, pre-seeds that
 trust in the isolated config (never the real `~/.claude.json`), raises
 `MCP_TIMEOUT` and observes the host spawn the server and report `Connected`,
 with no credentials and no model call, inside a 20-minute job timeout. The
-default 30 s health check can still expire under load (startup took 36-52 s,
-#184), and its tools were not exercised. For Gemini, `agy` (Google
+default 30 s health check can still expire on a saturated machine: the server
+now answers the handshake before building the skill context (#184), but loading
+the MCP SDK modules is I/O bound (the pre-#184 measurement was 36-52 s under
+load), and its tools were not exercised. For Gemini, `agy` (Google
 Antigravity, the current Gemini agent CLI) was observed to read the installed
 MCP registration from `~/.gemini/config/mcp_config.json` with `agy mcp list`
 in an isolated `HOME`; `agy mcp list` needs no OAuth. Connecting to the
@@ -177,6 +179,18 @@ npx nix-super-skill mcp
 ```
 
 ### MCP startup, timeouts, and npx caches
+
+The MCP server answers the `initialize` handshake before it builds the skill
+context (knowledge stores, pipeline definitions and the 32 tools); logging is
+initialized eagerly (it is cheap) and the context is built on the first
+`tools/list` or `tools/call` (#184). On the loaded
+development host (4 cores) the initialize median roughly halved in paired runs:
+5.6 s -> 2.3 s under load ~13, and 2.5 s -> 1.0 s in a later session as the
+load varied (5 runs of each build, alternating; within-session spread up to
+~1.3 s). What remains is loading the MCP SDK
+module graph - I/O bound, and not removable without replacing the server
+implementation. `npm run bench:mcp-startup` reproduces it (`--tools` also
+measures the first `tools/list`).
 
 The server starts quickly once its modules are cached, but a **cold `npx`
 resolution can exceed a 60 s MCP client timeout**: measured on one machine,
