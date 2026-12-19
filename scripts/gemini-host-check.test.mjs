@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { test } from "node:test";
 import {
   SKILL_ID,
+  assessAgyMcpListRun,
   assessMcpConfig,
   classifyAgyMcpList,
   isolatedEnv,
@@ -25,6 +26,23 @@ test("classifyAgyMcpList only accepts an enabled row for the server", () => {
   // Another server on the same table does not count.
   assert.equal(classifyAgyMcpList("NAME   TYPE   STATUS   COMMAND/URL\nother  stdio  enabled  /bin/true").state, "missing");
   assert.equal(classifyAgyMcpList("").state, "missing");
+});
+
+test("assessAgyMcpListRun fails a non-zero exit even when the output has an enabled row", () => {
+  const enabledRow =
+    "NAME             TYPE   STATUS   COMMAND/URL\nnix-super-skill  stdio  enabled  /usr/bin/node /repo/dist/cli.js mcp";
+  const failed = assessAgyMcpListRun({ status: 1, output: enabledRow });
+  assert.equal(failed.ok, false);
+  assert.match(failed.detail, /exit 1/);
+  assert.match(failed.detail, /enabled/);
+
+  // A signal-killed process has status null and a runner error.
+  const killed = assessAgyMcpListRun({ status: null, output: enabledRow, error: new Error("spawn ENOENT") });
+  assert.equal(killed.ok, false);
+  assert.match(killed.detail, /spawn ENOENT/);
+
+  assert.equal(assessAgyMcpListRun({ status: 0, output: enabledRow }).ok, true);
+  assert.equal(assessAgyMcpListRun({ status: 0, output: "No MCP servers configured." }).ok, false);
 });
 
 test("assessMcpConfig rejects a missing, misplaced, or disabled registration", () => {

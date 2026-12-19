@@ -117,9 +117,11 @@ variable is treated as unset. The legacy Gemini CLI uses
 `$GEMINI_CLI_HOME/.gemini` when `GEMINI_CLI_HOME` is set and `~/.gemini`
 otherwise (upstream `packages/core/src/utils/paths.ts` and
 `config/storage.ts`); `agy` 1.6.1 read `~/.gemini` even with
-`GEMINI_CLI_HOME` set, as observed with `agy mcp list`. The install API
-also exposes `geminiConfigDir`, the `.gemini` directory itself, not its
-parent (default `~/.gemini`).
+`GEMINI_CLI_HOME` set, as observed with `agy mcp list`. The installer
+therefore writes agy's `config/mcp_config.json` under `~/.gemini` and the
+legacy `settings.json` under `$GEMINI_CLI_HOME/.gemini` when the variable is
+set. The install API also exposes `geminiConfigDir`, the `.gemini`
+directory itself, which moves both files (default `~/.gemini`).
 
 The managed instruction block is written to `AGENTS.md` for OpenCode
 (`$XDG_CONFIG_HOME/opencode/AGENTS.md` globally, project root with
@@ -392,7 +394,10 @@ that is **generated configuration** based on the official documentation:
   `{ "mcpServers": { "<name>": { "command": "...", "args": [...],
   "disabled": false } } }`; the installer omits `disabled` because agy lists
   an entry without it as enabled (verified), and it preserves other servers
-  and their fields. Skill files are copied to
+  and their fields. With `GEMINI_CLI_HOME` set, agy's file stays at
+  `$HOME/.gemini/config/mcp_config.json` while the legacy `settings.json`
+  goes to `$GEMINI_CLI_HOME/.gemini/settings.json`, because agy ignores the
+  variable. Skill files are copied to
   `~/.gemini/skills/nix-super-skill/` (global) or
   `<project>/.gemini/skills/nix-super-skill/` (project).
 - **Project scope: not observed.** `agy mcp add` run from a project

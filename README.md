@@ -75,7 +75,7 @@ What each host gets:
 | OpenCode | `~/.config/opencode/skills/nix-super-skill/` (global) or `.opencode/skills/nix-super-skill/` (project) | `mcp.servers.nix-super-skill` in `opencode.json`/`opencode.jsonc` | `~/.config/opencode/plugins/nix-super-skill/` (global) or `.opencode/plugins/nix-super-skill/` (project); skip with `--no-plugin` | - | managed block in `~/.config/opencode/AGENTS.md` or `./AGENTS.md` |
 | Claude Code | `~/.claude/skills/nix-super-skill/` or `.claude/skills/nix-super-skill/` | `mcpServers.nix-super-skill` in `~/.claude.json` (global) or `.mcp.json` (project) | - | command files `commands/nix-*.md`; opt-in `UserPromptSubmit` hook in `settings.json` with `--claude-hook` | managed block in `~/.claude/CLAUDE.md` or `./CLAUDE.md` |
 | Codex | `~/.codex/skills/nix-super-skill/` or `.codex/skills/nix-super-skill/` | `[mcp_servers.nix-super-skill]` in `config.toml` | - | - | managed block in `~/.codex/AGENTS.md` or `./AGENTS.md` |
-| Gemini | `~/.gemini/skills/nix-super-skill/` or `.gemini/skills/nix-super-skill/` | `mcpServers.nix-super-skill` in `~/.gemini/config/mcp_config.json` (agy, the current CLI) and `~/.gemini/settings.json` (legacy gemini-cli); the same pair under `.gemini/` for `--project` | - (activation is model-decided via `activate_skill`, not a plugin hook) | - | managed block in `~/.gemini/GEMINI.md` or `./GEMINI.md` |
+| Gemini | `~/.gemini/skills/nix-super-skill/` or `.gemini/skills/nix-super-skill/` | `mcpServers.nix-super-skill` in `~/.gemini/config/mcp_config.json` (agy, the current CLI) and `~/.gemini/settings.json` (legacy gemini-cli, which honors `GEMINI_CLI_HOME`); the same pair under `.gemini/` for `--project` | - (activation is model-decided via `activate_skill`, not a plugin hook) | - | managed block in `~/.gemini/GEMINI.md` or `./GEMINI.md` |
 
 The OpenCode plugin is copied from the same package as the CLI (version-locked,
 no npm resolution at host startup) into the `plugins/` directory that OpenCode
@@ -103,13 +103,14 @@ the installed text tells the agent to use the name shown by `/mcp`.
 Global directories honor the host environment: `XDG_CONFIG_HOME` for OpenCode
 (default `~/.config`), `CLAUDE_CONFIG_DIR` for Claude Code (default
 `~/.claude`), `CODEX_HOME` for Codex (default `~/.codex`) and
-`GEMINI_CLI_HOME` for Gemini (the config dir is `$GEMINI_CLI_HOME/.gemini`,
-default `~/.gemini`, matching the legacy gemini-cli's `paths.ts`/`storage.ts`).
+`GEMINI_CLI_HOME` for the legacy Gemini CLI (its config dir is
+`$GEMINI_CLI_HOME/.gemini`, default `~/.gemini`, matching `paths.ts`/`storage.ts`).
 `agy` 1.6.1 was observed to read `~/.gemini` even when `GEMINI_CLI_HOME` is
-set, so that variable only redirects the legacy CLI (and explicit
-`geminiConfigDir` installs). The install
-API also exposes `geminiConfigDir`, which is the `.gemini` directory itself,
-not its parent.
+set, so the installer writes agy's `config/mcp_config.json` under `~/.gemini`
+and only the legacy `settings.json` (and the other legacy files) follow
+`GEMINI_CLI_HOME`. The install
+API also exposes `geminiConfigDir`, which moves every Gemini file (the
+`.gemini` directory itself, not its parent).
 
 The registered server launches this CLI with `node <absolute path to cli.js> mcp`;
 no npx or network lookup happens at MCP startup. OpenCode and Codex are verified

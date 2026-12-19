@@ -84,6 +84,23 @@ export function classifyAgyMcpList(output, id = SKILL_ID) {
 }
 
 /**
+ * Classify one `agy mcp list` run. An enabled row alone is not enough: the
+ * process must have exited 0 without a runner error, otherwise its output may
+ * be stale or partial and the check must not pass. The process diagnostics are
+ * kept in the detail either way.
+ */
+export function assessAgyMcpListRun(result, id = SKILL_ID) {
+  const classification = classifyAgyMcpList(result?.output, id);
+  if (result?.error !== undefined || result?.status !== 0) {
+    const diagnostics = result?.error
+      ? `runner error: ${errorMessage(result.error)}`
+      : `exit ${result?.status ?? "without a status"}`;
+    return { ok: false, state: classification.state, detail: `${classification.detail} (${diagnostics})` };
+  }
+  return { ok: classification.state === "enabled", state: classification.state, detail: classification.detail };
+}
+
+/**
  * Check the installer's mcp_config.json registration: the entry must launch
  * the built CLI and must not be disabled (agy treats disabled:true as off).
  * Extra user fields are allowed because the merge preserves them.
@@ -182,12 +199,8 @@ export async function runGeminiHostProof(options = {}) {
     if (!registration.ok) return finish(undefined);
 
     const listed = runCapture(agy, ["mcp", "list"], { cwd: project, env, timeout: 60_000 });
-    const classification = classifyAgyMcpList(listed.output);
-    record(
-      "agy mcp list",
-      classification.state === "enabled" ? "PASS" : "FAIL",
-      `${classification.state}: ${classification.detail}`
-    );
+    const listedResult = assessAgyMcpListRun(listed);
+    record("agy mcp list", listedResult.ok ? "PASS" : "FAIL", `${listedResult.state}: ${listedResult.detail}`);
 
     const first = await readFile(configPath, "utf8");
     const second = runCapture(process.execPath, [cli, "install", "--host", "gemini"], {
@@ -207,7 +220,8 @@ export async function runGeminiHostProof(options = {}) {
     return finish({
       agyVersion: version,
       configPath,
-      listed: classification.state,
+      listed: listedResult.state,
+      listedOk: listedResult.ok,
       idempotent: repeated === first,
     });
   } catch (error) {
