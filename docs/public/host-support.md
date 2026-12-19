@@ -88,7 +88,7 @@ connected by the host itself during the checks below; everything else is
 |------|------------------|--------|
 | OpenCode | `mcp.servers.nix-super-skill` (`type: local`, `command: [node, <abs cli.js>, mcp]`) in `opencode.json`/`opencode.jsonc`, skill files in `skills/nix-super-skill/`, activation plugin in `plugins/nix-super-skill/`, managed block in `AGENTS.md` | **Verified**: `opencode debug config --standalone` resolved the installed MCP entry with an isolated `HOME`, and `opencode serve` loaded the installed plugin and attached the skill to a Nix prompt (see below) |
 | Codex | `[mcp_servers.nix-super-skill]` in `config.toml`, managed block in `AGENTS.md`, skill files in `skills/nix-super-skill/` | **Verified registration and instruction loading**: `codex mcp list --json` with an isolated `CODEX_HOME` returned the server as enabled stdio, and `codex debug prompt-input` rendered the managed `$CODEX_HOME/AGENTS.md` block and a project `AGENTS.md` sentinel into the model-visible prompt input (model behavior not tested) |
-| Claude Code | `mcpServers.nix-super-skill` in `.mcp.json` (project) or `~/.claude.json` (global), skill files in `skills/nix-super-skill/`, managed block in `CLAUDE.md`, generated command files in `commands/nix-*.md`, and with `--claude-hook` the `UserPromptSubmit` hook in `settings.json` | **Generated config; MCP connect observed**: with the directory trusted and `MCP_TIMEOUT=180000`, `claude mcp list` and `claude mcp get` reported the stdio server as Connected. The default 30 s health check can report `Failed to connect - connection timed out` under load (startup is 36-52 s, see #184), and an untrusted directory stays at `Pending approval`. Command files and the hook adapter are covered by deterministic tests, but loading them in the host was not exercised |
+| Claude Code | `mcpServers.nix-super-skill` in `.mcp.json` (project) or `~/.claude.json` (global), skill files in `skills/nix-super-skill/`, managed block in `CLAUDE.md`, generated command files in `commands/nix-*.md`, and with `--claude-hook` the `UserPromptSubmit` hook in `settings.json` | **Generated config; MCP connect observed**: with the directory trusted and `MCP_TIMEOUT=180000`, `claude mcp list` and `claude mcp get` reported the stdio server as Connected. The default 30 s health check can still report `Failed to connect - connection timed out` on a saturated machine (module loading is I/O bound; the pre-#184 startup was 36-52 s), and an untrusted directory stays at `Pending approval`. Command files and the hook adapter are covered by deterministic tests, but loading them in the host was not exercised |
 | Gemini | `mcpServers.nix-super-skill` (`command`, `args`) in `~/.gemini/config/mcp_config.json` (agy, the current CLI) and `~/.gemini/settings.json` (legacy gemini-cli), or the same pair under `<project>/.gemini` for `--project`; skill files in `skills/nix-super-skill/`; managed block in `GEMINI.md` | **Verified registration**: `agy mcp list` with an isolated `HOME` listed `nix-super-skill` as enabled stdio after `install --host gemini`, and a second install left both files byte-identical. The legacy `@google/gemini-cli` 0.74.1 also listed the `settings.json` entry (`gemini mcp list`; disabled in an untrusted folder). The tool name `mcp_nix-super-skill_nix.eval` is expected from the official docs and was never observed |
 
 The installer never edits a config in a way that drops other settings. JSONC
@@ -317,8 +317,10 @@ Version: Claude Code 2.1.337.
   `enabledMcpjsonServers: ["nix-super-skill"]`), Claude Code starts the
   registered stdio server, and `claude mcp get nix-super-skill` reports
   `Status: Connected` when `MCP_TIMEOUT=180000` is set. Startup measured
-  36-52 s on the loaded validation host against the 30 s default, tracked in
-  #184. Without trust the server stays at `⏸ Pending approval (run claude to
+  36-52 s on the loaded validation host against the 30 s default before #184;
+  since then the server answers `initialize` before building the skill
+  context (2.3 s median on a load-13 host), so only module loading remains on
+  that path. Without trust the server stays at `⏸ Pending approval (run claude to
   approve)` or `Not checked (folder not trusted)` and is not health-checked;
   approval happens through the interactive workspace trust dialog, and this
   CLI version documents no non-interactive command or flag that grants trust.
@@ -339,7 +341,7 @@ Verified-vs-expected for the Claude Code layers:
 
 | Layer | Status | Evidence |
 |-------|--------|----------|
-| MCP connection | **Validated (host started the server)** | The deterministic proof installs at user scope in an isolated config, pre-seeds directory trust, raises `MCP_TIMEOUT` and observes `claude mcp get`/`claude mcp list` spawn the stdio server and report `Connected` (startup 36-52 s on the loaded validation host against the 30 s default, #184). No tool was listed or called. |
+| MCP connection | **Validated (host started the server)** | The deterministic proof installs at user scope in an isolated config, pre-seeds directory trust, raises `MCP_TIMEOUT` and observes `claude mcp get`/`claude mcp list` spawn the stdio server and report `Connected` (startup 36-52 s on the loaded validation host against the 30 s default before #184; the handshake no longer waits for the skill context). No tool was listed or called. |
 | Slash command files | **Generated and format-checked** | 15 files under `<config>/commands/`; tests assert YAML frontmatter (`description`, `argument-hint`, the `mcp__nix-super-skill__nix*` allowed-tools glob for read-only tools), `$ARGUMENTS`, the canonical tool name, and both possible callable spellings. The host loading them was not executed. |
 | Hook registration | **Generated and merge-verified** | `settings.json` keeps pre-existing hooks and settings, stays valid JSON, and a second install is a no-op. |
 | Hook adapter | **Verified against the documented contract** | Realistic payloads from the docs produce the expected `additionalContext`; empty or invalid stdin exits 0 with no output. The host invoking it was not executed. |
@@ -353,8 +355,9 @@ the isolated `.claude.json` (the key the interactive trust dialog sets; the
 check prints that it did this - no user clicked anything and no prompt is
 bypassed), temporarily points the registered command at a recording shim that
 execs the real server, and runs `claude mcp get nix-super-skill` and
-`claude mcp list` with `MCP_TIMEOUT=180000` (the default 30 s budget is too
-short under load, see #184).
+`claude mcp list` with `MCP_TIMEOUT=180000` (the proof keeps a raised budget:
+the default 30 s can still be too short on a saturated host while the MCP SDK
+modules load, see #184).
 
 It asserts that the registration exists and points at the built CLI, that the
 host actually executed it (the shim's recorded command line is reported), and
@@ -538,10 +541,19 @@ MCP startup is bounded by the launcher, not by the server: a cold
 `npx -y nix-super-skill mcp` resolution measured 72 s on one machine (3.5 s
 warm), which exceeds a 60 s client request timeout (#189). The installer avoids
 this by registering `node <absolute cli.js> mcp`; manual `npx` entries should
-pin a version or use a global install. The server answers shortly after its
-modules load; module-loading latency under load is tracked in #184. See the
-README section "MCP startup, timeouts, and npx caches" for cache cleanup and the
-`nix.eval timeoutMs` parameter.
+pin a version or use a global install.
+
+Since #184 the server answers `initialize` before it builds the skill context
+(knowledge stores, pipelines, 32 tools), so the handshake only waits for the
+process and the MCP SDK module graph. Measured on the loaded development host
+(4 cores, load ~13, 5 runs of alternating builds): median 5.6 s before and
+2.3 s after in one paired run, 3.5 s and 1.8 s in a second session as the load
+eased; the within-session spread is ~1.3 s. What remains is module loading,
+which is I/O bound and cannot be removed without replacing the server
+implementation. The first `tools/list` or `tools/call` pays the deferred
+skill build (median 6.3 s on the same host). `npm run bench:mcp-startup`
+reproduces both numbers (`--tools` adds the second). See the README section "MCP startup, timeouts, and npx caches" for
+cache cleanup and the `nix.eval timeoutMs` parameter.
 
 ## Not claimed
 

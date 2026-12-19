@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { describeMcpStartupFailure, mcpLaunchHint, main, shutdownSkill } from "../../src/cli.js";
+import { createLazyOpenCodeSkill } from "../../src/integrations/opencode/lazy-skill.js";
 import { scheduler } from "../../src/updaters/scheduler.js";
 
 let tempDir: string;
@@ -118,10 +119,14 @@ describe("MCP launcher diagnostics", () => {
       await chmod(unreadable, 0o000);
       vi.stubEnv("NIX_SUPER_SKILL_CONFIG", unreadable);
 
-      const error = await main(["mcp"]).then(
+      // The MCP path builds the skill lazily, so a configuration failure is
+      // surfaced by the first tool use instead of before the handshake (#184).
+      const lazy = createLazyOpenCodeSkill();
+      const error = await lazy.tools().then(
         () => undefined,
         (failure: unknown) => failure
       );
+      await lazy.shutdown();
       expect(error).toBeInstanceOf(Error);
       const message = describeMcpStartupFailure(error, join(tempDir, "cli.js"));
       expect(message).toContain("permission denied");

@@ -77,13 +77,18 @@ export function createMcpServer(protocol: AgentProtocol): Server {
     instructions: MCP_SERVER_INSTRUCTIONS,
   });
 
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: protocol.listTools().map((tool) => ({
-      name: tool.name,
-      description: tool.description,
-      inputSchema: tool.inputSchema,
-    })),
-  }));
+  // Tools may be provided lazily: the handshake is answered before this runs,
+  // and the first tools/list (or tools/call) builds the inventory.
+  server.setRequestHandler(ListToolsRequestSchema, async () => {
+    await protocol.ensureTools();
+    return {
+      tools: protocol.listTools().map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+      })),
+    };
+  });
 
   server.setRequestHandler(ListResourcesRequestSchema, async () => ({
     resources: protocol.listResources(),
@@ -130,6 +135,7 @@ async function handleToolCall(protocol: AgentProtocol, request: JSONRPCRequest):
   }
 
   const { name, arguments: args } = parsed.data.params;
+  await protocol.ensureTools();
   const result = await protocol.callTool(name, args ?? {});
   if (result.success) {
     return { content: [{ type: "text", text: JSON.stringify(result.data ?? null) }] };

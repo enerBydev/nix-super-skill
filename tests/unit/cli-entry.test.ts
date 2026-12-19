@@ -42,7 +42,7 @@ describe("cli command dispatch", () => {
     }
   });
 
-  it("rejects out-of-range REST ports after initializing the skill", async () => {
+  it("rejects out-of-range REST ports", async () => {
     await writeFile(configPath, "");
     await expect(main(["rest", "--port", "70000"])).rejects.toThrow("Invalid port: 70000");
   });
