@@ -108,7 +108,12 @@ describe("RestAPI", () => {
 
   it("limits concurrent tool calls", async () => {
     let release!: () => void;
+    let started!: () => void;
+    const callStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
     const slowTool = namedTool("test.slow", () => new Promise((resolve) => {
+      started();
       release = () => resolve(successResult(null));
     }));
     const address = await start(new RestAPI([slowTool], { port: 0, maxConcurrent: 1 }));
@@ -117,7 +122,8 @@ describe("RestAPI", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name: "test.slow", arguments: {} }),
     });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The first call must already hold a concurrency slot before the second starts.
+    await callStarted;
     const second = await fetch(`${address}/tools/call`, {
       method: "POST",
       headers: { "content-type": "application/json" },
