@@ -8,8 +8,11 @@ import { dirname, join, resolve } from "node:path";
 
 export const SKILL_ID = "nix-super-skill";
 
-export type InstallHost = "opencode" | "claude" | "codex";
+export type InstallHost = "opencode" | "claude" | "codex" | "gemini";
 export type InstallScope = "global" | "project";
+
+/** Every host accepted by --host, in help-text order. */
+const INSTALL_HOSTS: readonly InstallHost[] = ["opencode", "claude", "codex", "gemini"];
 
 export interface InstallOptions {
   host: InstallHost;
@@ -31,6 +34,13 @@ export interface InstallOptions {
   xdgConfigHome?: string;
   /** Claude Code config directory; defaults to <home>/.claude. */
   claudeConfigDir?: string;
+  /**
+   * Gemini CLI config directory itself (the .gemini directory, not its
+   * parent); defaults to $GEMINI_CLI_HOME/.gemini or <home>/.gemini.
+   */
+  geminiConfigDir?: string;
+  /** Gemini CLI home ($GEMINI_CLI_HOME); the global config is <geminiCliHome>/.gemini. */
+  geminiCliHome?: string;
 }
 
 export type ChangeAction = "created" | "updated" | "unchanged" | "skipped";
@@ -77,10 +87,10 @@ export function parseInstallArgs(args: string[]): ParsedInstallArgs {
     const arg = args[index]!;
     if (arg === "--host") {
       const value = args[index + 1];
-      if (value !== "opencode" && value !== "claude" && value !== "codex") {
-        throw new Error("--host requires one of: opencode, claude, codex");
+      if (!INSTALL_HOSTS.includes(value as InstallHost)) {
+        throw new Error("--host requires one of: " + INSTALL_HOSTS.join(", "));
       }
-      parsed.host = value;
+      parsed.host = value as InstallHost;
       index += 1;
     } else if (arg === "--global") {
       parsed.scope = "global";
@@ -308,13 +318,41 @@ function setObjectMember(
   const innerIndent = objectIndent + unit;
   const hasMembers = (node.members?.size ?? 0) > 0;
   const entry = JSON.stringify(key) + ": " + prettyEntry(value, innerIndent);
-  // Reuse an existing trailing comma so the insertion never yields ",,".
-  const trailingComma = hasMembers && /,\s*$/.test(text.slice(0, closing));
-  const insertion = !hasMembers
-    ? "\n" + innerIndent + entry + "\n" + objectIndent
-    : trailingComma
-      ? innerIndent + entry + "\n" + objectIndent
-      : ",\n" + innerIndent + entry;
+  if (hasMembers) {
+    // Anchor on the end of the last member's VALUE, not on the last
+    // non-whitespace character: a comment may follow the value, and a comma
+    // placed after a // comment would be swallowed by it. Only a real comma
+    // outside comments counts as an existing separator (a comma inside
+    // "// keep this server," does not).
+    let lastValueEnd = -1;
+    for (const memberNode of node.members?.values() ?? []) {
+      lastValueEnd = Math.max(lastValueEnd, memberNode.value.end);
+    }
+    let separator: number | undefined;
+    for (let index = lastValueEnd; index < closing; index += 1) {
+      if (text[index] === "/" && text[index + 1] === "/") {
+        const end = text.indexOf("\n", index);
+        if (end === -1 || end >= closing) break;
+        index = end;
+      } else if (text[index] === "/" && text[index + 1] === "*") {
+        const end = text.indexOf("*/", index + 2);
+        if (end === -1 || end >= closing) break;
+        index = end + 1;
+      } else if (text[index] === ",") {
+        separator = index;
+        break;
+      }
+    }
+    // Insert after the value (adding the comma) or after the existing comma,
+    // leaving any trailing comment in place after the new member.
+    const insertAt = separator === undefined ? lastValueEnd : separator + 1;
+    const prefix = separator === undefined ? "," : "";
+    return {
+      text: text.slice(0, insertAt) + prefix + "\n" + innerIndent + entry + text.slice(insertAt),
+      changed: true,
+    };
+  }
+  const insertion = "\n" + innerIndent + entry + "\n" + objectIndent;
   return { text: text.slice(0, closing) + insertion + text.slice(closing), changed: true };
 }
 
@@ -327,8 +365,14 @@ interface JsonMergeOptions {
 function mergeServerEntry(existing: unknown, managed: Record<string, unknown>): Record<string, unknown> {
   const base =
     existing !== null && typeof existing === "object" && !Array.isArray(existing)
-      ? (existing as Record<string, unknown>)
+      ? { ...(existing as Record<string, unknown>) }
       : {};
+  // The managed entry always registers a local stdio server. A remote
+  // selector left from an earlier registration would keep pointing the host
+  // at the old server (Gemini picks httpUrl > url > command), so drop both.
+  // Everything else (env, cwd, disabled, includeTools...) is preserved.
+  delete base["url"];
+  delete base["httpUrl"];
   return { ...base, ...managed };
 }
 
@@ -381,8 +425,11 @@ export function mergeOpenCodeConfig(
   return { content: result.text, changed: result.changed };
 }
 
-/** Merge mcpServers.<name> into a Claude Code .mcp.json / ~/.claude.json. */
-export function mergeClaudeConfig(
+/**
+ * Merge mcpServers.<name> into a strict-JSON config that uses the standard
+ * mcpServers object (Claude Code and Gemini CLI).
+ */
+function mergeMcpServersConfig(
   text: string,
   serverName: string,
   serverEntry: Record<string, unknown>
@@ -396,6 +443,39 @@ export function mergeClaudeConfig(
     : setObjectMember(text, scanned.root, "mcpServers", { [serverName]: merged }, unit);
   if (result.changed) verifyServerEntry(result.text, ["mcpServers", serverName], serverEntry, {});
   return { content: result.text, changed: result.changed };
+}
+
+/** Merge mcpServers.<name> into a Claude Code .mcp.json / ~/.claude.json. */
+export function mergeClaudeConfig(
+  text: string,
+  serverName: string,
+  serverEntry: Record<string, unknown>
+): { content: string; changed: boolean } {
+  return mergeMcpServersConfig(text, serverName, serverEntry);
+}
+
+/**
+ * Merge mcpServers.<name> into ~/.gemini/settings.json or the project
+ * .gemini/settings.json. Gemini settings are strict JSON (no JSONC), so a
+ * file with comments or trailing commas is rejected before any edit: the
+ * comments are the user's content and must not be silently stripped.
+ */
+export function mergeGeminiConfig(
+  text: string,
+  serverName: string,
+  serverEntry: Record<string, unknown>
+): { content: string; changed: boolean } {
+  try {
+    JSON.parse(text);
+  } catch (error) {
+    throw new Error(
+      "Gemini settings.json must be strict JSON; comments or trailing commas are not supported by Gemini CLI - " +
+        "remove them or move them to a JSONC-capable host (" +
+        (error instanceof Error ? error.message : String(error)) +
+        ")"
+    );
+  }
+  return mergeMcpServersConfig(text, serverName, serverEntry);
 }
 
 function tomlString(value: string): string {
@@ -710,12 +790,26 @@ function claudeConfigRoot(options: InstallOptions): string {
   return options.claudeConfigDir ?? join(options.home, ".claude");
 }
 
+/**
+ * Gemini CLI's global config directory. Upstream treats GEMINI_CLI_HOME as the
+ * home directory and appends .gemini (packages/core/src/utils/paths.ts and
+ * config/storage.ts), so the env var points at the parent while the
+ * geminiConfigDir option is the .gemini directory itself.
+ */
+function geminiConfigRoot(options: InstallOptions): string {
+  if (options.geminiConfigDir) return options.geminiConfigDir;
+  return join(options.geminiCliHome ?? options.home, ".gemini");
+}
+
 function hostRoot(options: InstallOptions): string {
   if (options.host === "opencode") {
     return options.scope === "global" ? openCodeConfigRoot(options) : join(options.cwd, ".opencode");
   }
   if (options.host === "claude") {
     return options.scope === "global" ? claudeConfigRoot(options) : join(options.cwd, ".claude");
+  }
+  if (options.host === "gemini") {
+    return options.scope === "global" ? geminiConfigRoot(options) : join(options.cwd, ".gemini");
   }
   return options.scope === "global"
     ? options.codexHome ?? join(options.home, ".codex")
@@ -767,17 +861,23 @@ function instructionsPath(options: InstallOptions): string {
   if (options.host === "claude") {
     return options.scope === "global" ? join(claudeConfigRoot(options), "CLAUDE.md") : join(options.cwd, "CLAUDE.md");
   }
+  if (options.host === "gemini") {
+    // Gemini reads ~/.gemini/GEMINI.md and GEMINI.md from the workspace up.
+    return options.scope === "global" ? join(geminiConfigRoot(options), "GEMINI.md") : join(options.cwd, "GEMINI.md");
+  }
   // Codex discovers AGENTS.md at the project root; config.toml stays in .codex.
   return options.scope === "global" ? join(hostRoot(options), "AGENTS.md") : join(options.cwd, "AGENTS.md");
 }
 
-function toolFirstDirective(host: InstallHost): string {
+export function toolFirstDirective(host: InstallHost): string {
   const name =
     host === "opencode"
       ? "nix-super-skill_nix_* (for example nix-super-skill_nix_eval)"
       : host === "claude"
         ? "mcp__nix-super-skill__nix_* (for example mcp__nix-super-skill__nix_eval)"
-        : "nix.* (for example nix.eval)";
+        : host === "gemini"
+          ? "mcp_nix-super-skill_nix.* (for example mcp_nix-super-skill_nix.eval)"
+          : "nix.* (for example nix.eval)";
   return (
     "For Nix work, call a Nix tool before running the nix CLI: the tools are " +
     name +
@@ -919,6 +1019,15 @@ function plan(options: InstallOptions, sourceDir: string): InstallPlan {
       path: options.scope === "global" ? join(claudeConfigRoot(options), ".claude.json") : join(options.cwd, ".mcp.json"),
       backup: true,
       merge: (current) => mergeClaudeConfig(current ?? "{}\n", SKILL_ID, server),
+    });
+  } else if (options.host === "gemini") {
+    // Gemini reads stdio servers from the top-level mcpServers object in
+    // settings.json; the tool FQN is mcp_<server>_<tool>.
+    const server = { command: options.execPath, args: [options.cliPath, "mcp"] };
+    configs.push({
+      path: join(hostRoot(options), "settings.json"),
+      backup: true,
+      merge: (current) => mergeGeminiConfig(current ?? "{}\n", SKILL_ID, server),
     });
   } else {
     configs.push({
@@ -1062,5 +1171,6 @@ export function defaultInstallOptions(parsed: ParsedInstallArgs, cliPath: string
     // An empty value is treated as unset, like other XDG consumers.
     xdgConfigHome: process.env["XDG_CONFIG_HOME"] || undefined,
     claudeConfigDir: process.env["CLAUDE_CONFIG_DIR"] || undefined,
+    geminiCliHome: process.env["GEMINI_CLI_HOME"] || undefined,
   };
 }

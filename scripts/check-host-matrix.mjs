@@ -438,11 +438,19 @@ async function checkClaudeCode() {
 
 function checkGemini() {
   const host = "Gemini";
+  // The installer generates Gemini's documented configuration, but the CLI is
+  // not necessarily installed and this check has no verified non-LLM command,
+  // so Gemini is never reported as PASS.
   if (!commandExists("gemini")) {
-    report(host, "all layers", "SKIP", "gemini CLI not installed; no host-specific integration is shipped");
+    report(host, "all layers", "SKIP", "gemini CLI not installed; Gemini install support is generated, not tested");
     return;
   }
-  report(host, "all layers", "SKIP", `gemini CLI found (${versionOf("gemini")}) but this check has no verified, non-LLM command for it yet`);
+  report(
+    host,
+    "all layers",
+    "SKIP",
+    `gemini CLI found (${versionOf("gemini")}) but this check has no verified, non-LLM command; install support is generated, not tested`
+  );
 }
 
 console.log("nix-super-skill host execution checks (no LLM calls)");

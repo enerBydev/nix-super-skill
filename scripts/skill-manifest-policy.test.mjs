@@ -8,6 +8,7 @@ import {
   canonicalToolForExample,
   dottedNameInInventory,
   dottedToolExamples,
+  geminiToolExamples,
   hostToolName,
   liveToolInventory,
   nixToolExamples,
@@ -64,15 +65,23 @@ test("parses only the host naming table rows, not prose", () => {
 });
 
 test("host naming rows resolve to real tools for every host", () => {
-  const hosts = ["codex", "opencode", "opencode-codemode", "claude-code"];
+  const hosts = ["codex", "opencode", "opencode-codemode", "claude-code", "gemini"];
   assert.deepEqual(
     hosts.map((host) => hostToolName("nix.eval", host)),
-    ["nix.eval", "nix-super-skill_nix_eval", 'tools["nix-super-skill"].nix_eval', "mcp__nix-super-skill__nix_eval"]
+    [
+      "nix.eval",
+      "nix-super-skill_nix_eval",
+      'tools["nix-super-skill"].nix_eval',
+      "mcp__nix-super-skill__nix_eval",
+      "mcp_nix-super-skill_nix.eval",
+    ]
   );
   for (const host of hosts) {
     const example = hostToolName("nix.eval", host).match(/nix_[a-z0-9_]+/)?.[0];
     if (example) assert.equal(canonicalToolForExample(example), "nix.eval");
   }
+  // Gemini keeps the dotted tool name, so its FQN maps back without flattening.
+  assert.equal(canonicalToolForExample("mcp_nix-super-skill_nix.eval"), "nix.eval");
   assert.throws(() => hostToolName("nix.eval", "unknown-host"));
 });
 
@@ -107,8 +116,33 @@ test("a row with the right tool but the wrong host label fails", () => {
 });
 
 test("an unverified host row must say expected", () => {
-  const claimed = realSkillMarkdown.replace(" (expected, not verified here)", "");
-  assert.ok(validateSkillMarkdown(claimed).some((error) => error.includes("must say expected")));
+  // A synthetic, otherwise-valid document isolates the rule: the fixture is
+  // proven valid first, so the only error after a mutation is the one under test.
+  const fixture =
+    [
+      "---",
+      "name: nix-super-skill",
+      "description: fixture",
+      "---",
+      "",
+      "| Host | `nix.eval` appears as |",
+      "|------|----------------------|",
+      ...HOST_NAME_EXPECTATIONS.map(
+        ({ host, label, verified }) =>
+          `| ${label} | ${hostToolName("nix.eval", host)}${verified ? "" : " (expected, not verified here)"} |`
+      ),
+    ].join("\n") + "\n";
+  assert.deepEqual(validateSkillMarkdown(fixture), [], "the synthetic fixture must be valid before mutation");
+  for (const { label, verified } of HOST_NAME_EXPECTATIONS.filter((entry) => !entry.verified)) {
+    const row = fixture.split("\n").find((line) => line.startsWith(`| ${label} |`));
+    assert.ok(row, `fixture must have a ${label} row`);
+    const claimed = fixture.replace(row, row.replace(" (expected, not verified here)", ""));
+    const errors = validateSkillMarkdown(claimed);
+    assert.ok(
+      errors.some((error) => error.includes(label) && error.includes("must say expected")),
+      `removing expected from the ${label} row must fail with its own error: ${JSON.stringify(errors)}`
+    );
+  }
 });
 
 test("extracts unique underscore examples from markdown", () => {
@@ -116,6 +150,31 @@ test("extracts unique underscore examples from markdown", () => {
     "nix_develop",
     "nix_eval",
   ]);
+});
+
+test("extracts Gemini fully qualified examples the dotted extractor misses", () => {
+  const markdown = "mcp_nix-super-skill_nix.eval and mcp_nix-super-skill_nix.eval, mcp_nix-super-skill_nix.bogus";
+  assert.deepEqual(geminiToolExamples(markdown), [
+    "mcp_nix-super-skill_nix.eval",
+    "mcp_nix-super-skill_nix.bogus",
+  ]);
+  // Unchanged: the leading underscore is a word character, so the dotted
+  // extractor still ignores these examples.
+  assert.deepEqual(dottedToolExamples(markdown), []);
+});
+
+test("validates Gemini fully qualified examples against the inventory", () => {
+  const bogus = realSkillMarkdown.replace("mcp_nix-super-skill_nix.eval", "mcp_nix-super-skill_nix.bogus");
+  const errors = validateSkillMarkdown(bogus);
+  assert.ok(
+    errors.some(
+      (error) => error.includes("mcp_nix-super-skill_nix.bogus") && error.includes("not in the tool inventory")
+    ),
+    JSON.stringify(errors)
+  );
+  assert.ok(
+    !validateSkillMarkdown(realSkillMarkdown).some((error) => error.includes("mcp_nix-super-skill_nix.eval"))
+  );
 });
 
 test("renaming a dotted example to a nonexistent tool fails", () => {

@@ -17,6 +17,7 @@ Hosts rename the same tool - the suffix identifies it:
 | OpenCode (direct) | `nix-super-skill_nix_eval` |
 | OpenCode Code Mode | `tools["nix-super-skill"].nix_eval` |
 | Claude Code | `mcp__nix-super-skill__nix_eval` (expected, not verified here) |
+| Gemini CLI | `mcp_nix-super-skill_nix.eval` (expected, not verified here) |
 
 ## Examples
 

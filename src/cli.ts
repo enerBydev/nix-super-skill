@@ -40,7 +40,8 @@ Commands:
   help                        Show this help
 
 install options:
-  --host opencode|claude|codex  Target host (default: opencode)
+  --host opencode|claude|codex|gemini
+                               Target host (default: opencode)
   --global | --project         Install scope (default: --global)
   --dry-run                    Print planned changes without writing
   --force                      Overwrite skill files that differ

@@ -5,14 +5,18 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   InstallOptions,
+  defaultInstallOptions,
   isTransientInstallPath,
+  markersFor,
   mergeClaudeConfig,
   mergeCodexToml,
+  mergeGeminiConfig,
   mergeManagedBlock,
   mergeOpenCodeConfig,
   parseInstallArgs,
   parseJsonc,
   runInstall,
+  toolFirstDirective,
 } from "../../../src/install/installer.js";
 
 let tempDir: string;
@@ -100,6 +104,12 @@ describe("parseInstallArgs", () => {
       force: true,
       noPlugin: true,
     });
+  });
+
+  it("accepts every documented host", () => {
+    for (const host of ["opencode", "claude", "codex", "gemini"] as const) {
+      expect(parseInstallArgs(["--host", host]).host).toBe(host);
+    }
   });
 
   it("rejects unknown hosts and options", () => {
@@ -389,6 +399,313 @@ describe("Claude and Codex installs", () => {
   });
 });
 
+describe("Gemini install", () => {
+  const skillFiles = (root: string) => join(root, "skills", "nix-super-skill");
+  const expectedServer = () => ({
+    command: "/usr/bin/node",
+    args: [join(tempDir, "package", "dist", "cli.js"), "mcp"],
+  });
+
+  it("copies skill files, settings.json and GEMINI.md globally", async () => {
+    const report = await install({ host: "gemini" });
+    const geminiDir = join(home, ".gemini");
+    expect(await readFile(join(skillFiles(geminiDir), "SKILL.md"), "utf8")).toBe(SKILL_MD);
+    expect(await readFile(join(skillFiles(geminiDir), "USAGE.md"), "utf8")).toBe(USAGE_MD);
+
+    const settings = await readJson(join(geminiDir, "settings.json"));
+    expect(settings["mcpServers"]).toEqual({ "nix-super-skill": expectedServer() });
+
+    const geminiMd = await readFile(join(geminiDir, "GEMINI.md"), "utf8");
+    expect(geminiMd).toContain("<!-- nix-super-skill:begin:gemini -->");
+    expect(geminiMd).toContain("<!-- nix-super-skill:end:gemini -->");
+    expect(geminiMd).toContain("mcp_nix-super-skill_nix.eval");
+    expect(geminiMd).toContain(join(skillFiles(geminiDir), "SKILL.md"));
+    expect(report.changes.every((change) => change.action === "created")).toBe(true);
+  });
+
+  it("writes the project .gemini tree and GEMINI.md at the project root", async () => {
+    await install({ host: "gemini", scope: "project" });
+    const geminiDir = join(project, ".gemini");
+    expect(existsSync(join(skillFiles(geminiDir), "SKILL.md"))).toBe(true);
+    expect(existsSync(join(skillFiles(geminiDir), "USAGE.md"))).toBe(true);
+    const settings = await readJson(join(geminiDir, "settings.json"));
+    expect(settings["mcpServers"]).toEqual({ "nix-super-skill": expectedServer() });
+    expect(existsSync(join(project, "GEMINI.md"))).toBe(true);
+    expect(existsSync(join(geminiDir, "GEMINI.md"))).toBe(false);
+    expect(existsSync(join(home, ".gemini"))).toBe(false);
+  });
+
+  it("preserves unrelated settings and mcpServers entries, backs up, and is idempotent", async () => {
+    const settingsPath = join(home, ".gemini", "settings.json");
+    await mkdir(join(home, ".gemini"), { recursive: true });
+    const original =
+      JSON.stringify({ theme: "dark", mcpServers: { other: { command: "x", args: ["y"], env: { K: "v" } } } }, null, 2) + "\n";
+    await writeFile(settingsPath, original);
+
+    const first = await install({ host: "gemini" });
+    expect(first.changes.find((change) => change.path === settingsPath)?.action).toBe("updated");
+    const settings = await readJson(settingsPath);
+    expect(settings["theme"]).toBe("dark");
+    expect((settings["mcpServers"] as any).other).toEqual({ command: "x", args: ["y"], env: { K: "v" } });
+    expect((settings["mcpServers"] as any)["nix-super-skill"]).toEqual(expectedServer());
+    expect(await readFile(settingsPath + ".bak", "utf8")).toBe(original);
+    const merged = await readFile(settingsPath, "utf8");
+
+    const second = await install({ host: "gemini" });
+    expect(second.changes.every((change) => change.action === "unchanged")).toBe(true);
+    expect(await readFile(settingsPath, "utf8")).toBe(merged);
+  });
+
+  it("rejects a comments-only settings.json untouched, with no backup or partial install", async () => {
+    const settingsPath = join(home, ".gemini", "settings.json");
+    await mkdir(join(home, ".gemini"), { recursive: true });
+    const commentsOnly = '{ // comment\n "theme": "dark"\n }\n';
+    await writeFile(settingsPath, commentsOnly);
+
+    await expect(install({ host: "gemini" })).rejects.toThrow(/Gemini settings\.json must be strict JSON/);
+
+    expect(await readFile(settingsPath, "utf8")).toBe(commentsOnly);
+    expect(existsSync(settingsPath + ".bak")).toBe(false);
+    expect(existsSync(join(home, ".gemini", "skills"))).toBe(false);
+    expect(existsSync(join(home, ".gemini", "GEMINI.md"))).toBe(false);
+  });
+
+  it("keeps the separator next to the last value when inserting", async () => {
+    const settingsPath = join(home, ".gemini", "settings.json");
+    await mkdir(join(home, ".gemini"), { recursive: true });
+    await writeFile(settingsPath, '{\n  "theme": "dark"\n  }\n');
+
+    await install({ host: "gemini" });
+
+    const content = await readFile(settingsPath, "utf8");
+    expect(content).not.toMatch(/\n\s*,/);
+    expect(() => JSON.parse(content)).not.toThrow();
+  });
+
+  it("requires strict JSON: a JSONC settings.json is rejected untouched", async () => {
+    const settingsPath = join(home, ".gemini", "settings.json");
+    await mkdir(join(home, ".gemini"), { recursive: true });
+    const jsonc = '{\n  // gemini settings are strict JSON\n  "theme": "dark",\n}\n';
+    await writeFile(settingsPath, jsonc);
+    await expect(install({ host: "gemini" })).rejects.toThrow(/Cannot update .*settings\.json safely/);
+    expect(await readFile(settingsPath, "utf8")).toBe(jsonc);
+    expect(existsSync(settingsPath + ".bak")).toBe(false);
+    expect(existsSync(join(home, ".gemini", "skills"))).toBe(false);
+  });
+
+  it("honors geminiConfigDir and backs up an existing GEMINI.md", async () => {
+    const geminiDir = join(tempDir, "gemini-config");
+    await mkdir(geminiDir, { recursive: true });
+    const instructions = join(geminiDir, "GEMINI.md");
+    await writeFile(instructions, "# My rules\n");
+
+    await install({ host: "gemini", geminiConfigDir: geminiDir });
+
+    expect(existsSync(join(geminiDir, "settings.json"))).toBe(true);
+    expect(existsSync(join(skillFiles(geminiDir), "SKILL.md"))).toBe(true);
+    expect(await readFile(instructions + ".bak", "utf8")).toBe("# My rules\n");
+    const updated = await readFile(instructions, "utf8");
+    expect(updated).toContain("# My rules");
+    expect(updated).toContain("<!-- nix-super-skill:begin:gemini -->");
+    expect(existsSync(join(home, ".gemini"))).toBe(false);
+  });
+
+  it("uses Gemini-specific markers that leave AGENTS.md and CLAUDE.md blocks alone", async () => {
+    await install({ host: "codex", scope: "project" });
+    await install({ host: "claude", scope: "project" });
+    await install({ host: "gemini", scope: "project" });
+
+    const geminiMd = await readFile(join(project, "GEMINI.md"), "utf8");
+    expect(geminiMd).toContain("<!-- nix-super-skill:begin:gemini -->");
+    expect(geminiMd).not.toContain("<!-- nix-super-skill:begin -->");
+    expect(geminiMd).not.toContain(":claude -->");
+
+    const agents = await readFile(join(project, "AGENTS.md"), "utf8");
+    expect(agents).toContain("<!-- nix-super-skill:begin -->");
+    expect(agents).not.toContain(":gemini");
+
+    const claudeMd = await readFile(join(project, "CLAUDE.md"), "utf8");
+    expect(claudeMd).toContain("<!-- nix-super-skill:begin:claude -->");
+    expect(claudeMd).not.toContain(":gemini");
+  });
+
+  it("honors GEMINI_CLI_HOME for global installs", async () => {
+    const geminiHome = join(tempDir, "gemini-home");
+    await install({ host: "gemini", geminiCliHome: geminiHome });
+    const geminiDir = join(geminiHome, ".gemini");
+    expect(existsSync(join(geminiDir, "settings.json"))).toBe(true);
+    expect(existsSync(join(skillFiles(geminiDir), "SKILL.md"))).toBe(true);
+    expect(existsSync(join(geminiDir, "GEMINI.md"))).toBe(true);
+    expect(existsSync(join(home, ".gemini"))).toBe(false);
+  });
+
+  it("lets geminiConfigDir win over GEMINI_CLI_HOME", async () => {
+    const geminiHome = join(tempDir, "gemini-home");
+    const explicit = join(tempDir, "explicit-gemini");
+    await install({ host: "gemini", geminiCliHome: geminiHome, geminiConfigDir: explicit });
+    expect(existsSync(join(explicit, "settings.json"))).toBe(true);
+    expect(existsSync(join(explicit, "skills", "nix-super-skill", "SKILL.md"))).toBe(true);
+    expect(existsSync(join(geminiHome, ".gemini"))).toBe(false);
+  });
+
+  it("ignores GEMINI_CLI_HOME for project installs", async () => {
+    const geminiHome = join(tempDir, "gemini-home");
+    await install({ host: "gemini", scope: "project", geminiCliHome: geminiHome });
+    expect(existsSync(join(project, ".gemini", "settings.json"))).toBe(true);
+    expect(existsSync(join(geminiHome))).toBe(false);
+  });
+
+  it("writes nothing on --dry-run", async () => {
+    const report = await install({ host: "gemini", dryRun: true });
+    expect(report.dryRun).toBe(true);
+    expect(existsSync(join(home, ".gemini"))).toBe(false);
+    expect(existsSync(join(project, ".gemini"))).toBe(false);
+    expect(existsSync(join(project, "GEMINI.md"))).toBe(false);
+    expect(report.changes.some((change) => change.action === "created")).toBe(true);
+  });
+
+  it("names Gemini's fully qualified MCP tool spelling", () => {
+    const directive = toolFirstDirective("gemini");
+    expect(directive).toContain("mcp_nix-super-skill_nix.eval");
+    expect(directive).toContain("mcp_nix-super-skill_nix.*");
+    // Other hosts keep their own spelling.
+    expect(toolFirstDirective("codex")).toContain("nix.* (for example nix.eval)");
+    expect(toolFirstDirective("opencode")).toContain("nix-super-skill_nix_eval");
+    expect(toolFirstDirective("claude")).toContain("mcp__nix-super-skill__nix_eval");
+  });
+
+  it("gives every host a distinct marker pair", () => {
+    expect(markersFor("gemini")).toEqual({
+      begin: "<!-- nix-super-skill:begin:gemini -->",
+      end: "<!-- nix-super-skill:end:gemini -->",
+    });
+    expect(markersFor("codex")).toEqual({ begin: "<!-- nix-super-skill:begin -->", end: "<!-- nix-super-skill:end -->" });
+    expect(markersFor("claude").begin).not.toBe(markersFor("gemini").begin);
+  });
+
+  it("merges mcpServers with the strict-JSON Gemini helper", () => {
+    const { content, changed } = mergeGeminiConfig('{ "mcpServers": { "keep": { "command": "x" } } }\n', "nix-super-skill", {
+      command: "node",
+      args: ["cli.js", "mcp"],
+    });
+    expect(changed).toBe(true);
+    expect(JSON.parse(content).mcpServers).toEqual({
+      keep: { command: "x" },
+      "nix-super-skill": { command: "node", args: ["cli.js", "mcp"] },
+    });
+    expect(mergeGeminiConfig(content, "nix-super-skill", { command: "node", args: ["cli.js", "mcp"] }).changed).toBe(false);
+  });
+});
+
+describe("defaultInstallOptions", () => {
+  it("reads GEMINI_CLI_HOME and treats an empty value as unset", () => {
+    const previous = process.env["GEMINI_CLI_HOME"];
+    try {
+      process.env["GEMINI_CLI_HOME"] = "/tmp/gemini-home";
+      expect(defaultInstallOptions(parseInstallArgs([]), "/cli.js").geminiCliHome).toBe("/tmp/gemini-home");
+      process.env["GEMINI_CLI_HOME"] = "";
+      expect(defaultInstallOptions(parseInstallArgs([]), "/cli.js").geminiCliHome).toBeUndefined();
+    } finally {
+      if (previous === undefined) delete process.env["GEMINI_CLI_HOME"];
+      else process.env["GEMINI_CLI_HOME"] = previous;
+    }
+  });
+});
+
+describe("managed stdio registration", () => {
+  it("drops stale remote selectors from the Gemini entry and keeps the rest", async () => {
+    const settingsPath = join(home, ".gemini", "settings.json");
+    await mkdir(join(home, ".gemini"), { recursive: true });
+    await writeFile(
+      settingsPath,
+      JSON.stringify(
+        {
+          mcpServers: {
+            "nix-super-skill": { url: "https://old.example/sse", httpUrl: "https://old.example/http", env: { TOKEN: "keep" } },
+            other: { url: "https://other.example/sse" },
+          },
+        },
+        null,
+        2
+      ) + "\n"
+    );
+
+    await install({ host: "gemini" });
+
+    const merged = await readJson(settingsPath);
+    const servers = merged["mcpServers"] as Record<string, any>;
+    expect(servers["nix-super-skill"].url).toBeUndefined();
+    expect(servers["nix-super-skill"].httpUrl).toBeUndefined();
+    expect(servers["nix-super-skill"].env).toEqual({ TOKEN: "keep" });
+    expect(servers["nix-super-skill"].command).toBe("/usr/bin/node");
+    expect(servers["other"]).toEqual({ url: "https://other.example/sse" });
+
+    const first = await readFile(settingsPath, "utf8");
+    await install({ host: "gemini" });
+    expect(await readFile(settingsPath, "utf8")).toBe(first);
+  });
+
+  it("drops stale remote selectors from the Claude entry and keeps the rest", async () => {
+    const configPath = join(project, ".mcp.json");
+    await writeFile(
+      configPath,
+      JSON.stringify(
+        {
+          mcpServers: {
+            "nix-super-skill": { type: "sse", url: "https://old.example/sse", env: { TOKEN: "keep" } },
+            other: { type: "sse", url: "https://other.example/sse" },
+          },
+        },
+        null,
+        2
+      ) + "\n"
+    );
+
+    await install({ host: "claude", scope: "project" });
+
+    const merged = await readJson(configPath);
+    const servers = merged["mcpServers"] as Record<string, any>;
+    expect(servers["nix-super-skill"]).toEqual({
+      type: "stdio",
+      command: "/usr/bin/node",
+      args: [join(tempDir, "package", "dist", "cli.js"), "mcp"],
+      env: { TOKEN: "keep" },
+    });
+    expect(servers["other"]).toEqual({ type: "sse", url: "https://other.example/sse" });
+  });
+
+  it("drops a stale remote selector from the OpenCode entry and keeps the rest", async () => {
+    const configPath = join(home, ".config", "opencode", "opencode.json");
+    await mkdir(join(home, ".config", "opencode"), { recursive: true });
+    await writeFile(
+      configPath,
+      JSON.stringify(
+        {
+          mcp: {
+            servers: {
+              "nix-super-skill": { type: "remote", url: "https://old.example/mcp", disabled: true },
+              other: { type: "remote", url: "https://other.example/mcp" },
+            },
+          },
+        },
+        null,
+        2
+      ) + "\n"
+    );
+
+    await install();
+
+    const merged = await readJson(configPath);
+    const servers = (merged["mcp"] as any).servers;
+    expect(servers["nix-super-skill"]).toEqual({
+      type: "local",
+      command: ["/usr/bin/node", join(tempDir, "package", "dist", "cli.js"), "mcp"],
+      disabled: true,
+    });
+    expect(servers["other"]).toEqual({ type: "remote", url: "https://other.example/mcp" });
+  });
+});
+
 describe("instruction blocks", () => {
   it("appends a managed block to an existing OpenCode AGENTS.md and is idempotent", async () => {
     const agents = join(home, ".config", "opencode", "AGENTS.md");
@@ -586,6 +903,139 @@ describe("config merge helpers", () => {
     const merged = mergeManagedBlock(original, block);
     expect(merged.content).toBe("# Notes\n\n" + block + "\n");
     expect(mergeManagedBlock(merged.content, block).changed).toBe(false);
+  });
+});
+
+describe("JSONC separator insertion", () => {
+  const entry = { command: "/usr/bin/node", args: ["cli.js", "mcp"] };
+
+  const claudeCases = [
+    {
+      name: "plain JSON",
+      strict: true,
+      text: '{\n  "mcpServers": {\n    "other": { "command": "x" }\n  }\n}\n',
+    },
+    {
+      name: "own-line comment before the closing brace",
+      strict: false,
+      text: '{\n  "mcpServers": {\n    "other": { "command": "x" }\n    // keep this server\n  }\n}\n',
+    },
+    {
+      name: "same-line comment after the last value",
+      strict: false,
+      text: '{\n  "mcpServers": {\n    "other": { "command": "x" } // keep\n  }\n}\n',
+    },
+    {
+      name: "block comment before the closing brace",
+      strict: false,
+      text: '{\n  "mcpServers": {\n    "other": { "command": "x" }\n    /* keep */\n  }\n}\n',
+    },
+    {
+      name: "same-line comment containing a comma",
+      strict: false,
+      text: '{\n  "mcpServers": {\n    "other": { "command": "x" } // keep, for later\n  }\n}\n',
+    },
+    {
+      name: "own-line comment containing a comma",
+      strict: false,
+      text: '{\n  "mcpServers": {\n    "other": { "command": "x" }\n    // keep, for later\n  }\n}\n',
+    },
+    {
+      name: "block comment containing a comma",
+      strict: false,
+      text: '{\n  "mcpServers": {\n    "other": { "command": "x" }\n    /* keep, for later */\n  }\n}\n',
+    },
+    { name: "empty object", strict: true, text: '{ "mcpServers": {} }\n' },
+  ];
+
+  for (const { name, strict, text } of claudeCases) {
+    it("Claude .mcp.json: " + name, () => {
+      const first = mergeClaudeConfig(text, "nix-super-skill", entry);
+      expect(first.changed).toBe(true);
+      const parsed = parseJsonc<any>(first.content);
+      expect(parsed.mcpServers["nix-super-skill"]).toEqual(entry);
+      if (name !== "empty object") expect(parsed.mcpServers.other).toEqual({ command: "x" });
+      if (strict) expect(() => JSON.parse(first.content)).not.toThrow();
+      // A comma inside a comment must never become the object separator.
+      expect(first.content).not.toContain(",,");
+      expect(first.content).not.toMatch(/\n\s*,/);
+      const second = mergeClaudeConfig(first.content, "nix-super-skill", entry);
+      expect(second.changed).toBe(false);
+      expect(second.content).toBe(first.content);
+    });
+  }
+
+  const openCodeCases = [
+    {
+      name: "plain JSON",
+      text: '{\n  "mcp": {\n    "servers": {\n      "other": { "command": "x" }\n    }\n  }\n}\n',
+    },
+    {
+      name: "own-line comment before the closing brace",
+      text: '{\n  "mcp": {\n    "servers": {\n      "other": { "command": "x" }\n      // keep this server\n    }\n  }\n}\n',
+    },
+    {
+      name: "same-line comment after the last value",
+      text: '{\n  "mcp": {\n    "servers": {\n      "other": { "command": "x" } // keep\n    }\n  }\n}\n',
+    },
+    {
+      name: "trailing comma and comment",
+      text: '{\n  "mcp": {\n    "servers": {\n      "other": { "command": "x" },\n      // keep\n    }\n  }\n}\n',
+    },
+    {
+      name: "block comment before the closing brace",
+      text: '{\n  "mcp": {\n    "servers": {\n      "other": { "command": "x" }\n      /* keep */\n    }\n  }\n}\n',
+    },
+    {
+      name: "same-line comment containing a comma",
+      text: '{\n  "mcp": {\n    "servers": {\n      "other": { "command": "x" } // keep, for later\n    }\n  }\n}\n',
+    },
+    {
+      name: "own-line comment containing a comma",
+      text: '{\n  "mcp": {\n    "servers": {\n      "other": { "command": "x" }\n      // keep, for later\n    }\n  }\n}\n',
+    },
+    {
+      name: "block comment containing a comma",
+      text: '{\n  "mcp": {\n    "servers": {\n      "other": { "command": "x" }\n      /* keep, for later */\n    }\n  }\n}\n',
+    },
+    { name: "empty servers object", text: '{ "mcp": { "servers": {} } }\n' },
+  ];
+
+  for (const { name, text } of openCodeCases) {
+    it("OpenCode opencode.jsonc: " + name, () => {
+      const first = mergeOpenCodeConfig(text, "nix-super-skill", entry, { jsonc: true });
+      expect(first.changed).toBe(true);
+      const parsed = parseJsonc<any>(first.content, { allowTrailingCommas: true });
+      expect(parsed.mcp.servers["nix-super-skill"]).toEqual(entry);
+      if (name !== "empty servers object") expect(parsed.mcp.servers.other).toEqual({ command: "x" });
+      // A comma inside a comment must never become the object separator.
+      expect(first.content).not.toContain(",,");
+      expect(first.content).not.toMatch(/\n\s*,/);
+      const second = mergeOpenCodeConfig(first.content, "nix-super-skill", entry, { jsonc: true });
+      expect(second.changed).toBe(false);
+      expect(second.content).toBe(first.content);
+    });
+  }
+
+  it("installs into an opencode.jsonc whose servers object ends with a comment", async () => {
+    const configPath = join(home, ".config", "opencode", "opencode.jsonc");
+    await mkdir(join(home, ".config", "opencode"), { recursive: true });
+    const original =
+      '{\n  "theme": "dark",\n  "mcp": {\n    "servers": {\n      "other": { "command": "x" }\n      // keep this server\n    }\n  }\n}\n';
+    await writeFile(configPath, original);
+
+    const first = await install();
+    expect(first.changes.find((change) => change.path === configPath)?.action).toBe("updated");
+    const updated = await readFile(configPath, "utf8");
+    const parsed = parseJsonc<any>(updated);
+    expect(parsed.theme).toBe("dark");
+    expect(parsed.mcp.servers.other).toEqual({ command: "x" });
+    expect(parsed.mcp.servers["nix-super-skill"].type).toBe("local");
+    expect(updated).toContain("// keep this server");
+
+    const second = await install();
+    expect(second.changes.find((change) => change.path === configPath)?.action).toBe("unchanged");
+    expect(await readFile(configPath, "utf8")).toBe(updated);
   });
 });
 
