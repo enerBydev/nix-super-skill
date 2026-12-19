@@ -12,13 +12,13 @@ documentation:
   live_schemas: mcp tools/list
   rest_schemas: GET /tools
   examples:
-    core: README.md#core-toolsnix
-    flakes: README.md#flakes-toolsnixflake
-    devenv: README.md#devenv-toolsnixdevenv
-    nixos: README.md#nixos-toolsnixnixos
-    home_manager: README.md#home-manager-toolsnixhm
-    knowledge: README.md#knowledge-toolsnixknowledge
-    pipelines: README.md#pipelines-toolsnixpipeline
+    core: README.md#core-nix
+    flakes: README.md#flakes-nixflake
+    devenv: README.md#devenv-nixdevenv
+    nixos: README.md#nixos-nixnixos
+    home_manager: README.md#home-manager-nixhm
+    knowledge: README.md#knowledge-nixknowledge
+    pipelines: README.md#pipelines-nixpipeline
 capabilities:
   - nix-language
   - nix-flakes

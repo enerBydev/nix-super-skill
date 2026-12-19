@@ -19,19 +19,19 @@ Layers:
 |--------|---------|
 | **Validated** | Executed with evidence: a deterministic check or a recorded agent session. |
 | **Blocked** | An attempt was made, but an external condition (trust, credentials, provider errors) prevented the layer from completing. |
-| **Generated, not tested** | The installer generates the host's documented configuration, but the host never executed it. |
+| **Generated, not tested** | The installer generated the host's documented configuration or files, but the host never loaded or executed them. |
 | **Not tested** | No attempt or no evidence yet. |
 | **N/A** | The layer does not apply to that host. |
 
 ## Matrix
 
-| Host | Discovery | Instructions | MCP | Tools | Hooks / slash commands |
-|------|-----------|--------------|-----|-------|------------------------|
-| Generic MCP stdio client | N/A (manual stdio config) | N/A | Validated | Validated | N/A |
-| OpenCode | Validated | Validated (skill expanded on plugin attach; AGENTS.md not exercised) | Validated (agent session + deterministic proof) | Validated (agent session) | Validated (plugin load + prompt hook; deterministic proof) |
-| Claude Code | Validated (registration) | Not tested | Validated (MCP connect with seeded trust + raised timeout; untrusted dirs stay Pending approval) | Not tested | Not tested (files generated; adapter verified) |
-| Codex | Validated | Not tested | Validated | Validated | N/A |
-| Gemini | Generated, not tested | Generated, not tested | Generated, not tested | Generated, not tested | Generated, not tested (no hook shipped) |
+| Host | Discovery | Instructions | MCP | Tools | Hooks / slash commands | Skill activation |
+|------|-----------|--------------|-----|-------|------------------------|------------------|
+| Generic MCP stdio client | N/A (manual stdio config) | N/A | Validated | Validated | N/A | N/A - the MCP client decides whether and how to surface a skill |
+| OpenCode | Validated | Validated (skill expanded on plugin attach; AGENTS.md not exercised) | Validated (agent session + deterministic proof) | Validated (agent session) | Validated (plugin load + prompt hook; deterministic proof) | **Deterministic attachment**: the activation plugin's `prompt` hook attaches the skill body to Nix-related prompts (validated by the CI proof). The proof proves attachment, not that the model calls a tool |
+| Claude Code | Validated (registration) | Not tested (managed `CLAUDE.md` block and command files generated) | Validated (MCP connect with seeded trust and raised timeout; untrusted dirs stay Pending approval; the 30 s default can time out, see #184) | Not tested | Not tested (files generated; adapter verified) | **Model-decided**: instructions, generated command files and an opt-in `UserPromptSubmit` hook adapter (host invocation not tested) can steer the model, but whether it calls a tool is not proven |
+| Codex | Validated | Not tested | Validated | Validated | N/A | **Model-decided**: the managed `AGENTS.md` block is an instruction only; instruction loading was NOT tested |
+| Gemini | Generated, not tested | Generated, not tested | Generated, not tested | Generated, not tested | Generated, not tested (no hook shipped) | **Model-decided**: discovery injects only the skill name and description; the model must call `activate_skill` and the user confirms. Generated, not tested, and the tool FQN is expected, never verified |
 
 Tested on 2026-12-09 with Node.js v24.22.3, Nix 2.35.6, OpenCode v2.4.3,
 Claude Code 2.1.337, and codex-cli 0.167.2. The Gemini CLI was not installed,
@@ -41,6 +41,34 @@ OpenCode plugin discovery and loading were re-checked on 2026-12-13 with
 OpenCode v2.4.3 in an isolated `HOME`, and the deterministic activation proof
 was executed on 2026-12-18 with the same version. Versions matter: host
 behavior changes between releases.
+
+## Deterministic vs model-decided
+
+No host can force a model to call a tool. The strongest host-level guarantee is
+a combination of:
+
+1. **Presence and discovery** - the skill files and the MCP server entry are
+   installed where the host looks for them.
+2. **A tool-first instruction** - `SKILL.md`, the managed `AGENTS.md` /
+   `CLAUDE.md` block, and the MCP server instructions tell the agent to call a
+   `nix.*` tool before the `nix` CLI.
+3. **Deterministic attachment** - where the host exposes a hook, the skill body
+   can be attached to a matching prompt without a model call. The OpenCode
+   activation plugin does this, and the CI proof asserts it.
+4. **An optional opt-in guard** - a host hook can add a reminder, but it stays
+   advisory and is off unless the user enables it.
+
+Everything after that is **model-decided**: whether the model actually calls
+`nix.eval` instead of running `nix eval`, and whether it reads `USAGE.md`
+before a mutating tool. No host-level test can prove that, because it requires a
+model turn. The recorded agent sessions in this matrix are evidence, not a
+deterministic proof.
+
+| Evidence | Establishes | Does not establish |
+|----------|-------------|--------------------|
+| `scripts/check-opencode-plugin.mjs` (CI job `opencode-host-proof`, strict mode) | The skill is attached (id and expanded body) to a Nix prompt, a control prompt stays clean, MCP is connected, and `/api/skill` lists the skill - with `resume: false`, no credentials and no model call | That the model calls a tool |
+| `scripts/check-host-matrix.mjs` (`npm run check:hosts`) | MCP protocol behavior, tool listing, and specific tool calls through the host's own client path (for example Codex app-server) | Any model decision |
+| Agent sessions recorded in the host details | That a real agent used the tools once, on the recorded versions | Reproducibility without a model and credentials |
 
 ## Installer (`nix-super-skill install`)
 
@@ -246,14 +274,18 @@ Version: Claude Code 2.1.337.
   `<config>/commands/nix-*.md` (for example `/nix-eval`), but loading either
   in Claude Code was not verified: it needs a trusted directory and a model
   turn.
-- **MCP: blocked by directory trust.** In a directory that Claude Code has not
-  trusted, the server stays at `⏸ Pending approval (run claude to approve)` and
-  is not health-checked. `claude mcp list` also reports other user-scope servers
-  as `Not checked (folder not trusted)`. Approval happens through the
-  interactive workspace trust dialog; this CLI version documents no
-  non-interactive command or flag that grants trust. Non-interactive `-p` mode
-  skips the trust dialog, but it runs a model turn, so it is outside this
-  no-LLM matrix. The check does not bypass the permission prompt.
+- **MCP: validated connection with seeded trust and a raised timeout.**
+  With an isolated `HOME`/`CLAUDE_CONFIG_DIR` and the host's own trust state
+  seeded in `~/.claude.json` (`projects.<path>.hasTrustDialogAccepted: true`,
+  `enabledMcpjsonServers: ["nix-super-skill"]`), Claude Code starts the
+  registered stdio server, and `claude mcp get nix-super-skill` reports
+  `Status: Connected` when `MCP_TIMEOUT=180000` is set. Startup measured
+  36-52 s on the loaded validation host against the 30 s default, tracked in
+  #184. Without trust the server stays at `⏸ Pending approval`, and
+  `claude mcp list` reports other user-scope servers as `Not checked (folder
+  not trusted)`. The check seeds the host's own trust state; it does not bypass
+  the permission prompt. Tool listing and calls still need a model turn and
+  were not exercised.
 - **Tools: not tested.** Agent runs were blocked by provider model errors.
 - **Hooks / slash commands: generated and adapter-verified; host invocation not tested.**
   `install --host claude` writes command files and, with `--claude-hook`, merges a
@@ -268,7 +300,7 @@ Verified-vs-expected for the Claude Code layers:
 
 | Layer | Status | Evidence |
 |-------|--------|----------|
-| MCP registration | **Expected, not verified end-to-end** | The entry is written and read by `claude mcp list`, which reports `Pending approval` until the directory is trusted. No tool was listed or called. |
+| MCP connection | **Validated with seeded trust and a raised timeout** | With `projects.<path>.hasTrustDialogAccepted: true` and `enabledMcpjsonServers: ["nix-super-skill"]`, the host starts the server and `claude mcp get` reports `Status: Connected` under `MCP_TIMEOUT=180000`; startup took 36-52 s on the loaded validation host against the 30 s default (#184). Tool listing and calls were not exercised. |
 | Slash command files | **Generated and format-checked** | 15 files under `<config>/commands/`; tests assert YAML frontmatter (`description`, `argument-hint`, the `mcp__nix-super-skill__nix*` allowed-tools glob for read-only tools), `$ARGUMENTS`, the canonical tool name, and both possible callable spellings. The host loading them was not executed. |
 | Hook registration | **Generated and merge-verified** | `settings.json` keeps pre-existing hooks and settings, stays valid JSON, and a second install is a no-op. |
 | Hook adapter | **Verified against the documented contract** | Realistic payloads from the docs produce the expected `additionalContext`; empty or invalid stdin exits 0 with no output. The host invoking it was not executed. |
@@ -366,7 +398,9 @@ performs the deterministic, no-LLM checks:
 - runs the OpenCode activation proof (isolated `HOME`, installed plugin, Nix
   prompt with id and expanded body, control prompt without the skill,
   `GET /api/mcp` connection, `GET /api/skill` listing) in non-strict mode, so
-  a missing host CLI or build is skipped rather than failed;
+  a missing host CLI or build is skipped rather than failed. The
+  `opencode-host-proof` CI job runs the standalone script in strict mode
+  instead (`--strict`), with no credentials and no model call;
 - registers and discovers a Codex stdio server in an isolated `CODEX_HOME`,
   then drives `codex app-server` JSON-RPC to connect to it, verify the tool
   list, and call `nix.pipeline.list` and (when Nix is available) `nix.eval`;
@@ -383,13 +417,15 @@ npm run build
 npm run check:hosts
 ```
 
-On the machine used for this change the summary was `23 passed, 0 failed, 1
-skipped` (Gemini skipped), including the 10 OpenCode proof checks. The script
-exits non-zero only when an executed deterministic check fails.
+On the machine used for the host proof the recorded summary was `23 passed, 0
+failed, 1 skipped` (Gemini skipped), including the 10 OpenCode proof checks. The
+script exits non-zero only when an executed deterministic check fails.
 
 ## Not claimed
 
 - Universal native support in any host.
+- That any host forces the model to call a tool: attachment and instructions
+  are the limit (see Deterministic vs model-decided).
 - Codex instruction loading (the installer writes an `AGENTS.md` block, but
   loading it was not exercised).
 - Claude Code MCP tool execution or model tool calls, `CLAUDE.md` loading, command-file

@@ -117,18 +117,24 @@ prompt untouched, and show the MCP server connected in `GET /api/mcp` - all
 with `resume: false`, so no model call and no credentials are needed. In CI it
 runs in strict mode (a missing build or OpenCode CLI fails instead of
 skipping) inside a 25-minute job timeout. Claude Code's `.mcp.json` is read by
-the host but the server stays pending until the directory is trusted. Gemini
+the host: without directory trust the server stays pending, and with trust it
+connects (startup took 36-52 s, so raise `MCP_TIMEOUT` when the default 30 s
+times out, #184), but its tools were not exercised. Gemini
 configuration is generated but not tested: the CLI was not installed, so
 nothing was executed against the real host, and Gemini's skill activation is
 model-decided (`activate_skill` plus user confirmation), not a deterministic
 plugin hook. See the
 [host support and execution matrix](./docs/public/host-support.md).
 
-Then in OpenCode:
+Then in OpenCode (the canonical MCP names are `nix.*`; OpenCode prefixes the
+server, so direct tool names are `nix-super-skill_nix_*`, and Code Mode uses
+`tools["nix-super-skill"].nix_*` - see the
+[host support matrix](./docs/public/host-support.md) and the host-name table in
+`SKILL.md`):
 ```
-> Use tools.nix.flake.init to create a Rust project with devenv
-> Use tools.nix.devenv.up to start the dev environment
-> Use tools.nix.knowledge.query to ask "how to configure postgresql in nixos"
+> Use nix-super-skill_nix_flake_init to create a Rust project with devenv
+> Use nix-super-skill_nix_devenv_up to start the dev environment
+> Use nix-super-skill_nix_knowledge_query to ask "how to configure postgresql in nixos"
 ```
 
 ### Manual registration
@@ -187,7 +193,7 @@ Layers: **discovery** (host finds the configuration), **instructions** (skill or
 |------|-----------|--------------|-----|-------|------------------------|
 | Generic MCP client | N/A | N/A | Validated | Validated | N/A |
 | OpenCode | Validated | Validated (skill expanded on plugin attach) | Validated (agent session) | Validated (agent session) | Validated (plugin load + prompt hook) |
-| Claude Code | Validated (registration) | Not tested | Blocked (directory trust) | Not tested | Not tested (command files and hook adapter generated) |
+| Claude Code | Validated (registration) | Not tested | Validated (connect with seeded trust and raised timeout; untrusted dirs stay Pending approval, see #184) | Not tested | Not tested (command files and hook adapter generated) |
 | Codex | Validated | Not tested | Validated | Validated | N/A |
 | Gemini | Generated, not tested | Generated, not tested | Generated, not tested | Generated, not tested | Generated, not tested (no hook shipped) |
 
@@ -316,9 +322,16 @@ gh variable set MINING_NIXPKGS_QUERY --body postgresql
 
 The integrations expose the same 32 tools. This is the complete inventory; MCP `tools/list` (or `GET /tools` on the REST API) is authoritative for each tool's JSON Schema and argument names.
 
+The inventory uses the canonical MCP names (`nix.eval`). Hosts rename the same
+tool: OpenCode shows `nix-super-skill_nix_eval` directly and
+`tools["nix-super-skill"].nix_eval` in Code Mode, Claude Code is expected to use
+`mcp__nix-super-skill__<tool>` (the dot-vs-underscore form is unverified; the
+implementation allows both), and Codex/generic MCP clients keep the dotted
+name. See the [host support matrix](./docs/public/host-support.md).
+
 **Access** marks whether a tool is read-only or can mutate state. Mutating tools write files, store paths, processes, or system configuration, so they need explicit user intent and a concrete target.
 
-### Core (`tools.nix.*`)
+### Core (`nix.*`)
 | Tool | Access | Purpose |
 |------|--------|---------|
 | `eval` | Read-only | Evaluate a Nix expression or file (exactly one of `expression` or `file`) with timeout and output limits |
@@ -331,7 +344,7 @@ The integrations expose the same 32 tools. This is the complete inventory; MCP `
 
 `nix.option` note: `nixos-option` has no selective display, so the executor rejects a call when any display flag (`showType`, `showDescription`, `showDefault`, `showExample`) is `true`. The schema defaults them to `false`; setting one to `true` is rejected with an explanation that `nixos-option` always prints full details. When the executable is not on `PATH`, the tool falls back to evaluating nixpkgs locally with `nix eval` (nothing is installed) and reports `metadata.backend: "nixpkgs-eval"` with `degraded: true`; if that cannot run either, the error includes the `nix profile install nixpkgs#nixos-option` hint.
 
-### Flakes (`tools.nix.flake.*`)
+### Flakes (`nix.flake.*`)
 | Tool | Access | Purpose |
 |------|--------|---------|
 | `init` | Mutating | Initialize from a packaged template name or template flake reference into `targetDir` (`overwrite` is rejected; use an empty directory) |
@@ -340,7 +353,7 @@ The integrations expose the same 32 tools. This is the complete inventory; MCP `
 | `update` | Mutating | Update all or selected flake inputs (rewrites `flake.lock`) |
 | `template` | Read-only (`list`/`show`), Mutating (`create`) | List or show packaged templates, or create a project from one |
 
-### Devenv (`tools.nix.devenv.*`)
+### Devenv (`nix.devenv.*`)
 | Tool | Access | Purpose |
 |------|--------|---------|
 | `up` | Mutating | Start devenv processes with process-compose |
@@ -349,7 +362,7 @@ The integrations expose the same 32 tools. This is the complete inventory; MCP `
 | `validate` | Read-only | Validate `devenv.yaml` syntax and required fields |
 | `export` | Mutating | Export devenv configuration to Docker Compose or CI format |
 
-### Direnv (`tools.nix.direnv.*`)
+### Direnv (`nix.direnv.*`)
 | Tool | Access | Purpose |
 |------|--------|---------|
 | `generate` | Mutating (statically classified because `write` is a per-call argument; `write: false` only returns a preview and writes no file) | Generate `.envrc` (`use flake` or `use devenv`); returns content by default, writes only with `write: true`, and replaces an existing file only with `force` (kept as `.envrc.bak`) |
@@ -357,7 +370,7 @@ The integrations expose the same 32 tools. This is the complete inventory; MCP `
 
 `nix.direnv.generate` never runs `direnv allow`: allowing an `.envrc` executes shell code, so trusting it stays a user action. `use flake` / `use devenv` need direnv plus nix-direnv (or devenv's direnv support). Set `nix.direnvExec: true` to run Nix commands through `direnv exec <dir>` when the command cwd has an `.envrc`.
 
-### NixOS (`tools.nix.nixos.*`)
+### NixOS (`nix.nixos.*`)
 | Tool | Access | Purpose |
 |------|--------|---------|
 | `rebuild` | Mutating | Rebuild the system configuration: `switch`, `boot`, `test`, `build-vm`, or `dry-activate` |
@@ -366,14 +379,14 @@ The integrations expose the same 32 tools. This is the complete inventory; MCP `
 | `hardware` | Mutating | Generate `hardware-configuration.nix` from `nixos-generate-config --show-hardware-config` |
 | `test` | Mutating | Build and run a NixOS VM test, or run `nixos-rebuild test` when `vm` is `false` |
 
-### Home Manager (`tools.nix.hm.*`)
+### Home Manager (`nix.hm.*`)
 | Tool | Access | Purpose |
 |------|--------|---------|
 | `switch` | Mutating | Apply a Home Manager configuration; requires an explicit `flake` or `config` (never an implicit one) |
 | `generate` | Mutating | Write `home.nix` for a username, with optional packages and dotfiles |
 | `news` | Read-only | Read Home Manager news entries (falls back to the releases page) |
 
-### Knowledge (`tools.nix.knowledge.*`)
+### Knowledge (`nix.knowledge.*`)
 | Tool | Access | Purpose |
 |------|--------|---------|
 | `query` | Read-only | Semantic search over indexed knowledge (docs, wiki, nixpkgs, examples) |
@@ -390,7 +403,7 @@ npx nix-super-skill knowledge --status   # only report the current index and dat
 npx nix-super-skill knowledge --force    # rebuild even when everything is already indexed
 ```
 
-### Pipelines (`tools.nix.pipeline.*`)
+### Pipelines (`nix.pipeline.*`)
 | Tool | Access | Purpose |
 |------|--------|---------|
 | `run` | Mutating (dry run is read-only) | Execute a composed YAML pipeline, or plan it with `dryRun: true` |
