@@ -397,9 +397,13 @@ that is **generated configuration** based on the official documentation:
   and their fields. With `GEMINI_CLI_HOME` set, agy's file stays at
   `$HOME/.gemini/config/mcp_config.json` while the legacy `settings.json`
   goes to `$GEMINI_CLI_HOME/.gemini/settings.json`, because agy ignores the
-  variable. Skill files are copied to
-  `~/.gemini/skills/nix-super-skill/` (global) or
-  `<project>/.gemini/skills/nix-super-skill/` (project).
+  variable. Skill files and `GEMINI.md` follow the same split: they are
+  copied to the legacy root - `$GEMINI_CLI_HOME/.gemini/skills/nix-super-skill/`
+  and `$GEMINI_CLI_HOME/.gemini/GEMINI.md` when the variable is set,
+  `~/.gemini/...` otherwise - or to `<project>/.gemini/` with `--project`.
+  agy's skill discovery and `GEMINI.md` loading are unverified, so with
+  `GEMINI_CLI_HOME` set those shared files may not be where agy looks: it
+  ignores the variable for MCP, and its behavior for skills is unknown.
 - **Project scope: not observed.** `agy mcp add` run from a project
   directory still wrote the user-level config, and `agy mcp list` from a
   project containing `.gemini/config/mcp_config.json` did not list that
