@@ -258,6 +258,21 @@ describe("NixExecutor command contracts", () => {
     }
   });
 
+  it("explains a plain undefined option without labeling it as removed", async () => {
+    commandOutput = {
+      code: 1,
+      stderr: "error: The option 'services.doesNotExist' does not exist. Definition values:",
+    };
+    const result = await executor.eval({ expression: "config.services" });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.metadata).toMatchObject({ hint: "UNDEFINED_OPTION", option: "services.doesNotExist" });
+      expect(result.metadata?.["hint"]).not.toBe("REMOVED_OPTION");
+      expect(result.error).toContain("nixpkgs option error");
+      expect(result.error).toContain("nix.option");
+    }
+  });
+
   it("runs nix config check without the restricted sandbox setting", async () => {
     commandOutput.stdout = "Running checks against store uri: daemon\n[PASS] All profiles are gcroots.\n";
     const result = await executor.doctor();

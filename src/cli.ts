@@ -99,6 +99,12 @@ export function mcpLaunchHint(cliPath: string): string | undefined {
  * Turns an MCP startup failure into what failed, where, and what to do.
  * Spawn errors (EACCES/ENOENT) are classified instead of being reported as a
  * lost connection that a retry cannot fix.
+ *
+ * In the original #189 scenario the host fails to exec the bin, so this
+ * process never starts and cannot print anything. An in-process EACCES is a
+ * different, reachable failure (unreadable config, unwritable data directory),
+ * so the message never claims the CLI itself caused it; the CLI mode is
+ * reported separately as a latent warning.
  */
 export function describeMcpStartupFailure(error: unknown, cliPath: string): string {
   const failure = error as NodeJS.ErrnoException | undefined;
@@ -117,12 +123,18 @@ export function describeMcpStartupFailure(error: unknown, cliPath: string): stri
     `  cli: ${cliPath}${mode === undefined ? "" : ` (mode ${mode.toString(8)})`}`,
   ];
   if (code === "EACCES" || /permission denied/i.test(message)) {
-    lines.push("  cause: permission denied - the MCP client may execute the CLI directly (npx does).");
-    if (mode !== undefined && (mode & 0o111) === 0) {
-      lines.push(`  fix: chmod +x ${cliPath} (or reinstall the package)`);
-    }
+    lines.push("  cause: permission denied - a file or directory this process needs is not readable or writable.");
+    lines.push("  fix: check the permissions of the configuration and data directory, or run as the user that owns them.");
   } else if (code === "ENOENT" || /ENOENT|no such file|not found/i.test(message)) {
     lines.push("  cause: a required file or binary is missing (the CLI, node, or a package dependency).");
+  }
+  if (mode !== undefined && (mode & 0o111) === 0) {
+    // Latent #189 condition: this run used node, but a host that execs the
+    // file directly (npx) would fail with EACCES before Node starts.
+    lines.push(
+      `  note: ${cliPath} has no executable bit (mode ${mode.toString(8)}); a host that execs it directly (npx) fails with EACCES.`
+    );
+    lines.push(`  fix: chmod +x ${cliPath} (or reinstall the package)`);
   }
   lines.push("  what to do:");
   lines.push(`    - reinstall: ${STABLE_MCP_INSTALL}`);
@@ -131,6 +143,24 @@ export function describeMcpStartupFailure(error: unknown, cliPath: string): stri
   }
   lines.push("    - in a checkout, run npm ci and then node dist/cli.js mcp");
   return lines.join("\n");
+}
+
+/**
+ * Closes the skill and returns the exit code for the process. A failed close is
+ * reported with its cause instead of becoming an unhandled rejection while the
+ * process exits.
+ */
+export async function shutdownSkill(skill: { shutdown: () => Promise<void> }): Promise<number> {
+  try {
+    await skill.shutdown();
+    return 0;
+  } catch (error) {
+    console.error(
+      `nix-super-skill shutdown failed: ${error instanceof Error ? error.message : String(error)}\n` +
+        "  The MCP client may report a transport error. Check that the data directory is writable and that no other process holds its database lock, then retry."
+    );
+    return 1;
+  }
 }
 
 function buildUpdaterConfig(config: FullConfig): UpdaterConfig {
@@ -423,16 +453,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
 
   const skill = await createOpenCodeSkill();
   const shutdown = async (): Promise<void> => {
-    try {
-      await skill.shutdown();
-    } catch (error) {
-      console.error(
-        `nix-super-skill MCP shutdown failed: ${error instanceof Error ? error.message : String(error)}\n` +
-          "  The MCP client may report a transport error. Check that the data directory is writable and that no other process holds its database lock, then retry."
-      );
-      process.exit(1);
-    }
-    process.exit(0);
+    process.exit(await shutdownSkill(skill));
   };
   process.once("SIGINT", () => void shutdown());
   process.once("SIGTERM", () => void shutdown());

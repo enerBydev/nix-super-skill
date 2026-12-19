@@ -276,20 +276,23 @@ export class NixExecutor {
 
   // Nixpkgs reports options it removed when a whole subtree is forced. That is
   // an option error, not a failure of the repository under evaluation, so point
-  // at the specific option instead of returning only the raw trace.
-  private removedOptionContext(error: unknown): { option: string; text: string } | undefined {
+  // at the specific option instead of returning only the raw trace. A plain
+  // undefined option is explained too, but never labeled as removed.
+  private removedOptionContext(error: unknown): { option: string; hint: string; text: string } | undefined {
     const text = error instanceof NixError ? `${error.message}\n${error.stderr ?? ""}` : String(error);
-    const match = /The option `([^']+)' (has been removed|does not exist)/.exec(text);
+    const match = /The option [`']([^`']+)[`'] (has been removed|is no longer available|does not exist)/i.exec(text);
     if (!match?.[1]) return undefined;
     // The option path comes from nixpkgs output; bound it before echoing it.
     const option = match[1].slice(0, 200);
+    const removed = !/^does not exist$/i.test(match[2]!);
     return {
       option,
+      hint: removed ? "REMOVED_OPTION" : "UNDEFINED_OPTION",
       text:
         `nixpkgs reports that the option '${option}' ${match[2]}. This is a nixpkgs option error, not a failure ` +
         "of the repository being evaluated: evaluating a whole subtree forces every option in it, including " +
-        `removed ones. Query the option directly with nix.option { pattern = "${option}" } or evaluate a narrower ` +
-        "attribute path instead of the full subtree.",
+        `removed or undefined ones. Query the option directly with nix.option { pattern = "${option}" } or evaluate a ` +
+        "narrower attribute path instead of the full subtree.",
     };
   }
 
@@ -359,7 +362,7 @@ export class NixExecutor {
         if (!removedOption) return result;
         return errorResult(`${result.error}\n${removedOption.text}`, {
           ...result.metadata,
-          hint: "REMOVED_OPTION",
+          hint: removedOption.hint,
           option: removedOption.option,
         });
       }
