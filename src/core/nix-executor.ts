@@ -280,7 +280,12 @@ export class NixExecutor {
   // undefined option is explained too, but never labeled as removed.
   private removedOptionContext(error: unknown): { option: string; hint: string; text: string } | undefined {
     const text = error instanceof NixError ? `${error.message}\n${error.stderr ?? ""}` : String(error);
-    const match = /The option [`']([^`']+)[`'] (has been removed|is no longer available|does not exist)/i.exec(text);
+    // Best-effort over the nixpkgs wordings known today; an unknown wording
+    // falls through to the raw trace.
+    // The capture excludes whitespace so the nixpkgs throw source echoed in a
+    // traceback (`The option ${showOption optionName}' ...`) is not mistaken
+    // for a real option path.
+    const match = /The option [`']([^`'\s]+)[`'] (can no longer be used|has been removed|is no longer available|does not exist)/i.exec(text);
     if (!match?.[1]) return undefined;
     // The option path comes from nixpkgs output; bound it before echoing it.
     const option = match[1].slice(0, 200);

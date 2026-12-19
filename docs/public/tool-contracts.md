@@ -68,10 +68,15 @@ or fails with a clear error; the limits below are what still depends on the host
   uses `nix.maxBuildTime` (default 300000 ms = 5 min). On expiry the error names
   `timeoutMs`, the maximum and the configured default. The MCP client request
   timeout must be at least as long as the server-side timeout.
-- Evaluating a whole subtree can force options that nixpkgs removed. The error
-  then names the option and suggests querying it directly with
-  `nix.option { pattern = "..." }` or evaluating a narrower attribute path. It
-  is a nixpkgs option error, not a failure of the repository being evaluated.
+- Evaluating a whole subtree can force options that nixpkgs removed or never
+  defined. Detection is **best-effort** over the nixpkgs wordings known today
+  (`can no longer be used`, `has been removed`, `is no longer available`, and
+  `does not exist` for undefined options): the error names the option and
+  suggests querying it directly with `nix.option { pattern = "..." }` or
+  evaluating a narrower attribute path, and the metadata carries
+  `hint: "REMOVED_OPTION"` or `hint: "UNDEFINED_OPTION"`. An unknown wording
+  falls back to the raw trace. This is a nixpkgs option error, not a failure of
+  the repository being evaluated.
 
 ## `nix.doctor`
 

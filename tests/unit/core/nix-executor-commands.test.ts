@@ -243,33 +243,61 @@ describe("NixExecutor command contracts", () => {
     }
   });
 
-  it("adds context for removed nixpkgs options instead of a bare trace", async () => {
-    commandOutput = {
-      code: 1,
+  it.each([
+    {
+      wording: "can no longer be used",
+      stderr:
+        "error: The option `systemd.sleep.extraConfig' can no longer be used since it's been removed. Use systemd.sleep.settings.Sleep instead.",
+      option: "systemd.sleep.extraConfig",
+      hint: "REMOVED_OPTION",
+    },
+    {
+      wording: "is no longer available",
+      stderr: "error: The option `services.oldThing' is no longer available",
+      option: "services.oldThing",
+      hint: "REMOVED_OPTION",
+    },
+    {
+      wording: "has been removed",
       stderr: "error: The option `boot.initrd.extraFiles' has been removed. Use boot.initrd.include instead.",
-    };
-    const result = await executor.eval({ expression: "config.boot.initrd" });
+      option: "boot.initrd.extraFiles",
+      hint: "REMOVED_OPTION",
+    },
+    {
+      wording: "does not exist",
+      stderr: "error: The option 'services.doesNotExist' does not exist. Definition values:",
+      option: "services.doesNotExist",
+      hint: "UNDEFINED_OPTION",
+    },
+  ])("labels the $wording wording as $hint", async ({ stderr, option, hint }) => {
+    commandOutput = { code: 1, stderr };
+    const result = await executor.eval({ expression: "config" });
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toContain("boot.initrd.extraFiles");
+      expect(result.error).toContain(option);
       expect(result.error).toContain("nixpkgs option error");
       expect(result.error).toContain("nix.option");
-      expect(result.metadata).toMatchObject({ hint: "REMOVED_OPTION", option: "boot.initrd.extraFiles" });
+      expect(result.metadata).toMatchObject({ hint, option });
+      // Both directions: a removed option is never labeled undefined and vice versa.
+      expect(result.metadata?.["hint"]).not.toBe(hint === "REMOVED_OPTION" ? "UNDEFINED_OPTION" : "REMOVED_OPTION");
     }
   });
 
-  it("explains a plain undefined option without labeling it as removed", async () => {
+  it("ignores the nixpkgs throw source line and reports the real option", async () => {
     commandOutput = {
       code: 1,
-      stderr: "error: The option 'services.doesNotExist' does not exist. Definition values:",
+      stderr: [
+        "… while calling the 'throw' builtin",
+        "  1955|           throw \"The option `${showOption optionName}' can no longer be used since it's been removed. ${replacementInstructions}\";",
+        "error: The option `systemd.sleep.extraConfig' can no longer be used since it's been removed. Use systemd.sleep.settings.Sleep instead.",
+      ].join("\n"),
     };
-    const result = await executor.eval({ expression: "config.services" });
+    const result = await executor.eval({ expression: "config" });
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.metadata).toMatchObject({ hint: "UNDEFINED_OPTION", option: "services.doesNotExist" });
-      expect(result.metadata?.["hint"]).not.toBe("REMOVED_OPTION");
-      expect(result.error).toContain("nixpkgs option error");
-      expect(result.error).toContain("nix.option");
+      expect(result.metadata).toMatchObject({ hint: "REMOVED_OPTION", option: "systemd.sleep.extraConfig" });
+      expect(result.error).toContain("nixpkgs reports that the option 'systemd.sleep.extraConfig'");
+      expect(result.error).not.toContain("nixpkgs reports that the option '${");
     }
   });
 
