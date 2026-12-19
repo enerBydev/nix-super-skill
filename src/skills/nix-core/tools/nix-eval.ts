@@ -17,6 +17,13 @@ export function createNixEvalTool(executor: NixExecutor): Tool {
         args: { type: "object", description: "Arguments to pass (--argstr)", additionalProperties: { type: "string" } },
         strict: { type: "boolean", default: true, description: "Evaluate without --impure (default: true)" },
         json: { type: "boolean", default: true, description: "Output as JSON" },
+        timeoutMs: {
+          type: "integer",
+          minimum: 1000,
+          maximum: 3600000,
+          description:
+            "Timeout in milliseconds for this evaluation (1000-3600000). Defaults to nix.maxBuildTime (300000 = 5 min). The MCP client request timeout must be at least as long. On expiry the error names this parameter.",
+        },
       },
       required: [],
       additionalProperties: false,

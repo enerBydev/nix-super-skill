@@ -23,6 +23,8 @@ export interface NixEvalOptions {
   args?: Record<string, string>;
   strict?: boolean;
   json?: boolean;
+  /** Per-call timeout in ms (1000-3600000); defaults to nix.maxBuildTime. */
+  timeoutMs?: number;
 }
 
 export interface NixBuildOptions {

@@ -221,4 +221,130 @@ describe("NixExecutor command contracts", () => {
     expect(result.success).toBe(false);
     expect(result.error).toContain("timed out");
   });
+
+  it("validates nix.eval timeoutMs before spawning", async () => {
+    for (const timeoutMs of [0, 999, 1.5, 3_600_001]) {
+      const result = await executor.eval({ expression: "1", timeoutMs });
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toContain("timeoutMs");
+    }
+    expect(commandCalls()).toHaveLength(0);
+  });
+
+  it("applies the nix.eval timeoutMs and explains how to raise it", async () => {
+    commandOutput.close = false;
+    const result = await executor.eval({ expression: "1", timeoutMs: 1000 });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain("timed out after 1000ms");
+      expect(result.error).toContain("timeoutMs");
+      expect(result.error).toContain("nix.maxBuildTime");
+      expect(result.metadata).toMatchObject({ code: "TIMEOUT", timeoutMs: 1000 });
+    }
+  });
+
+  it.each([
+    {
+      wording: "can no longer be used",
+      stderr:
+        "error: The option `systemd.sleep.extraConfig' can no longer be used since it's been removed. Use systemd.sleep.settings.Sleep instead.",
+      option: "systemd.sleep.extraConfig",
+      hint: "REMOVED_OPTION",
+    },
+    {
+      wording: "is no longer available",
+      stderr: "error: The option `services.oldThing' is no longer available",
+      option: "services.oldThing",
+      hint: "REMOVED_OPTION",
+    },
+    {
+      wording: "has been removed",
+      stderr: "error: The option `boot.initrd.extraFiles' has been removed. Use boot.initrd.include instead.",
+      option: "boot.initrd.extraFiles",
+      hint: "REMOVED_OPTION",
+    },
+    {
+      wording: "does not exist",
+      stderr: "error: The option 'services.doesNotExist' does not exist. Definition values:",
+      option: "services.doesNotExist",
+      hint: "UNDEFINED_OPTION",
+    },
+  ])("labels the $wording wording as $hint", async ({ stderr, option, hint }) => {
+    commandOutput = { code: 1, stderr };
+    const result = await executor.eval({ expression: "config" });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain(option);
+      expect(result.error).toContain("nixpkgs option error");
+      expect(result.error).toContain("nix.option");
+      expect(result.metadata).toMatchObject({ hint, option });
+      // Both directions: a removed option is never labeled undefined and vice versa.
+      expect(result.metadata?.["hint"]).not.toBe(hint === "REMOVED_OPTION" ? "UNDEFINED_OPTION" : "REMOVED_OPTION");
+    }
+  });
+
+  it("ignores the nixpkgs throw source line and reports the real option", async () => {
+    commandOutput = {
+      code: 1,
+      stderr: [
+        "… while calling the 'throw' builtin",
+        "  1955|           throw \"The option `${showOption optionName}' can no longer be used since it's been removed. ${replacementInstructions}\";",
+        "error: The option `systemd.sleep.extraConfig' can no longer be used since it's been removed. Use systemd.sleep.settings.Sleep instead.",
+      ].join("\n"),
+    };
+    const result = await executor.eval({ expression: "config" });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.metadata).toMatchObject({ hint: "REMOVED_OPTION", option: "systemd.sleep.extraConfig" });
+      expect(result.error).toContain("nixpkgs reports that the option 'systemd.sleep.extraConfig'");
+      expect(result.error).not.toContain("nixpkgs reports that the option '${");
+    }
+  });
+
+  it("runs nix config check without the restricted sandbox setting", async () => {
+    commandOutput.stdout = "Running checks against store uri: daemon\n[PASS] All profiles are gcroots.\n";
+    const result = await executor.doctor();
+    expect(result.success, result.success ? undefined : result.error).toBe(true);
+    const call = spawnMock.mock.calls.find(([command]) => command === "nix")!;
+    const args = call[1] as string[];
+    expect(args).toEqual(expect.arrayContaining(["config", "check"]));
+    expect(args).not.toContain("doctor");
+    const env = (call[2] as { env: Record<string, string> }).env;
+    expect(env.NIX_CONFIG).not.toContain("sandbox");
+  });
+
+  it("falls back to nix doctor when config check is unavailable", async () => {
+    const responses: Array<{ code: number; stdout?: string; stderr?: string }> = [
+      { code: 1, stderr: "error: 'config' is not a recognised command" },
+      { code: 0, stdout: "Running checks against store uri: daemon\n" },
+    ];
+    spawnMock.mockImplementation((command) => {
+      const child = new EventEmitter() as EventEmitter & {
+        stdout: EventEmitter;
+        stderr: EventEmitter;
+        kill: ReturnType<typeof vi.fn>;
+      };
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.kill = vi.fn();
+      queueMicrotask(() => {
+        if (String(command) === "which") {
+          child.emit("exit", 0);
+          return;
+        }
+        const response = responses.shift()!;
+        if (response.stdout) child.stdout.emit("data", response.stdout);
+        if (response.stderr) child.stderr.emit("data", response.stderr);
+        child.emit("close", response.code);
+      });
+      return child as ReturnType<typeof spawn>;
+    });
+
+    const result = await executor.doctor();
+    expect(result.success, result.success ? undefined : result.error).toBe(true);
+    const calls = commandCalls();
+    expect(calls).toHaveLength(2);
+    expect(calls[0]![1]).toEqual(expect.arrayContaining(["config", "check"]));
+    expect(calls[1]![1]).toEqual(expect.arrayContaining(["doctor"]));
+  });
 });

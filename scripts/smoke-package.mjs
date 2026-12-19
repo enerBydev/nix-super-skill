@@ -27,6 +27,14 @@ try {
   if (!packedPaths.some((path) => path.startsWith("dist/knowledge/"))) {
     throw new Error("Missing packed knowledge documents (dist/knowledge/)");
   }
+  // Hosts that exec the bin target directly (npx) need the executable bit to
+  // survive packing; tsc emits 644 and the build restores it.
+  const cliEntry = pack.files.find((file) => file.path === "dist/cli.js");
+  if (process.platform !== "win32" && ((cliEntry?.mode ?? 0) & 0o111) !== 0o111) {
+    throw new Error(
+      `dist/cli.js is not executable in the packed tarball (mode ${(cliEntry?.mode ?? 0).toString(8)})`
+    );
+  }
   // scripts/ holds development-only checks (host matrix, repository policies);
   // every script lives under dist/ when the runtime needs it, so a shipped
   // scripts/ entry means test tooling leaked into the package.

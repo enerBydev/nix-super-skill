@@ -176,6 +176,33 @@ Claude Code must trust the working directory before it health-checks the server.
 npx nix-super-skill mcp
 ```
 
+### MCP startup, timeouts, and npx caches
+
+The server starts quickly once its modules are cached, but a **cold `npx`
+resolution can exceed a 60 s MCP client timeout**: measured on one machine,
+72 s with an empty npm cache versus 3.5 s warm (#189). Prefer a stable install
+over resolving the package at every MCP start:
+
+```bash
+npm install -g nix-super-skill && nix-super-skill install
+```
+
+Or pin the version in the client configuration
+(`npx -y nix-super-skill@0.8.0 mcp`). For development, run the built CLI
+directly - no npm resolution is involved: `node dist/cli.js mcp`.
+
+`~/.npm/_npx` keeps one directory per resolved package set and is never
+garbage-collected, so old versions accumulate; remove stale entries with
+`rm -rf ~/.npm/_npx` (the next `npx` call recreates what it needs).
+`npm cache clean --force` does not remove `_npx`.
+
+**Long evaluations:** `nix.eval` accepts an optional `timeoutMs` (integer,
+1000-3600000; default `nix.maxBuildTime`, 300000 ms = 5 min). When it expires,
+the error names the parameter to raise. The MCP client's request timeout must
+be at least as long as the server-side timeout, so raise both for long NixOS
+evaluations. If the server cannot start, the CLI prints the command, the
+resolved CLI path and mode, and the remedy on stderr.
+
 ### MCP prompts and resources
 
 Every MCP server registers the same prompts and read-only resources at startup:
@@ -346,7 +373,7 @@ name. See the [host support matrix](./docs/public/host-support.md).
 ### Core (`nix.*`)
 | Tool | Access | Purpose |
 |------|--------|---------|
-| `eval` | Read-only | Evaluate a Nix expression or file (exactly one of `expression` or `file`) with timeout and output limits |
+| `eval` | Read-only | Evaluate a Nix expression or file (exactly one of `expression` or `file`) with an optional `timeoutMs` and output limits |
 | `build` | Mutating | Build a derivation and return its store paths |
 | `run` | Mutating | Run a package ephemerally (executes the package's code) |
 | `develop` | Mutating | Run an argv command inside a flake devShell (`nix develop <flake> --command <argv...>`); returns exit code, stdout, stderr, timeout and duration |
@@ -499,7 +526,7 @@ Tool results are structured: `{ success, data?, error?, metadata? }`. Over MCP a
 | `Invalid arguments for <tool>: ... must have required property ...` (`metadata.code: INVALID_ARGUMENTS`) | The call does not match the tool's JSON Schema; nothing executed | Read the listed issues (all are reported at once), fix the arguments, and retry |
 | Pipeline `Missing required parameter: ...; Unknown parameters: ...; Parameter <name> must be ...` | Pipeline parameter validation failed; no step executed | Correct every reported value and retry |
 | `Nix binary not found: <binary>` (`metadata.code: NIX_NOT_FOUND`) | The configured Nix binary is not on `PATH` | Install Nix or set `nix.nixBinary` / `NIX_SUPER_SKILL_NIX_BINARY`; do not fake or assume the result |
-| `Nix command timed out after <ms>ms: <command>` (`metadata.code: TIMEOUT`) | The command exceeded its timeout and was killed; the process may have written partial output | Inspect whether an artifact was partially written before retrying, and raise `maxBuildTime` only if the work legitimately needs longer |
+| `Nix command timed out after <ms>ms: <command>` (`metadata.code: TIMEOUT`) | The command exceeded its timeout and was killed; the process may have written partial output | Inspect whether an artifact was partially written before retrying. For `nix.eval`, raise its `timeoutMs` parameter (max 3600000) or `nix.maxBuildTime`, and raise the MCP client request timeout to match |
 | `Nix command failed: <command>` (`metadata.code: COMMAND_FAILED`, with `exitCode` and truncated `stdout`/`stderr`) | Nix exited non-zero | Read the reported stderr; a timeout is never reported as success |
 | `Step <id> failed: <error>` | A pipeline step failed; earlier steps already ran | Inspect the `steps` array in the metadata for what completed before retrying |
 | MCP server disconnects or the client reports a transport error | The connection dropped; in-flight calls may have unknown outcome | Restart the client/server, re-list tools with `tools/list`, and re-check state before calling again |
