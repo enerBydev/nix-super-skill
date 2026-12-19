@@ -6,18 +6,27 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   InstallOptions,
   defaultInstallOptions,
+  claudeHookCommand,
   isTransientInstallPath,
   markersFor,
   mergeClaudeConfig,
+  mergeClaudeSettings,
   mergeCodexToml,
   mergeGeminiConfig,
   mergeManagedBlock,
+  mergeManagedCommand,
   mergeOpenCodeConfig,
   parseInstallArgs,
   parseJsonc,
   runInstall,
   toolFirstDirective,
+  shellQuote,
 } from "../../../src/install/installer.js";
+import {
+  CLAUDE_COMMAND_MARKER,
+  CLAUDE_SLASH_COMMANDS,
+  claudeCommandFileName,
+} from "../../../src/integrations/claudecode/slash-commands.js";
 
 let tempDir: string;
 let sourceDir: string;
@@ -93,16 +102,20 @@ describe("parseInstallArgs", () => {
       dryRun: false,
       force: false,
       noPlugin: false,
+      claudeHook: false,
     });
   });
 
   it("parses every supported flag", () => {
-    expect(parseInstallArgs(["--host", "codex", "--project", "--dry-run", "--force", "--no-plugin"])).toEqual({
-      host: "codex",
+    expect(
+      parseInstallArgs(["--host", "claude", "--project", "--dry-run", "--force", "--no-plugin", "--claude-hook"])
+    ).toEqual({
+      host: "claude",
       scope: "project",
       dryRun: true,
       force: true,
       noPlugin: true,
+      claudeHook: true,
     });
   });
 
@@ -115,6 +128,12 @@ describe("parseInstallArgs", () => {
   it("rejects unknown hosts and options", () => {
     expect(() => parseInstallArgs(["--host", "vim"])).toThrow("--host requires one of");
     expect(() => parseInstallArgs(["--wat"])).toThrow("Unknown install option: --wat");
+  });
+
+  it("accepts --claude-hook only for the Claude host", () => {
+    expect(() => parseInstallArgs(["--claude-hook"])).toThrow("--claude-hook requires --host claude");
+    expect(() => parseInstallArgs(["--host", "codex", "--claude-hook"])).toThrow("--claude-hook requires --host claude");
+    expect(parseInstallArgs(["--host", "claude", "--claude-hook"]).claudeHook).toBe(true);
   });
 });
 
@@ -374,10 +393,12 @@ describe("Claude and Codex installs", () => {
   });
   it("honors CLAUDE_CONFIG_DIR for global installs", async () => {
     const claudeDir = join(tempDir, "claude-config");
-    await install({ host: "claude", claudeConfigDir: claudeDir });
+    await install({ host: "claude", claudeConfigDir: claudeDir, claudeHook: true });
     expect(existsSync(join(claudeDir, ".claude.json"))).toBe(true);
     expect(existsSync(join(claudeDir, "CLAUDE.md"))).toBe(true);
     expect(existsSync(join(claudeDir, "skills", "nix-super-skill", "SKILL.md"))).toBe(true);
+    expect(existsSync(join(claudeDir, "commands", "nix-eval.md"))).toBe(true);
+    expect(existsSync(join(claudeDir, "settings.json"))).toBe(true);
     expect(existsSync(join(home, ".claude"))).toBe(false);
     expect(existsSync(join(home, ".claude.json"))).toBe(false);
   });
@@ -763,7 +784,10 @@ describe("instruction blocks", () => {
     await install({ host: "claude" });
     const global = await readFile(join(home, ".claude", "CLAUDE.md"), "utf8");
     expect(global).toContain("<!-- nix-super-skill:begin:claude -->");
-    expect(global).toContain("mcp__nix-super-skill__nix_*");
+    expect(global).toContain("mcp__nix-super-skill__<tool>");
+    expect(global).toContain("mcp__nix-super-skill__nix.eval");
+    expect(global).toContain("mcp__nix-super-skill__nix_eval");
+    expect(global).toContain("/mcp");
 
     await install({ host: "claude", scope: "project" });
     const projectFile = await readFile(join(project, "CLAUDE.md"), "utf8");
@@ -784,6 +808,230 @@ describe("instruction blocks", () => {
     await install({ host: "codex", scope: "project" });
     await install({ host: "opencode", scope: "project" });
     expect(await readFile(join(project, "AGENTS.md"), "utf8")).toBe(agents);
+  });
+});
+
+describe("Claude Code command files and hook", () => {
+  it("installs a real command file for every catalog entry", async () => {
+    const claudeDir = join(tempDir, "claude-config");
+    const report = await install({ host: "claude", claudeConfigDir: claudeDir });
+    for (const command of CLAUDE_SLASH_COMMANDS) {
+      const file = join(claudeDir, "commands", claudeCommandFileName(command.name));
+      expect(existsSync(file)).toBe(true);
+      const content = await readFile(file, "utf8");
+      expect(content.startsWith("---\n")).toBe(true);
+      expect(content).toContain(CLAUDE_COMMAND_MARKER);
+      expect(content).toContain(command.handler);
+      expect(report.changes.find((change) => change.path === file)?.action).toBe("created");
+    }
+    // CLAUDE_CONFIG_DIR is honored: nothing lands in the default location.
+    expect(existsSync(join(home, ".claude"))).toBe(false);
+  });
+
+  it("is idempotent and leaves unrelated user command files alone", async () => {
+    const root = join(home, ".claude");
+    const dir = join(root, "commands");
+    await mkdir(dir, { recursive: true });
+    const mine = "---\ndescription: mine\n---\n\nDo my thing.\n";
+    await writeFile(join(dir, "my-command.md"), mine);
+
+    await install({ host: "claude" });
+    const first = await snapshotTree(root);
+    const second = await install({ host: "claude" });
+
+    expect(await snapshotTree(root)).toEqual(first);
+    expect(
+      second.changes.filter((change) => change.path.startsWith(dir)).every((change) => change.action === "unchanged")
+    ).toBe(true);
+    expect(await readFile(join(dir, "my-command.md"), "utf8")).toBe(mine);
+  });
+
+  it("skips a same-named file the user owns and refreshes a managed one with a backup", async () => {
+    const target = join(home, ".claude", "commands", "nix-eval.md");
+    await mkdir(join(home, ".claude", "commands"), { recursive: true });
+    await writeFile(target, "my own nix-eval command\n");
+
+    const first = await install({ host: "claude" });
+    expect(first.changes.find((change) => change.path === target)?.action).toBe("skipped");
+    expect(await readFile(target, "utf8")).toBe("my own nix-eval command\n");
+
+    const stale = CLAUDE_COMMAND_MARKER + "\n# stale\n";
+    await writeFile(target, stale);
+    const second = await install({ host: "claude" });
+    expect(second.changes.find((change) => change.path === target)?.action).toBe("updated");
+    expect(await readFile(target + ".bak", "utf8")).toBe(stale);
+    expect(await readFile(target, "utf8")).toContain("nix.eval");
+  });
+
+  it("installs project-scope commands under <cwd>/.claude/commands", async () => {
+    await install({ host: "claude", scope: "project" });
+    expect(existsSync(join(project, ".claude", "commands", "nix-eval.md"))).toBe(true);
+    expect(existsSync(join(project, "commands"))).toBe(false);
+    expect(existsSync(join(home, ".claude", "commands"))).toBe(false);
+  });
+
+  it("writes nothing on a dry run", async () => {
+    const report = await install({ host: "claude", claudeHook: true, dryRun: true });
+    expect(
+      report.changes.some(
+        (change) => change.path.endsWith(join("commands", "nix-eval.md")) && change.action === "created"
+      )
+    ).toBe(true);
+    expect(report.changes.some((change) => change.path.endsWith("settings.json") && change.action === "created")).toBe(
+      true
+    );
+    expect(await snapshotTree(home)).toEqual([]);
+  });
+
+  it("registers the opt-in hook without dropping existing settings or hooks", async () => {
+    const settingsPath = join(home, ".claude", "settings.json");
+    await mkdir(join(home, ".claude"), { recursive: true });
+    const original =
+      JSON.stringify(
+        {
+          permissions: { allow: ["Read"] },
+          hooks: {
+            UserPromptSubmit: [{ hooks: [{ type: "command", command: "echo existing" }] }],
+            Stop: [{ hooks: [{ type: "command", command: "echo stop" }] }],
+          },
+        },
+        null,
+        2
+      ) + "\n";
+    await writeFile(settingsPath, original);
+
+    const withoutHook = await install({ host: "claude" });
+    expect(withoutHook.changes.find((change) => change.path === settingsPath)).toBeUndefined();
+    expect(await readFile(settingsPath, "utf8")).toBe(original);
+
+    const report = await install({ host: "claude", claudeHook: true });
+    expect(report.changes.find((change) => change.path === settingsPath)?.action).toBe("updated");
+    expect(await readFile(settingsPath + ".bak", "utf8")).toBe(original);
+
+    const settings = await readJson(settingsPath);
+    expect(settings["permissions"]).toEqual({ allow: ["Read"] });
+    const hooks = settings["hooks"] as any;
+    expect(hooks.Stop).toEqual([{ hooks: [{ type: "command", command: "echo stop" }] }]);
+    expect(hooks.UserPromptSubmit).toHaveLength(2);
+    expect(hooks.UserPromptSubmit[0]).toEqual({ hooks: [{ type: "command", command: "echo existing" }] });
+    expect(hooks.UserPromptSubmit[1].hooks[0]).toMatchObject({ type: "command", timeout: 10 });
+    expect(hooks.UserPromptSubmit[1].hooks[0].command).toContain("claude-hook");
+    expect(hooks.UserPromptSubmit[1].hooks[0].command).toContain(join(tempDir, "package", "dist", "cli.js"));
+
+    const afterFirst = await readFile(settingsPath, "utf8");
+    const second = await install({ host: "claude", claudeHook: true });
+    expect(second.changes.find((change) => change.path === settingsPath)?.action).toBe("unchanged");
+    expect(await readFile(settingsPath, "utf8")).toBe(afterFirst);
+  });
+
+  it("replaces its own hook entry when the CLI path changes", async () => {
+    await install({ host: "claude", claudeHook: true });
+    const settingsPath = join(home, ".claude", "settings.json");
+    const otherCli = join(tempDir, "other", "dist", "cli.js");
+    const report = await install({ host: "claude", claudeHook: true, cliPath: otherCli });
+    expect(report.changes.find((change) => change.path === settingsPath)?.action).toBe("updated");
+    const commands = ((await readJson(settingsPath))["hooks"] as any).UserPromptSubmit.flatMap((group: any) =>
+      (group.hooks ?? [])
+        .map((handler: any) => String(handler.command))
+        .filter((command: string) => command.includes("claude-hook"))
+    );
+    expect(commands).toHaveLength(1);
+    expect(commands[0]).toContain(otherCli);
+  });
+
+  it("rejects malformed settings.json during pre-flight and writes nothing", async () => {
+    const settingsPath = join(home, ".claude", "settings.json");
+    await mkdir(join(home, ".claude"), { recursive: true });
+    const broken = '{ "hooks": ';
+    await writeFile(settingsPath, broken);
+    await expect(install({ host: "claude", claudeHook: true })).rejects.toThrow(/Cannot update .*settings\.json safely/);
+    expect(await readFile(settingsPath, "utf8")).toBe(broken);
+    expect(existsSync(join(home, ".claude", "commands"))).toBe(false);
+    expect(existsSync(join(home, ".claude", ".claude.json"))).toBe(false);
+  });
+});
+
+describe("Claude strict JSON configuration", () => {
+  it("rejects a leading comment in .mcp.json and leaves it untouched", async () => {
+    const configPath = join(project, ".mcp.json");
+    const commented = '// keep me\n{\n  "mcpServers": {}\n}\n';
+    await writeFile(configPath, commented);
+    await expect(install({ host: "claude", scope: "project" })).rejects.toThrow(
+      /Cannot update .*\.mcp\.json safely: comments are not allowed/
+    );
+    expect(await readFile(configPath, "utf8")).toBe(commented);
+    // Pre-flight: no command files or instruction block were written.
+    expect(existsSync(join(project, ".claude", "commands"))).toBe(false);
+    expect(existsSync(join(project, "CLAUDE.md"))).toBe(false);
+  });
+
+  it("rejects a comment in the middle of a global ~/.claude.json", async () => {
+    const configPath = join(home, ".claude", ".claude.json");
+    await mkdir(join(home, ".claude"), { recursive: true });
+    const commented = '{\n  // between key and value\n  "mcpServers": {}\n}\n';
+    await writeFile(configPath, commented);
+    await expect(install({ host: "claude" })).rejects.toThrow(/comments are not allowed/);
+    expect(await readFile(configPath, "utf8")).toBe(commented);
+  });
+
+  it("rejects a comments-only config", async () => {
+    const configPath = join(project, ".mcp.json");
+    const commentsOnly = "// only a comment\n";
+    await writeFile(configPath, commentsOnly);
+    await expect(install({ host: "claude", scope: "project" })).rejects.toThrow(/Cannot update .*\.mcp\.json safely/);
+    expect(await readFile(configPath, "utf8")).toBe(commentsOnly);
+  });
+
+  it("rejects a commented settings.json untouched, with no backup", async () => {
+    const settingsPath = join(home, ".claude", "settings.json");
+    await mkdir(join(home, ".claude"), { recursive: true });
+    const commented = '{\n  // keep this\n  "theme": "dark"\n}\n';
+    await writeFile(settingsPath, commented);
+    await expect(install({ host: "claude", claudeHook: true })).rejects.toThrow(
+      /Cannot update .*settings\.json safely: comments are not allowed/
+    );
+    expect(await readFile(settingsPath, "utf8")).toBe(commented);
+    expect(existsSync(settingsPath + ".bak")).toBe(false);
+    // Pre-flight: the hook was not registered and no command file was written.
+    expect(existsSync(join(home, ".claude", "commands"))).toBe(false);
+  });
+
+  it("rejects a settings.json with a trailing comma", async () => {
+    const settingsPath = join(home, ".claude", "settings.json");
+    await mkdir(join(home, ".claude"), { recursive: true });
+    const trailing = '{\n  "theme": "dark",\n}\n';
+    await writeFile(settingsPath, trailing);
+    await expect(install({ host: "claude", claudeHook: true })).rejects.toThrow(
+      /trailing commas are not allowed in Claude Code JSON configuration/
+    );
+    expect(await readFile(settingsPath, "utf8")).toBe(trailing);
+    expect(existsSync(settingsPath + ".bak")).toBe(false);
+  });
+
+  it("reports an actionable error for a trailing comma in .mcp.json", async () => {
+    const configPath = join(project, ".mcp.json");
+    const trailing = '{\n  "mcpServers": {},\n}\n';
+    await writeFile(configPath, trailing);
+    await expect(install({ host: "claude", scope: "project" })).rejects.toThrow(
+      /trailing commas are not allowed in Claude Code JSON configuration/
+    );
+    expect(await readFile(configPath, "utf8")).toBe(trailing);
+  });
+
+  it("accepts strict JSON, preserves other servers, and is byte-identical on reinstall", async () => {
+    const configPath = join(project, ".mcp.json");
+    await writeFile(
+      configPath,
+      JSON.stringify({ theme: "dark", mcpServers: { keep: { command: "x" } } }, null, 2) + "\n"
+    );
+    await install({ host: "claude", scope: "project" });
+    const first = await readFile(configPath, "utf8");
+    const parsed = JSON.parse(first);
+    expect(parsed.theme).toBe("dark");
+    expect(parsed.mcpServers.keep).toEqual({ command: "x" });
+    expect(parsed.mcpServers["nix-super-skill"].type).toBe("stdio");
+    await install({ host: "claude", scope: "project" });
+    expect(await readFile(configPath, "utf8")).toBe(first);
   });
 });
 
@@ -817,6 +1065,41 @@ describe("config merge helpers", () => {
       keep: { command: "x" },
       "nix-super-skill": { command: "node" },
     });
+  });
+
+  it("rejects commented and trailing-comma Claude input but keeps OpenCode JSONC", () => {
+    expect(() => mergeClaudeSettings('{\n  // c\n  "a": 1\n}\n', "node cli.js claude-hook")).toThrow(
+      /comments are not allowed/
+    );
+    expect(() => mergeClaudeSettings('{\n  "a": 1,\n}\n', "node cli.js claude-hook")).toThrow(
+      /trailing commas are not allowed/
+    );
+    expect(() => mergeClaudeConfig('{"a": 1,}', "x", {})).toThrow(/trailing commas are not allowed/);
+    const opencode = mergeOpenCodeConfig('{\n  "a": 1,\n}\n', "x", { type: "local" }, { jsonc: true });
+    expect(parseJsonc(opencode.content, { allowTrailingCommas: true })).toEqual({
+      a: 1,
+      mcp: { servers: { x: { type: "local" } } },
+    });
+  });
+
+  it("keeps a user hook that merely mentions claude-hook", () => {
+    const userHandler = { type: "command", command: "echo claude-hook" };
+    const original =
+      JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [userHandler] }] } }, null, 2) + "\n";
+    const { content } = mergeClaudeSettings(original, "/usr/bin/node /pkg/dist/cli.js claude-hook");
+    const handlers = JSON.parse(content).hooks.UserPromptSubmit.flatMap((group: any) => group.hooks);
+    expect(handlers).toContainEqual(userHandler);
+    expect(handlers.filter((handler: any) => String(handler.command).endsWith("cli.js claude-hook"))).toHaveLength(1);
+  });
+
+  it("rejects comments in Claude configs but keeps JSONC support for OpenCode", () => {
+    expect(() => mergeClaudeConfig('// c\n{}\n', "x", { command: "node" })).toThrow(/comments are not allowed/);
+    expect(() => mergeClaudeConfig('{\n  // mid\n  "mcpServers": {}\n}\n', "x", { command: "node" })).toThrow(
+      /comments are not allowed/
+    );
+    const opencode = mergeOpenCodeConfig('// c\n{}\n', "x", { type: "local" }, { jsonc: true });
+    expect(opencode.content).toContain("// c");
+    expect(parseJsonc(opencode.content)).toEqual({ mcp: { servers: { x: { type: "local" } } } });
   });
 
   it("merges Codex TOML tables and preserves other tables", () => {
@@ -904,6 +1187,68 @@ describe("config merge helpers", () => {
     expect(merged.content).toBe("# Notes\n\n" + block + "\n");
     expect(mergeManagedBlock(merged.content, block).changed).toBe(false);
   });
+
+  it("merges Claude settings hooks idempotently", () => {
+    const first = mergeClaudeSettings("{}\n", "node cli.js claude-hook");
+    expect(first.changed).toBe(true);
+    const parsed = JSON.parse(first.content);
+    expect(parsed.hooks.UserPromptSubmit[0].hooks[0]).toEqual({
+      type: "command",
+      command: "node cli.js claude-hook",
+      timeout: 10,
+    });
+    const second = mergeClaudeSettings(first.content, "node cli.js claude-hook");
+    expect(second.changed).toBe(false);
+    expect(second.content).toBe(first.content);
+  });
+
+  it("keeps unrelated UserPromptSubmit hooks and replaces only its own", () => {
+    const original =
+      JSON.stringify(
+        {
+          hooks: {
+            UserPromptSubmit: [
+              {
+                matcher: "x",
+                hooks: [
+                  { type: "command", command: "other" },
+                  { type: "command", command: "node cli.js claude-hook" },
+                ],
+              },
+            ],
+          },
+        },
+        null,
+        2
+      ) + "\n";
+    const { content, changed } = mergeClaudeSettings(original, "node new.js claude-hook --always");
+    expect(changed).toBe(true);
+    const groups = JSON.parse(content).hooks.UserPromptSubmit;
+    expect(groups[0]).toEqual({ matcher: "x", hooks: [{ type: "command", command: "other" }] });
+    expect(groups[1].hooks[0].command).toBe("node new.js claude-hook --always");
+  });
+
+  it("rejects malformed Claude settings and hook shapes", () => {
+    expect(() => mergeClaudeSettings("{", "x")).toThrow();
+    expect(() => mergeClaudeSettings('{"hooks": []}', "x")).toThrow("hooks must be a JSON object");
+    expect(() => mergeClaudeSettings('{"hooks": {"UserPromptSubmit": {}}}', "x")).toThrow("must be a JSON array");
+  });
+
+  it("quotes hook command paths for the shell", () => {
+    expect(shellQuote("/usr/bin/node")).toBe("/usr/bin/node");
+    expect(shellQuote("/home/a b/node")).toBe("'/home/a b/node'");
+    expect(shellQuote("/it's/node")).toBe("'/it'\\''s/node'");
+    expect(claudeHookCommand("/usr/bin/node", "/tmp/x y/cli.js")).toBe("/usr/bin/node '/tmp/x y/cli.js' claude-hook");
+  });
+
+  it("only manages command files it wrote", () => {
+    expect(mergeManagedCommand(undefined, "A")).toEqual({ content: "A", changed: true });
+    expect(mergeManagedCommand("A", "A").changed).toBe(false);
+    const userFile = mergeManagedCommand("mine", "A");
+    expect(userFile).toMatchObject({ content: "mine", changed: false });
+    expect(userFile.skipped).toContain("left untouched");
+    expect(mergeManagedCommand(CLAUDE_COMMAND_MARKER + "\nold", "A")).toEqual({ content: "A", changed: true });
+  });
 });
 
 describe("JSONC separator insertion", () => {
@@ -950,6 +1295,11 @@ describe("JSONC separator insertion", () => {
 
   for (const { name, strict, text } of claudeCases) {
     it("Claude .mcp.json: " + name, () => {
+      if (!strict) {
+        // Claude Code configs are strict JSON; commented input is rejected untouched.
+        expect(() => mergeClaudeConfig(text, "nix-super-skill", entry)).toThrow(/comments are not allowed/);
+        return;
+      }
       const first = mergeClaudeConfig(text, "nix-super-skill", entry);
       expect(first.changed).toBe(true);
       const parsed = parseJsonc<any>(first.content);

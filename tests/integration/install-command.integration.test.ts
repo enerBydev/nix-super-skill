@@ -99,6 +99,29 @@ describe("install CLI smoke test", () => {
     expect(existsSync(join(home, ".config", "opencode", "AGENTS.md"))).toBe(true);
   });
 
+  it("installs Claude Code command files and the opt-in hook into an isolated CLAUDE_CONFIG_DIR", async () => {
+    const claudeDir = join(home, ".claude");
+    await mkdir(claudeDir, { recursive: true });
+    await writeFile(join(claudeDir, "settings.json"), JSON.stringify({ theme: "dark" }, null, 2) + "\n");
+
+    const output = runCli(["install", "--host", "claude", "--claude-hook"]);
+    expect(output).toContain("commands");
+    const commandsDir = join(claudeDir, "commands");
+    expect(existsSync(join(commandsDir, "nix-eval.md"))).toBe(true);
+    expect(existsSync(join(commandsDir, "nix-flake-init.md"))).toBe(true);
+    expect(existsSync(join(commandsDir, "nix:eval.md"))).toBe(false);
+    const evalCommand = await readFile(join(commandsDir, "nix-eval.md"), "utf8");
+    expect(evalCommand).toContain("allowed-tools: mcp__nix-super-skill__nix*");
+    expect(evalCommand).toContain("nix.eval");
+    expect(evalCommand).toContain("mcp__nix-super-skill__nix_eval");
+
+    const settings = JSON.parse(await readFile(join(claudeDir, "settings.json"), "utf8"));
+    expect(settings.theme).toBe("dark");
+    expect(settings.hooks.UserPromptSubmit).toHaveLength(1);
+    expect(settings.hooks.UserPromptSubmit[0].hooks[0].command).toContain("claude-hook");
+    // Idempotency of the same install is covered by the installer unit tests.
+  });
+
   it("installs a project-scope Codex config", async () => {
     runCli(["install", "--host", "codex", "--project"]);
     const toml = await readFile(join(project, ".codex", "config.toml"), "utf8");

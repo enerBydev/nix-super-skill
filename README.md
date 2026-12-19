@@ -66,15 +66,16 @@ npx -y nix-super-skill install --dry-run
 | `--dry-run` | Print the planned changes, write nothing | off |
 | `--force` | Overwrite skill files that differ from the packaged ones | off |
 | `--no-plugin` | Skip the OpenCode activation plugin; MCP is still registered | off |
+| `--claude-hook` | Also register the Claude Code `UserPromptSubmit` hook (requires `--host claude`) | off |
 
 What each host gets:
 
-| Host | Skill files | MCP registration | Activation plugin | Instruction block |
-|------|-------------|------------------|-------------------|-------------------|
-| OpenCode | `~/.config/opencode/skills/nix-super-skill/` (global) or `.opencode/skills/nix-super-skill/` (project) | `mcp.servers.nix-super-skill` in `opencode.json`/`opencode.jsonc` | `~/.config/opencode/plugins/nix-super-skill/` (global) or `.opencode/plugins/nix-super-skill/` (project); skip with `--no-plugin` | managed block in `~/.config/opencode/AGENTS.md` or `./AGENTS.md` |
-| Claude Code | `~/.claude/skills/nix-super-skill/` or `.claude/skills/nix-super-skill/` | `mcpServers.nix-super-skill` in `~/.claude.json` (global) or `.mcp.json` (project) | - | managed block in `~/.claude/CLAUDE.md` or `./CLAUDE.md` |
-| Codex | `~/.codex/skills/nix-super-skill/` or `.codex/skills/nix-super-skill/` | `[mcp_servers.nix-super-skill]` in `config.toml` | - | managed block in `~/.codex/AGENTS.md` or `./AGENTS.md` |
-| Gemini | `~/.gemini/skills/nix-super-skill/` or `.gemini/skills/nix-super-skill/` | `mcpServers.nix-super-skill` in `~/.gemini/settings.json` (global) or `.gemini/settings.json` (project) | - (activation is model-decided via `activate_skill`, not a plugin hook) | managed block in `~/.gemini/GEMINI.md` or `./GEMINI.md` |
+| Host | Skill files | MCP registration | Activation plugin | Extras | Instruction block |
+|------|-------------|------------------|-------------------|--------|-------------------|
+| OpenCode | `~/.config/opencode/skills/nix-super-skill/` (global) or `.opencode/skills/nix-super-skill/` (project) | `mcp.servers.nix-super-skill` in `opencode.json`/`opencode.jsonc` | `~/.config/opencode/plugins/nix-super-skill/` (global) or `.opencode/plugins/nix-super-skill/` (project); skip with `--no-plugin` | - | managed block in `~/.config/opencode/AGENTS.md` or `./AGENTS.md` |
+| Claude Code | `~/.claude/skills/nix-super-skill/` or `.claude/skills/nix-super-skill/` | `mcpServers.nix-super-skill` in `~/.claude.json` (global) or `.mcp.json` (project) | - | command files `commands/nix-*.md`; opt-in `UserPromptSubmit` hook in `settings.json` with `--claude-hook` | managed block in `~/.claude/CLAUDE.md` or `./CLAUDE.md` |
+| Codex | `~/.codex/skills/nix-super-skill/` or `.codex/skills/nix-super-skill/` | `[mcp_servers.nix-super-skill]` in `config.toml` | - | - | managed block in `~/.codex/AGENTS.md` or `./AGENTS.md` |
+| Gemini | `~/.gemini/skills/nix-super-skill/` or `.gemini/skills/nix-super-skill/` | `mcpServers.nix-super-skill` in `~/.gemini/settings.json` (global) or `.gemini/settings.json` (project) | - (activation is model-decided via `activate_skill`, not a plugin hook) | - | managed block in `~/.gemini/GEMINI.md` or `./GEMINI.md` |
 
 The OpenCode plugin is copied from the same package as the CLI (version-locked,
 no npm resolution at host startup) into the `plugins/` directory that OpenCode
@@ -83,6 +84,21 @@ managed instruction block (host-specific `<!-- nix-super-skill:begin:<host> -->`
 markers; Codex keeps the original un-suffixed markers) tells the agent to
 prefer the Nix tools over the `nix` CLI. Both are idempotent, and a
 pre-existing `AGENTS.md`/`CLAUDE.md` keeps its unrelated content.
+
+For Claude Code the installer also writes real command files
+(`<config>/commands/nix-*.md`, e.g. `/nix-eval`, `/nix-flake-init`) generated
+from the slash-command catalog, and with `--claude-hook` a
+`UserPromptSubmit` hook in `settings.json` that injects the Nix protocol only
+for Nix-related prompts. Command files are marked as managed: an unrelated
+file with the same name is never overwritten. The hook is off by default.
+Precedence for `claude-hook`: an explicit `--always` flag wins, then
+`NIX_SUPER_SKILL_CLAUDE_HOOK` (`never` = off, `always` = on), then Nix intent
+detection. Claude Code
+reports the MCP server as `Pending approval` until the directory is trusted,
+so the tools are not usable before that. The exact callable tool spelling
+(`mcp__nix-super-skill__nix.eval` vs `mcp__nix-super-skill__nix_eval`) is
+unverified, so `allowed-tools` uses the `mcp__nix-super-skill__nix*` glob and
+the installed text tells the agent to use the name shown by `/mcp`.
 
 Global directories honor the host environment: `XDG_CONFIG_HOME` for OpenCode
 (default `~/.config`), `CLAUDE_CONFIG_DIR` for Claude Code (default
@@ -134,7 +150,7 @@ args = ["-y", "nix-super-skill", "mcp"]
 
 Verify discovery with `codex mcp list`.
 
-Claude Code must trust the working directory before it health-checks the server. Slash commands such as `/nix:flake init` are available only when the host-specific integration files are installed.
+Claude Code must trust the working directory before it health-checks the server. `install --host claude` writes the command files (`/nix-eval`, `/nix-flake-init`, ...) and `--claude-hook` adds the optional prompt hook; loading them in the host was not exercised because it needs a trusted directory and a model turn.
 
 ### Standalone MCP Server
 
@@ -171,7 +187,7 @@ Layers: **discovery** (host finds the configuration), **instructions** (skill or
 |------|-----------|--------------|-----|-------|------------------------|
 | Generic MCP client | N/A | N/A | Validated | Validated | N/A |
 | OpenCode | Validated | Validated (skill expanded on plugin attach) | Validated (agent session) | Validated (agent session) | Validated (plugin load + prompt hook) |
-| Claude Code | Validated (registration) | Not tested | Blocked (directory trust) | Not tested | Not tested |
+| Claude Code | Validated (registration) | Not tested | Blocked (directory trust) | Not tested | Not tested (command files and hook adapter generated) |
 | Codex | Validated | Not tested | Validated | Validated | N/A |
 | Gemini | Generated, not tested | Generated, not tested | Generated, not tested | Generated, not tested | Generated, not tested (no hook shipped) |
 

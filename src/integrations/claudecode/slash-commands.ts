@@ -1,5 +1,7 @@
 // Claude Code Slash Commands
 
+import { toolSafety } from "../../core/tool-safety.js";
+
 export interface SlashCommand {
   name: string;
   description: string;
@@ -153,4 +155,78 @@ export function getSlashCommand(name: string): SlashCommand | undefined {
 
 export function listSlashCommands(): SlashCommand[] {
   return CLAUDE_SLASH_COMMANDS;
+}
+
+// --- Installed command files -------------------------------------------------
+// Claude Code reads <config>/commands/<name>.md and exposes it as /<name>.
+// Files are generated from the catalog above so the catalog stays the single
+// source of truth; the marker identifies the files this tool owns.
+
+export const CLAUDE_MCP_SERVER = "nix-super-skill";
+export const CLAUDE_COMMAND_MARKER = "<!-- nix-super-skill:managed-command -->";
+// Claude Code may keep the dot in nix.eval or normalize it to nix_eval; the
+// glob matches both, while still naming only this server's nix tools.
+export const CLAUDE_ALLOWED_TOOLS_GLOB = "mcp__nix-super-skill__nix*";
+
+/** Claude Code exposes MCP tools as mcp__<server>__<tool>. */
+export function claudeMcpToolName(handler: string): string {
+  return "mcp__" + CLAUDE_MCP_SERVER + "__" + handler;
+}
+
+/** Command names come from the file name, and ':' is not allowed there. */
+export function claudeCommandFileName(name: string): string {
+  return name.replace(/[^A-Za-z0-9_-]+/g, "-") + ".md";
+}
+
+// A double-quoted YAML scalar is valid YAML and survives ':' and '[' in values.
+function yamlScalar(value: string): string {
+  return JSON.stringify(value);
+}
+
+/**
+ * Render one command file: frontmatter with the catalog description and the
+ * parameters as an argument hint, then a body that sends Claude to the exact
+ * MCP tool before the nix CLI. Read-only tools are pre-approved; mutating and
+ * high-risk ones keep the normal permission prompt.
+ */
+export function renderClaudeCommand(command: SlashCommand): string {
+  // The callable name if Claude Code normalizes the dot to an underscore.
+  const flatTool = claudeMcpToolName(command.handler.replaceAll(".", "_"));
+  const safety = toolSafety(command.handler);
+  const params = Object.entries(command.params ?? {});
+  const required = params.filter(([, schema]) => schema.required).map(([name]) => name);
+  const hint = params.map(([name]) => "[" + name + "]").join(" ");
+
+  const lines: string[] = ["---", "description: " + yamlScalar(command.description)];
+  if (hint) lines.push("argument-hint: " + yamlScalar(hint));
+  if (safety.level === "read-only") lines.push("allowed-tools: " + CLAUDE_ALLOWED_TOOLS_GLOB);
+  lines.push(
+    "---",
+    "",
+    CLAUDE_COMMAND_MARKER,
+    "# /" + claudeCommandFileName(command.name).replace(/\.md$/, ""),
+    "",
+    command.description + ".",
+    "",
+    "Nix protocol: call the `" +
+      command.handler +
+      "` tool from the nix-super-skill MCP server before running the nix CLI. The host exposes it as `mcp__nix-super-skill__<tool>`; the dot may be normalized to an underscore (`" +
+      flatTool +
+      "`), so use the exact callable name shown by `/mcp`. If the server is unavailable (Claude Code shows it as \"Pending approval\" until this directory is trusted), say so and use the nix CLI only when it covers the operation.",
+    "",
+    "Arguments: $ARGUMENTS"
+  );
+  if (params.length > 0) {
+    lines.push("", "Tool parameters (pass only what the user provides):");
+    for (const [name, schema] of params) {
+      lines.push("- `" + name + "` (" + schema.type + (schema.required ? ", required" : "") + "): " + (schema.description ?? ""));
+    }
+  }
+  if (required.length > 0) {
+    lines.push("", "If a required argument is missing, ask for it before calling the tool. Required: " + required.join(", ") + ".");
+  }
+  if (safety.level !== "read-only") {
+    lines.push("", "This tool is " + safety.level + ": read USAGE.md first and never run it speculatively.");
+  }
+  return lines.join("\n") + "\n";
 }

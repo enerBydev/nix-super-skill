@@ -5,6 +5,12 @@ import { existsSync } from "node:fs";
 import { chmod, copyFile, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import {
+  CLAUDE_COMMAND_MARKER,
+  CLAUDE_SLASH_COMMANDS,
+  claudeCommandFileName,
+  renderClaudeCommand,
+} from "../integrations/claudecode/slash-commands.js";
 
 export const SKILL_ID = "nix-super-skill";
 
@@ -34,6 +40,8 @@ export interface InstallOptions {
   xdgConfigHome?: string;
   /** Claude Code config directory; defaults to <home>/.claude. */
   claudeConfigDir?: string;
+  /** Register the Claude Code UserPromptSubmit hook; off by default. */
+  claudeHook?: boolean;
   /**
    * Gemini CLI config directory itself (the .gemini directory, not its
    * parent); defaults to $GEMINI_CLI_HOME/.gemini or <home>/.gemini.
@@ -79,10 +87,18 @@ export interface ParsedInstallArgs {
   dryRun: boolean;
   force: boolean;
   noPlugin: boolean;
+  claudeHook: boolean;
 }
 
 export function parseInstallArgs(args: string[]): ParsedInstallArgs {
-  const parsed: ParsedInstallArgs = { host: "opencode", scope: "global", dryRun: false, force: false, noPlugin: false };
+  const parsed: ParsedInstallArgs = {
+    host: "opencode",
+    scope: "global",
+    dryRun: false,
+    force: false,
+    noPlugin: false,
+    claudeHook: false,
+  };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!;
     if (arg === "--host") {
@@ -102,9 +118,14 @@ export function parseInstallArgs(args: string[]): ParsedInstallArgs {
       parsed.force = true;
     } else if (arg === "--no-plugin") {
       parsed.noPlugin = true;
+    } else if (arg === "--claude-hook") {
+      parsed.claudeHook = true;
     } else {
       throw new Error("Unknown install option: " + arg);
     }
+  }
+  if (parsed.claudeHook && parsed.host !== "claude") {
+    throw new Error("--claude-hook requires --host claude");
   }
   return parsed;
 }
@@ -445,12 +466,46 @@ function mergeMcpServersConfig(
   return { content: result.text, changed: result.changed };
 }
 
-/** Merge mcpServers.<name> into a Claude Code .mcp.json / ~/.claude.json. */
+/**
+ * Scan a Claude Code JSON file strictly. Claude Code documents settings files
+ * as strict JSON, so comments and trailing commas are rejected with an
+ * actionable message instead of being rewritten into something the host may
+ * not parse. Only the Claude path uses this; OpenCode keeps JSONC support.
+ */
+function scanStrictClaudeJson(text: string): ScannedJson {
+  let scanned: ScannedJson;
+  try {
+    scanned = scanJson(text);
+  } catch (error) {
+    // If the file parses once trailing commas are allowed, that was the only
+    // problem; report it instead of a bare offset.
+    try {
+      scanJson(text, { allowTrailingCommas: true });
+      throw new Error("trailing commas are not allowed in Claude Code JSON configuration; remove them and re-run");
+    } catch (retryError) {
+      if (retryError instanceof Error && retryError.message.includes("trailing commas are not allowed")) {
+        throw retryError;
+      }
+      throw error;
+    }
+  }
+  if (scanned.hasComments) {
+    throw new Error("comments are not allowed in Claude Code JSON configuration; remove them and re-run");
+  }
+  return scanned;
+}
+
+/**
+ * Merge mcpServers.<name> into a Claude Code .mcp.json / ~/.claude.json.
+ * The input must be strict JSON: the docs only promise strict JSON and are
+ * silent about JSONC for these files.
+ */
 export function mergeClaudeConfig(
   text: string,
   serverName: string,
   serverEntry: Record<string, unknown>
 ): { content: string; changed: boolean } {
+  scanStrictClaudeJson(text);
   return mergeMcpServersConfig(text, serverName, serverEntry);
 }
 
@@ -477,6 +532,113 @@ export function mergeGeminiConfig(
   }
   return mergeMcpServersConfig(text, serverName, serverEntry);
 }
+
+/** Claude Code commands live next to the config: <config dir>/commands. */
+function claudeCommandsDir(options: InstallOptions): string {
+  return join(hostRoot(options), "commands");
+}
+
+/** POSIX shell quoting for hook commands, which Claude Code runs in a shell. */
+export function shellQuote(value: string): string {
+  if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(value)) return value;
+  return "'" + value.split("'").join("'\\''") + "'";
+}
+
+/** The command Claude Code runs for the UserPromptSubmit hook. */
+export function claudeHookCommand(execPath: string, cliPath: string): string {
+  return [shellQuote(execPath), shellQuote(cliPath), "claude-hook"].join(" ");
+}
+
+/**
+ * Our hook handler is the one that launches the claude-hook adapter from a
+ * CLI entry, for example:
+ *   "/usr/bin/node" "/pkg/dist/cli.js" claude-hook
+ * The absolute path can change after an upgrade, so match the shape (a
+ * cli.js or nix-super-skill launcher, then claude-hook) instead. A handler
+ * that merely mentions the word claude-hook is somebody else's and is kept.
+ */
+function isManagedClaudeHook(handler: unknown): boolean {
+  if (handler === null || typeof handler !== "object" || Array.isArray(handler)) return false;
+  const command = (handler as Record<string, unknown>)["command"];
+  if (typeof command !== "string") return false;
+  const launcher = String.raw`(?:"[^"]*cli\.js"|'[^']*cli\.js'|[^\s"']*cli\.js|"[^"]*nix-super-skill"|'[^']*nix-super-skill'|[^\s"']*nix-super-skill)`;
+  return new RegExp("(?:^|\\s)" + launcher + String.raw`\s+claude-hook(?:\s+--always)?\s*$`).test(command);
+}
+
+/**
+ * Merge the nix-super-skill UserPromptSubmit hook into a Claude Code
+ * settings.json. Everything else is preserved: only the hooks.UserPromptSubmit
+ * value is rewritten, and only when it changes. A previous handler of ours is
+ * replaced instead of duplicated (even when the CLI path moved), and other
+ * hooks and matcher groups are kept, so re-installing is idempotent.
+ */
+export function mergeClaudeSettings(text: string, hookCommand: string): MergeResult {
+  const scanned = scanStrictClaudeJson(text);
+  const unit = detectIndentUnit(text);
+  if (scanned.value === null || typeof scanned.value !== "object" || Array.isArray(scanned.value)) {
+    throw new Error("settings.json must contain a JSON object");
+  }
+  const settings = scanned.value as Record<string, unknown>;
+  const hooksValue = settings["hooks"];
+  if (hooksValue !== undefined && (hooksValue === null || typeof hooksValue !== "object" || Array.isArray(hooksValue))) {
+    throw new Error("hooks must be a JSON object");
+  }
+  const hooks = (hooksValue ?? {}) as Record<string, unknown>;
+  const currentValue = hooks["UserPromptSubmit"];
+  if (currentValue !== undefined && !Array.isArray(currentValue)) {
+    throw new Error("hooks.UserPromptSubmit must be a JSON array");
+  }
+  const current = (currentValue ?? []) as unknown[];
+
+  const kept: unknown[] = [];
+  for (const group of current) {
+    if (group === null || typeof group !== "object" || Array.isArray(group)) {
+      kept.push(group);
+      continue;
+    }
+    const handlers = (group as Record<string, unknown>)["hooks"];
+    if (!Array.isArray(handlers)) {
+      kept.push(group);
+      continue;
+    }
+    const remaining = handlers.filter((handler) => !isManagedClaudeHook(handler));
+    if (remaining.length === handlers.length) {
+      kept.push(group);
+    } else if (remaining.length === 0 && Object.keys(group).length === 1) {
+      continue;
+    } else {
+      kept.push({ ...(group as Record<string, unknown>), hooks: remaining });
+    }
+  }
+  const next = [...kept, { hooks: [{ type: "command", command: hookCommand, timeout: 10 }] }];
+  if (JSON.stringify(next) === JSON.stringify(current)) return { content: text, changed: false };
+
+  const result =
+    hooksValue === undefined
+      ? setObjectMember(text, scanned.root, "hooks", { UserPromptSubmit: next }, unit)
+      : setObjectMember(text, member(scanned.root, "hooks")!, "UserPromptSubmit", next, unit);
+
+  const verified = scanJson(result.text).value as Record<string, unknown> | null;
+  const verifiedHooks = verified?.["hooks"] as Record<string, unknown> | undefined;
+  if (JSON.stringify(verifiedHooks?.["UserPromptSubmit"]) !== JSON.stringify(next)) {
+    throw new Error("settings.json hook merge verification failed");
+  }
+  return { content: result.text, changed: true };
+}
+
+/**
+ * Write a generated command file unless the user owns that file name. Files
+ * with our marker are managed and refreshed; anything else is left alone.
+ */
+export function mergeManagedCommand(current: string | undefined, content: string): MergeResult {
+  if (current === undefined) return { content, changed: true };
+  if (current === content) return { content, changed: false };
+  if (!current.includes(CLAUDE_COMMAND_MARKER)) {
+    return { content: current, changed: false, skipped: "not a nix-super-skill command file; left untouched" };
+  }
+  return { content, changed: true };
+}
+
 
 function tomlString(value: string): string {
   return JSON.stringify(value);
@@ -769,10 +931,18 @@ interface SkillCopy {
   managed?: boolean;
 }
 
+/** Result of merging one managed file. A skipped file is owned by the user. */
+export interface MergeResult {
+  content: string;
+  changed: boolean;
+  /** Set when the existing file must not be touched. */
+  skipped?: string;
+}
+
 interface PlannedConfig {
   path: string;
   backup: boolean;
-  merge: (current: string | undefined) => { content: string; changed: boolean };
+  merge: (current: string | undefined) => MergeResult;
 }
 
 interface InstallPlan {
@@ -874,7 +1044,7 @@ export function toolFirstDirective(host: InstallHost): string {
     host === "opencode"
       ? "nix-super-skill_nix_* (for example nix-super-skill_nix_eval)"
       : host === "claude"
-        ? "mcp__nix-super-skill__nix_* (for example mcp__nix-super-skill__nix_eval)"
+        ? "mcp__nix-super-skill__<tool> (for example nix.eval, which may appear as mcp__nix-super-skill__nix.eval or mcp__nix-super-skill__nix_eval; use the exact callable name shown by /mcp)"
         : host === "gemini"
           ? "mcp_nix-super-skill_nix.* (for example mcp_nix-super-skill_nix.eval)"
           : "nix.* (for example nix.eval)";
@@ -1020,6 +1190,24 @@ function plan(options: InstallOptions, sourceDir: string): InstallPlan {
       backup: true,
       merge: (current) => mergeClaudeConfig(current ?? "{}\n", SKILL_ID, server),
     });
+    // Real command files (<config>/commands/<name>.md), generated from the catalog.
+    for (const command of CLAUDE_SLASH_COMMANDS) {
+      const content = renderClaudeCommand(command);
+      configs.push({
+        path: join(claudeCommandsDir(options), claudeCommandFileName(command.name)),
+        backup: true,
+        merge: (current) => mergeManagedCommand(current, content),
+      });
+    }
+    // The hook is opt-in; without the flag settings.json is not touched.
+    if (options.claudeHook) {
+      const hookCommand = claudeHookCommand(options.execPath, options.cliPath);
+      configs.push({
+        path: join(hostRoot(options), "settings.json"),
+        backup: true,
+        merge: (current) => mergeClaudeSettings(current ?? "{}\n", hookCommand),
+      });
+    }
   } else if (options.host === "gemini") {
     // Gemini reads stdio servers from the top-level mcpServers object in
     // settings.json; the tool FQN is mcp_<server>_<tool>.
@@ -1084,8 +1272,9 @@ async function writeAtomic(path: string, content: string): Promise<void> {
   await rename(temporary, path);
 }
 
-function describeConfig(path: string, current: string | undefined, changed: boolean): InstallChange {
-  if (!changed) return { path, action: "unchanged" };
+function describeConfig(path: string, current: string | undefined, merged: MergeResult): InstallChange {
+  if (merged.skipped) return { path, action: "skipped", detail: merged.skipped };
+  if (!merged.changed) return { path, action: "unchanged" };
   return current === undefined
     ? { path, action: "created" }
     : { path, action: "updated", detail: "backup: " + path + ".bak" };
@@ -1094,7 +1283,7 @@ function describeConfig(path: string, current: string | undefined, changed: bool
 interface PlannedConfigState {
   config: PlannedConfig;
   current: string | undefined;
-  merged: { content: string; changed: boolean };
+  merged: MergeResult;
 }
 
 export async function runInstall(
@@ -1114,7 +1303,7 @@ export async function runInstall(
   const plannedConfigs: PlannedConfigState[] = [];
   for (const config of installation.configs) {
     const current = existsSync(config.path) ? await readFile(config.path, "utf8") : undefined;
-    let merged: { content: string; changed: boolean };
+    let merged: MergeResult;
     try {
       merged = config.merge(current);
     } catch (error) {
@@ -1133,7 +1322,7 @@ export async function runInstall(
   if (options.dryRun) {
     for (const planned of plannedFiles) changes.push(planned.change);
     for (const planned of plannedConfigs) {
-      changes.push(describeConfig(planned.config.path, planned.current, planned.merged.changed));
+      changes.push(describeConfig(planned.config.path, planned.current, planned.merged));
     }
     return { host: options.host, scope: options.scope, dryRun: true, changes };
   }
@@ -1142,8 +1331,8 @@ export async function runInstall(
     changes.push(await applyFileCopy(planned.file, options.force));
   }
   for (const { config, current, merged } of plannedConfigs) {
-    changes.push(describeConfig(config.path, current, merged.changed));
-    if (!merged.changed) continue;
+    changes.push(describeConfig(config.path, current, merged));
+    if (merged.skipped || !merged.changed) continue;
     if (current !== undefined && config.backup) await copyFile(config.path, config.path + ".bak");
     await writeAtomic(config.path, merged.content);
   }

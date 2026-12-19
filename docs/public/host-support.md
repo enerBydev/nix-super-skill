@@ -29,7 +29,7 @@ Layers:
 |------|-----------|--------------|-----|-------|------------------------|
 | Generic MCP stdio client | N/A (manual stdio config) | N/A | Validated | Validated | N/A |
 | OpenCode | Validated | Validated (skill expanded on plugin attach; AGENTS.md not exercised) | Validated (agent session + deterministic proof) | Validated (agent session) | Validated (plugin load + prompt hook; deterministic proof) |
-| Claude Code | Validated (registration) | Not tested | Blocked (directory trust) | Not tested | Not tested |
+| Claude Code | Validated (registration) | Not tested | Validated (MCP connect with seeded trust + raised timeout; untrusted dirs stay Pending approval) | Not tested | Not tested (files generated; adapter verified) |
 | Codex | Validated | Not tested | Validated | Validated | N/A |
 | Gemini | Generated, not tested | Generated, not tested | Generated, not tested | Generated, not tested | Generated, not tested (no hook shipped) |
 
@@ -53,13 +53,16 @@ connected by the host itself during the checks below; everything else is
 |------|------------------|--------|
 | OpenCode | `mcp.servers.nix-super-skill` (`type: local`, `command: [node, <abs cli.js>, mcp]`) in `opencode.json`/`opencode.jsonc`, skill files in `skills/nix-super-skill/`, activation plugin in `plugins/nix-super-skill/`, managed block in `AGENTS.md` | **Verified**: `opencode debug config --standalone` resolved the installed MCP entry with an isolated `HOME`, and `opencode serve` loaded the installed plugin and attached the skill to a Nix prompt (see below) |
 | Codex | `[mcp_servers.nix-super-skill]` in `config.toml`, managed block in `AGENTS.md`, skill files in `skills/nix-super-skill/` | **Verified registration**: `codex mcp list --json` with an isolated `CODEX_HOME` returned the server as enabled stdio. Instruction loading from `AGENTS.md` was not exercised |
-| Claude Code | `mcpServers.nix-super-skill` in `.mcp.json` (project) or `~/.claude.json` (global), skill files in `skills/nix-super-skill/`, managed block in `CLAUDE.md` | **Generated config**: `claude mcp list` reads the entry but reports `Pending approval` until the directory is trusted; the server was not health-checked, and `CLAUDE.md` loading was not tested |
+| Claude Code | `mcpServers.nix-super-skill` in `.mcp.json` (project) or `~/.claude.json` (global), skill files in `skills/nix-super-skill/`, managed block in `CLAUDE.md`, generated command files in `commands/nix-*.md`, and with `--claude-hook` the `UserPromptSubmit` hook in `settings.json` | **Generated config; MCP connect observed**: with the directory trusted and `MCP_TIMEOUT=180000`, `claude mcp list` and `claude mcp get` reported the stdio server as Connected. The default 30 s health check can report `Failed to connect - connection timed out` under load (startup is 36-52 s, see #184), and an untrusted directory stays at `Pending approval`. Command files and the hook adapter are covered by deterministic tests, but loading them in the host was not exercised |
 | Gemini | `mcpServers.nix-super-skill` (`command`, `args`) in `~/.gemini/settings.json` (global) or `.gemini/settings.json` (project), skill files in `skills/nix-super-skill/`, managed block in `GEMINI.md` | **Generated config, not tested**: the Gemini CLI was not installed. The tool name `mcp_nix-super-skill_nix.eval` is expected from the official docs and was never observed |
 
 The installer never edits a config in a way that drops other settings. JSONC
-comments and formatting are preserved by editing only the affected span.
-Malformed configs fail with a clear message and are left untouched: JSON/JSONC
-must parse, and TOML is structurally checked (closed table headers, no duplicate
+comments and formatting are preserved in OpenCode configs by editing only the
+affected span. Claude Code's `.mcp.json` and `~/.claude.json` must be strict
+JSON: a commented file is rejected during pre-flight and left untouched,
+because the Claude Code docs state that settings files are strict JSON and do
+not document JSONC for these two files. Malformed configs fail with a clear
+message and are left untouched: JSON/JSONC must parse, and TOML is structurally checked (closed table headers, no duplicate
 tables, balanced values, no root-level `mcp_servers` key) before and after the
 merge. This TOML check is intentionally minimal, not a full TOML parser.
 Modified files get a `<file>.bak` backup first, and Codex's
@@ -239,9 +242,10 @@ Version: Claude Code 2.1.337.
   wrote the server to the project `.mcp.json`; `claude mcp get nix-super-skill`
   reported `Scope: Project config`.
 - **Instructions: not tested.** The installer writes a managed
-  `CLAUDE.md` block, and slash-command definitions exist in
-  `src/integrations/claudecode/slash-commands/`, but loading either in Claude
-  Code was not verified.
+  `CLAUDE.md` block and one command file per catalog entry to
+  `<config>/commands/nix-*.md` (for example `/nix-eval`), but loading either
+  in Claude Code was not verified: it needs a trusted directory and a model
+  turn.
 - **MCP: blocked by directory trust.** In a directory that Claude Code has not
   trusted, the server stays at `⏸ Pending approval (run claude to approve)` and
   is not health-checked. `claude mcp list` also reports other user-scope servers
@@ -251,9 +255,49 @@ Version: Claude Code 2.1.337.
   skips the trust dialog, but it runs a model turn, so it is outside this
   no-LLM matrix. The check does not bypass the permission prompt.
 - **Tools: not tested.** Agent runs were blocked by provider model errors.
-- **Hooks / slash commands: not tested.** Slash-command files exist in
-  `src/integrations/claudecode/slash-commands/`, but loading them in the host
-  was not verified.
+- **Hooks / slash commands: generated and adapter-verified; host invocation not tested.**
+  `install --host claude` writes command files and, with `--claude-hook`, merges a
+  `UserPromptSubmit` hook into `settings.json`. The adapter (`nix-super-skill
+  claude-hook`) reads the documented stdin payload and prints
+  `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"..."}}`
+  only for Nix-related prompts (or when forced). Claude Code actually invoking the
+  registered hook was not exercised, because that needs a trusted directory and a
+  model turn.
+
+Verified-vs-expected for the Claude Code layers:
+
+| Layer | Status | Evidence |
+|-------|--------|----------|
+| MCP registration | **Expected, not verified end-to-end** | The entry is written and read by `claude mcp list`, which reports `Pending approval` until the directory is trusted. No tool was listed or called. |
+| Slash command files | **Generated and format-checked** | 15 files under `<config>/commands/`; tests assert YAML frontmatter (`description`, `argument-hint`, the `mcp__nix-super-skill__nix*` allowed-tools glob for read-only tools), `$ARGUMENTS`, the canonical tool name, and both possible callable spellings. The host loading them was not executed. |
+| Hook registration | **Generated and merge-verified** | `settings.json` keeps pre-existing hooks and settings, stays valid JSON, and a second install is a no-op. |
+| Hook adapter | **Verified against the documented contract** | Realistic payloads from the docs produce the expected `additionalContext`; empty or invalid stdin exits 0 with no output. The host invoking it was not executed. |
+
+Activation path for Claude Code: the managed `CLAUDE.md` block (always
+loaded when the host loads instructions), the opt-in `UserPromptSubmit` hook
+(detects Nix intent with `detectNixIntent` and injects the protocol), and the
+manual `/nix-*` commands (one per catalog entry). None of the three was
+observed inside a live Claude Code session.
+
+MCP tool naming is only partly verified. The documented full name is
+`mcp__<server>__<tool>`, so the server prefix is certain, but the official
+permissions reference only says that characters such as `.` become `_` in MCP
+names (<https://code.claude.com/docs/en/permissions>) without pinning whether a
+plain server's tool segment keeps the dot in `nix.eval`. Because the MCP
+connection stays `Pending approval` until the directory is trusted (and
+listing tools needs a model turn), the dot-vs-underscore form is **UNVERIFIED**.
+The implementation therefore does not assert one spelling: command
+`allowed-tools` uses the `mcp__nix-super-skill__nix*` glob (allow-rule globs
+after a literal `mcp__<server>__` prefix are documented), the prose names the
+canonical `nix.eval` tool, and the agent is told to use the exact callable name
+shown by `/mcp`.
+
+The hook contract was verified against the official reference
+(<https://code.claude.com/docs/en/hooks>): stdin is one JSON object with
+`session_id`, `transcript_path`, `cwd`, `permission_mode`, `hook_event_name`
+and `prompt`; on exit 0, plain stdout or
+`hookSpecificOutput.additionalContext` is added as context. The adapter never
+executes the prompt.
 
 ### Gemini
 
@@ -348,7 +392,10 @@ exits non-zero only when an executed deterministic check fails.
 - Universal native support in any host.
 - Codex instruction loading (the installer writes an `AGENTS.md` block, but
   loading it was not exercised).
-- Claude Code MCP health or tool execution, or `CLAUDE.md` loading.
+- Claude Code MCP tool execution or model tool calls, `CLAUDE.md` loading, command-file
+  loading, or the registered hook actually being invoked by the host. The MCP
+  connection itself was observed as Connected with seeded trust and a raised
+  timeout (see above).
 - Gemini discovery, MCP, tools, hooks, skill activation, or `GEMINI.md` loading (the install configuration is generated only).
 - OpenCode `AGENTS.md` loading, model-context directive injection, tool-hook
   execution, or the `/nix` slash command. What was validated is the plugin
