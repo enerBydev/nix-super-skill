@@ -62,6 +62,25 @@ or fails with a clear error; the limits below are what still depends on the host
   `Unsupported search type: <type>`. `nix.option` / `nix.nixos.option` cover
   option lookups.
 
+## `nix.eval`
+
+- `timeoutMs` is optional (integer, 1000-3600000). Without it the evaluation
+  uses `nix.maxBuildTime` (default 300000 ms = 5 min). On expiry the error names
+  `timeoutMs`, the maximum and the configured default. The MCP client request
+  timeout must be at least as long as the server-side timeout.
+- Evaluating a whole subtree can force options that nixpkgs removed. The error
+  then names the option and suggests querying it directly with
+  `nix.option { pattern = "..." }` or evaluating a narrower attribute path. It
+  is a nixpkgs option error, not a failure of the repository being evaluated.
+
+## `nix.doctor`
+
+- Runs `nix config check` (Nix 2.35+) and falls back to the deprecated
+  `nix doctor` alias only when the command is unavailable.
+- Does not pass the restricted `sandbox` setting: an untrusted user cannot
+  override it, so Nix would only warn and ignore it. The check reports the
+  trust status itself.
+
 ## `nix.build`
 
 - `printOutPaths` runs `nix build --print-out-paths` without `--json` and

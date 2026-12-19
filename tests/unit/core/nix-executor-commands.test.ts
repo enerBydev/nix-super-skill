@@ -221,4 +221,87 @@ describe("NixExecutor command contracts", () => {
     expect(result.success).toBe(false);
     expect(result.error).toContain("timed out");
   });
+
+  it("validates nix.eval timeoutMs before spawning", async () => {
+    for (const timeoutMs of [0, 999, 1.5, 3_600_001]) {
+      const result = await executor.eval({ expression: "1", timeoutMs });
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toContain("timeoutMs");
+    }
+    expect(commandCalls()).toHaveLength(0);
+  });
+
+  it("applies the nix.eval timeoutMs and explains how to raise it", async () => {
+    commandOutput.close = false;
+    const result = await executor.eval({ expression: "1", timeoutMs: 1000 });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain("timed out after 1000ms");
+      expect(result.error).toContain("timeoutMs");
+      expect(result.error).toContain("nix.maxBuildTime");
+      expect(result.metadata).toMatchObject({ code: "TIMEOUT", timeoutMs: 1000 });
+    }
+  });
+
+  it("adds context for removed nixpkgs options instead of a bare trace", async () => {
+    commandOutput = {
+      code: 1,
+      stderr: "error: The option `boot.initrd.extraFiles' has been removed. Use boot.initrd.include instead.",
+    };
+    const result = await executor.eval({ expression: "config.boot.initrd" });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain("boot.initrd.extraFiles");
+      expect(result.error).toContain("nixpkgs option error");
+      expect(result.error).toContain("nix.option");
+      expect(result.metadata).toMatchObject({ hint: "REMOVED_OPTION", option: "boot.initrd.extraFiles" });
+    }
+  });
+
+  it("runs nix config check without the restricted sandbox setting", async () => {
+    commandOutput.stdout = "Running checks against store uri: daemon\n[PASS] All profiles are gcroots.\n";
+    const result = await executor.doctor();
+    expect(result.success, result.success ? undefined : result.error).toBe(true);
+    const call = spawnMock.mock.calls.find(([command]) => command === "nix")!;
+    const args = call[1] as string[];
+    expect(args).toEqual(expect.arrayContaining(["config", "check"]));
+    expect(args).not.toContain("doctor");
+    const env = (call[2] as { env: Record<string, string> }).env;
+    expect(env.NIX_CONFIG).not.toContain("sandbox");
+  });
+
+  it("falls back to nix doctor when config check is unavailable", async () => {
+    const responses: Array<{ code: number; stdout?: string; stderr?: string }> = [
+      { code: 1, stderr: "error: 'config' is not a recognised command" },
+      { code: 0, stdout: "Running checks against store uri: daemon\n" },
+    ];
+    spawnMock.mockImplementation((command) => {
+      const child = new EventEmitter() as EventEmitter & {
+        stdout: EventEmitter;
+        stderr: EventEmitter;
+        kill: ReturnType<typeof vi.fn>;
+      };
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.kill = vi.fn();
+      queueMicrotask(() => {
+        if (String(command) === "which") {
+          child.emit("exit", 0);
+          return;
+        }
+        const response = responses.shift()!;
+        if (response.stdout) child.stdout.emit("data", response.stdout);
+        if (response.stderr) child.stderr.emit("data", response.stderr);
+        child.emit("close", response.code);
+      });
+      return child as ReturnType<typeof spawn>;
+    });
+
+    const result = await executor.doctor();
+    expect(result.success, result.success ? undefined : result.error).toBe(true);
+    const calls = commandCalls();
+    expect(calls).toHaveLength(2);
+    expect(calls[0]![1]).toEqual(expect.arrayContaining(["config", "check"]));
+    expect(calls[1]![1]).toEqual(expect.arrayContaining(["doctor"]));
+  });
 });

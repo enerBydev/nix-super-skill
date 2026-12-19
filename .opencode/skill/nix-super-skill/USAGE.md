@@ -49,6 +49,12 @@ A **dry run** is a plan, not an execution: the top-level result and every step c
 
 Parameter validation reports **all** errors in one response, for example `Missing required parameter: projectName; Unknown parameters: project, unknown; Parameter language must be one of: rust, python, nodejs, go, haskell`. Correct every reported value and retry.
 
+## MCP startup, timeouts and fallback
+
+- `nix.eval` accepts `timeoutMs` (integer, 1000-3600000; default `nix.maxBuildTime`, 300000 ms). Raise it for long NixOS evaluations and raise the MCP client request timeout to at least the same value; the expiry error names the parameter.
+- Cold `npx` resolution can exceed a 60 s client timeout. Prefer `npm install -g nix-super-skill && nix-super-skill install`, a pinned `npx -y nix-super-skill@<version> mcp`, or `node <cli.js> mcp`. Stale entries live in `~/.npm/_npx` and can be removed.
+- When the MCP tools are unavailable, do not guess Nix results: read the packaged knowledge documents, use the `nix` CLI only for the operation at hand (and say why), and report the MCP failure (path, mode, error) instead of silently degrading.
+
 ## Errors and recovery
 
 - A parameter error means nothing executed; correct every reported value and retry. More than one validation round may be needed.

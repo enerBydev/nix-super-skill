@@ -19,6 +19,11 @@ const logger = getLogger();
 const DEFAULT_DEVELOP_TIMEOUT_MS = 600000;
 const MAX_DEVELOP_TIMEOUT_MS = 3600000;
 
+// nix.eval accepts a per-call timeout; the default stays nix.maxBuildTime so
+// existing configuration keeps working.
+const MIN_EVAL_TIMEOUT_MS = 1000;
+const MAX_EVAL_TIMEOUT_MS = 3600000;
+
 /** Raw outcome of one child process, before it is turned into a ToolResult. */
 interface CommandOutcome {
   stdout: string;
@@ -91,6 +96,8 @@ export class NixExecutor {
       options?: SpawnOptions;
       timeoutMs: number;
       binary?: string;
+      /** Pass the configured sandbox setting; restricted settings are ignored for untrusted users. */
+      includeSandbox?: boolean;
       span?: { setAttribute: (name: string, value: string | number) => void };
     }
   ): Promise<CommandOutcome> {
@@ -137,7 +144,7 @@ export class NixExecutor {
       detached: process.platform !== "win32",
       env: {
         ...this.buildChildEnv(),
-        NIX_CONFIG: this.buildNixConfig(),
+        NIX_CONFIG: this.buildNixConfig(options.includeSandbox ?? true),
         // No interactive shell, ever: `nix develop` must not block on prompts.
         GIT_TERMINAL_PROMPT: "0",
         NIX_NO_INTERACTIVE: "1",
@@ -267,8 +274,28 @@ export class NixExecutor {
     };
   }
 
-  private buildNixConfig(): string {
+  // Nixpkgs reports options it removed when a whole subtree is forced. That is
+  // an option error, not a failure of the repository under evaluation, so point
+  // at the specific option instead of returning only the raw trace.
+  private removedOptionContext(error: unknown): { option: string; text: string } | undefined {
+    const text = error instanceof NixError ? `${error.message}\n${error.stderr ?? ""}` : String(error);
+    const match = /The option `([^']+)' (has been removed|does not exist)/.exec(text);
+    if (!match?.[1]) return undefined;
+    // The option path comes from nixpkgs output; bound it before echoing it.
+    const option = match[1].slice(0, 200);
+    return {
+      option,
+      text:
+        `nixpkgs reports that the option '${option}' ${match[2]}. This is a nixpkgs option error, not a failure ` +
+        "of the repository being evaluated: evaluating a whole subtree forces every option in it, including " +
+        `removed ones. Query the option directly with nix.option { pattern = "${option}" } or evaluate a narrower ` +
+        "attribute path instead of the full subtree.",
+    };
+  }
+
+  private buildNixConfig(includeSandbox = true): string {
     const features = this.config.experimentalFeatures.join(" ");
+    if (!includeSandbox) return `experimental-features = ${features}`;
     const sandbox = this.config.sandbox ? "true" : "false";
     return `experimental-features = ${features}\nsandbox = ${sandbox}`;
   }
@@ -290,6 +317,18 @@ export class NixExecutor {
         return errorResult("Exactly one of expression or file must be provided");
       }
 
+      const timeoutMs = options.timeoutMs;
+      if (
+        timeoutMs !== undefined &&
+        (!Number.isInteger(timeoutMs) || timeoutMs < MIN_EVAL_TIMEOUT_MS || timeoutMs > MAX_EVAL_TIMEOUT_MS)
+      ) {
+        return errorResult(
+          `timeoutMs must be an integer between ${MIN_EVAL_TIMEOUT_MS} and ${MAX_EVAL_TIMEOUT_MS} (received ${String(timeoutMs)})`,
+          { code: "INVALID_ARGUMENTS", parameter: "timeoutMs", min: MIN_EVAL_TIMEOUT_MS, max: MAX_EVAL_TIMEOUT_MS }
+        );
+      }
+      const effectiveTimeoutMs = timeoutMs ?? this.config.maxBuildTime;
+
       const args = ["--extra-experimental-features", "nix-command", "eval", "--no-write-lock-file"];
       if (options.json !== false) args.push("--json");
       if (options.strict === false) args.push("--impure");
@@ -305,11 +344,24 @@ export class NixExecutor {
       }
 
       try {
-        const { stdout } = await this.runCommand(args);
+        const { stdout } = await this.runCommand(args, {}, effectiveTimeoutMs);
         return successResult(options.json === false ? stdout : JSON.parse(stdout));
       } catch (error) {
         logger.error({ error: this.errorForLog(error), command: this.commandName(args) }, "nix eval failed");
-        return this.toErrorResult(error);
+        if (error instanceof NixTimeoutError) {
+          return errorResult(
+            `nix eval timed out after ${effectiveTimeoutMs}ms. Raise the nix.eval timeoutMs parameter (max ${MAX_EVAL_TIMEOUT_MS}ms) or nix.maxBuildTime (currently ${this.config.maxBuildTime}ms), and raise the MCP client's request timeout to match.`,
+            { code: "TIMEOUT", parameter: "timeoutMs", timeoutMs: effectiveTimeoutMs, maxTimeoutMs: MAX_EVAL_TIMEOUT_MS }
+          );
+        }
+        const result = this.toErrorResult(error);
+        const removedOption = this.removedOptionContext(error);
+        if (!removedOption) return result;
+        return errorResult(`${result.error}\n${removedOption.text}`, {
+          ...result.metadata,
+          hint: "REMOVED_OPTION",
+          option: removedOption.option,
+        });
       }
     });
   }
@@ -552,15 +604,42 @@ export class NixExecutor {
 
   async doctor(): Promise<ToolResult> {
     return withSpan("nix.doctor", async (_span) => {
-      const args = ["--extra-experimental-features", "nix-command", "doctor"];
+      const timeoutMs = this.config.maxBuildTime;
+      // `nix doctor` is a deprecated alias for `nix config check` (Nix 2.35).
+      // The sandbox setting is restricted for untrusted users: Nix ignores it
+      // with a warning, so it is omitted here and the check itself reports the
+      // trust status.
+      const run = (command: string[]): Promise<CommandOutcome> =>
+        this.executeCommand(command, { timeoutMs, includeSandbox: false, span: _span });
+
+      let outcome: CommandOutcome;
       try {
-        const { stdout, stderr } = await this.runCommand(args);
-        const output = [stdout.trim(), stderr.trim()].filter(Boolean).join("\n");
-        return successResult(output);
+        outcome = await run(["--extra-experimental-features", "nix-command", "config", "check"]);
+        if (
+          outcome.exitCode !== 0 &&
+          /(unknown|unrecognized|unrecognised).*command|not a recognised command|is not a nix command/i.test(outcome.stderr)
+        ) {
+          outcome = await run(["--extra-experimental-features", "nix-command", "doctor"]);
+        }
       } catch (error) {
-        logger.error({ error: this.errorForLog(error), command: this.commandName(args) }, "nix doctor failed");
+        logger.error({ error: this.errorForLog(error) }, "nix doctor failed");
         return this.toErrorResult(error);
       }
+
+      const output = [outcome.stdout.trim(), outcome.stderr.trim()].filter(Boolean).join("\n");
+      if (outcome.timedOut) {
+        logger.warn({ timeoutMs }, "nix doctor timed out");
+        return errorResult(new NixTimeoutError("config check", timeoutMs).message, { code: "TIMEOUT" });
+      }
+      if (outcome.outputExceeded) {
+        return errorResult("Nix diagnostics output exceeded 10 MiB", { code: "OUTPUT_LIMIT" });
+      }
+      if (outcome.exitCode !== 0) {
+        return this.toErrorResult(
+          new NixError("Nix command failed: config check", "COMMAND_FAILED", outcome.stdout, outcome.stderr, outcome.exitCode ?? 1)
+        );
+      }
+      return successResult(output);
     });
   }
 

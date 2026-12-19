@@ -460,6 +460,17 @@ Claude Code host proof. The script exits non-zero only when an executed
 deterministic check fails; a TIMEOUT is listed separately in the summary when it
 happens.
 
+## MCP startup time and launcher
+
+MCP startup is bounded by the launcher, not by the server: a cold
+`npx -y nix-super-skill mcp` resolution measured 72 s on one machine (3.5 s
+warm), which exceeds a 60 s client request timeout (#189). The installer avoids
+this by registering `node <absolute cli.js> mcp`; manual `npx` entries should
+pin a version or use a global install. The server answers shortly after its
+modules load; module-loading latency under load is tracked in #184. See the
+README section "MCP startup, timeouts, and npx caches" for cache cleanup and the
+`nix.eval timeoutMs` parameter.
+
 ## Not claimed
 
 - Universal native support in any host.
