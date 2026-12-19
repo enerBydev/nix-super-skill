@@ -344,6 +344,85 @@ describe("MCP logging configuration", () => {
   }, 60000);
 });
 
+describe("MCP prompts and resources", () => {
+  it("lists and serves the nix-workflow prompt and the skill documents", async () => {
+    const session = startSession();
+    await session.initialize();
+
+    const prompts = await session.request({ jsonrpc: "2.0", id: 2, method: "prompts/list" });
+    expect(prompts.error).toBeUndefined();
+    const promptList = prompts.result?.["prompts"] as Array<{
+      name: string;
+      arguments?: Array<{ name: string; required?: boolean }>;
+    }>;
+    expect(promptList.map((prompt) => prompt.name)).toEqual(["nix-workflow", "nix-knowledge"]);
+    expect(promptList[0]?.arguments).toEqual([
+      { name: "task", description: expect.any(String), required: true },
+    ]);
+
+    const rendered = await session.request({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "prompts/get",
+      params: { name: "nix-workflow", arguments: { task: "evaluate 1 + 1" } },
+    });
+    const messages = rendered.result?.["messages"] as Array<{
+      role: string;
+      content: { type: string; text: string };
+    }>;
+    expect(messages[0]?.role).toBe("user");
+    expect(messages[0]?.content.text).toContain("call a Nix tool before running the nix CLI");
+    expect(messages[0]?.content.text).toContain("USAGE.md");
+    expect(messages[0]?.content.text).toContain("evaluate 1 + 1");
+
+    const missingArgument = await session.request({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "prompts/get",
+      params: { name: "nix-workflow", arguments: {} },
+    });
+    expect(missingArgument.error?.message).toContain("Missing prompt argument: task");
+
+    const unknownPrompt = await session.request({
+      jsonrpc: "2.0",
+      id: 5,
+      method: "prompts/get",
+      params: { name: "missing" },
+    });
+    expect(unknownPrompt.error?.message).toContain("Prompt not found: missing");
+
+    const resources = await session.request({ jsonrpc: "2.0", id: 6, method: "resources/list" });
+    const resourceList = resources.result?.["resources"] as Array<{ uri: string; mimeType?: string }>;
+    expect(resourceList.map((resource) => resource.uri)).toEqual([
+      "skill://nix-super-skill/SKILL.md",
+      "skill://nix-super-skill/USAGE.md",
+    ]);
+    expect(resourceList[0]?.mimeType).toBe("text/markdown");
+
+    const read = await session.request({
+      jsonrpc: "2.0",
+      id: 7,
+      method: "resources/read",
+      params: { uri: "skill://nix-super-skill/SKILL.md" },
+    });
+    const contents = read.result?.["contents"] as Array<{ uri: string; text: string }>;
+    expect(contents[0]?.uri).toBe("skill://nix-super-skill/SKILL.md");
+    expect(contents[0]?.text).toContain("# Nix Super Skill");
+
+    const unknownResource = await session.request({
+      jsonrpc: "2.0",
+      id: 8,
+      method: "resources/read",
+      params: { uri: "skill://nix-super-skill/missing.md" },
+    });
+    expect(unknownResource.error?.message).toContain("Resource not found");
+
+    const exit = await session.close();
+    expect(exit.code).toBe(0);
+    expectOnlyJsonRpcOnStdout(session);
+  }, 60000);
+});
+
 describe("MCP JSON-RPC frame validation", () => {
   it("answers malformed frames with -32700/-32600 and keeps serving", async () => {
     const session = startSession();

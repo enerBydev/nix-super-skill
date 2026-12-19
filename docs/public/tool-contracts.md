@@ -119,6 +119,49 @@ or fails with a clear error; the limits below are what still depends on the host
 - The devenv tools still require the `devenv` binary (except export) and a
   project that evaluates; the package does not bundle devenv.
 
+## direnv tools
+
+- `nix.direnv.generate` returns `.envrc` content (`use flake` by default,
+  `use devenv` with `mode: "devenv"`) and writes it only with `write: true`.
+  The write is confined to `projectDir`: `..` segments are rejected and an
+  `.envrc` symlink that resolves outside the directory is refused. An existing
+  `.envrc` is not overwritten unless `force: true`, which first copies it to
+  `.envrc.bak`.
+- The write itself is hardened as far as Node allows: the non-force branch uses
+  exclusive creation (`O_CREAT|O_EXCL`), so a concurrent create fails with the
+  "pass force" error instead of being truncated; the final component is opened
+  with `O_NOFOLLOW` (never through a symlink), for `.envrc` and for the
+  `.envrc.bak` write; and the project directory is re-opened immediately
+  before each write to compare its device/inode identity with the identity
+  captured after validation, so a directory swapped for a symlink to another
+  directory is refused. Residual limit: Node has no `openat`-style directory
+  anchoring, so a local attacker who can write to `projectDir` could still swap
+  an ancestor component between the check and the syscall. The confinement is
+  best-effort, not absolute.
+- `nix.direnv.status` reads the trust state from `direnv status` output without
+  executing `.envrc`. direnv's allow status is an enum: `0` = allowed,
+  `1` = not allowed, `2` = denied; only `0` is reported as allowed, and an
+  unrecognized number is reported as not allowed with the value in
+  `allowedSource`. Boolean values from forks are honored. `foundRC: null`
+  produces no trust conclusion (`allowed: null`), and the text fallback accepts
+  both `Found RC allowed true|false` and the numeric form.
+- It never runs `direnv allow`: allowing an `.envrc` executes shell code, so
+  trusting it is the user's decision. The tool output says so.
+- `nix.direnv.status` is read-only. It reports whether direnv is on `PATH`
+  and its version, whether `projectDir/.envrc` exists, and whether it appears
+  allowed by reading `direnv status --json` (falling back to the text output of
+  `direnv status`). It never executes `.envrc` content. When direnv is missing
+  it returns `installed: false` with an actionable hint instead of an error.
+- `use flake` / `use devenv` rely on direnv plus nix-direnv (or devenv's own
+  direnv support) to cache devShell loads.
+- `nix.direnvExec` (default `false`) makes `NixExecutor` run commands through
+  `direnv exec <dir> <argv...>` when the command cwd has an `.envrc`; the
+  command stays an argv array, never a shell. The DIR argument is absolute even
+  when the command cwd is relative (direnv would otherwise resolve it against
+  the child cwd twice), while the child keeps running in the original cwd. If
+  direnv is missing while enabled it fails with an actionable
+  `DIRENV_NOT_FOUND` error. With the default, command behavior is unchanged.
+
 ## `ci-pipeline`
 
 - The pipeline builds the Nix expression with a Nix list

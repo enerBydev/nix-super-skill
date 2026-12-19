@@ -3,7 +3,7 @@
 import { spawn, SpawnOptions } from "child_process";
 import { mkdir } from "fs/promises";
 import { existsSync, statSync } from "fs";
-import { resolve } from "path";
+import { join, resolve } from "path";
 import {
   NixConfig, NixEvalOptions, NixBuildOptions, NixDevelopOptions, NixSearchOptions, NixOptionOptions,
   ToolResult, successResult, errorResult,
@@ -109,7 +109,30 @@ export class NixExecutor {
       throw new NixNotFoundError(binary);
     }
 
-    const child = spawn(binary, args, {
+    // Opt-in: when the command's cwd has an .envrc, load it through
+    // `direnv exec <dir> <argv...>`. Still an argv array, never a shell.
+    // The default (direnvExec unset/false) spawns the binary unchanged.
+    const cwdOption = options.options?.cwd;
+    const commandCwd = typeof cwdOption === "string" ? cwdOption : process.cwd();
+    // direnv resolves its DIR argument against the child cwd, so a relative
+    // cwd would make it look for <cwd>/<cwd>. Pass an absolute DIR and leave
+    // the original cwd option untouched for the spawned child.
+    const envrcDir = this.config.direnvExec && existsSync(join(commandCwd, ".envrc"))
+      ? resolve(commandCwd)
+      : undefined;
+    if (envrcDir) {
+      span?.setAttribute("nix.direnv_exec", 1);
+      try {
+        await this.spawnAsync("which", ["direnv"]);
+      } catch {
+        throw new NixError(
+          `direnv is required because nix.direnvExec is enabled and ${join(envrcDir, ".envrc")} exists; install direnv (https://direnv.net) or set nix.direnvExec=false`,
+          "DIRENV_NOT_FOUND"
+        );
+      }
+    }
+
+    const child = spawn(envrcDir ? "direnv" : binary, envrcDir ? ["exec", envrcDir, binary, ...args] : args, {
       stdio: ["ignore", "pipe", "pipe"],
       detached: process.platform !== "win32",
       env: {

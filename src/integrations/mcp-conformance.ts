@@ -50,12 +50,13 @@ export const MCP_SERVER_NAME = "nix-super-skill";
 export const SERVER_NOT_INITIALIZED = -32002;
 
 export const MCP_SERVER_INSTRUCTIONS =
-  "Nix Super Skill exposes Nix tooling as MCP tools named nix.<area>.<action>, for example " +
-  "nix.eval, nix.build, nix.develop, nix.flake.show, nix.devenv.up and nix.knowledge.query. " +
-  "Use nix.search to find packages, nix.option for NixOS options, and nix.knowledge.query for Nix concepts. " +
-  "Tool arguments are validated against each tool's inputSchema; invalid arguments return JSON-RPC " +
-  "-32602 with structured issue details. Send initialize once per connection, then " +
-  "notifications/initialized before other requests.";
+  "When a task involves Nix, NixOS, nixpkgs, flakes, devenv, Home Manager or direnv, call a Nix tool " +
+  "before running the nix CLI; use the CLI only when no tool covers the operation or the command is " +
+  "interactive. Tools are named nix.<area>.<action>, for example nix.eval, nix.develop, nix.flake.show, " +
+  "nix.devenv.up and nix.knowledge.query. Hosts may prefix tool names with the server name - the suffix " +
+  "identifies the tool. Query nix.knowledge.query and nix.option before guessing option paths. Tool " +
+  "arguments are validated against each tool's inputSchema; invalid arguments return JSON-RPC -32602 " +
+  "with structured issue details.";
 
 export function mcpServerInfo(): { name: string; version: string } {
   return { name: MCP_SERVER_NAME, version: packageVersion() };

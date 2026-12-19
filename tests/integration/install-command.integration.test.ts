@@ -29,7 +29,13 @@ afterEach(async () => {
 function runCli(args: string[]): string {
   return execFileSync(process.execPath, [cli, ...args], {
     cwd: project,
-    env: { ...process.env, HOME: home },
+    env: {
+      ...process.env,
+      HOME: home,
+      // Pin the host config locations so an outer environment cannot leak in.
+      XDG_CONFIG_HOME: join(home, ".config"),
+      CLAUDE_CONFIG_DIR: join(home, ".claude"),
+    },
     encoding: "utf8",
   });
 }
@@ -65,13 +71,55 @@ describe("install CLI smoke test", () => {
     );
     expect(existsSync(join(home, ".config", "opencode", "skills", "nix-super-skill", "USAGE.md"))).toBe(true);
 
+    const pluginDir = join(home, ".config", "opencode", "plugins", "nix-super-skill");
+    expect(await readFile(join(pluginDir, "index.js"), "utf8")).toContain("./dist/integrations/opencode/plugin.js");
+    expect(existsSync(join(pluginDir, "dist", "integrations", "opencode", "plugin.js"))).toBe(true);
+    expect(existsSync(join(pluginDir, ".opencode", "skills", "nix-super-skill", "SKILL.md"))).toBe(true);
+    const agents = await readFile(join(home, ".config", "opencode", "AGENTS.md"), "utf8");
+    expect(agents).toContain("<!-- nix-super-skill:begin:opencode -->");
+    expect(agents).toContain("nix-super-skill_nix_*");
+
     const second = runCli(["install"]);
     expect(second).not.toContain("created");
+    expect(second).toContain("unchanged");
     expect(JSON.parse(await readFile(configPath, "utf8")).mcp.servers["nix-super-skill"].command).toEqual([
       process.execPath,
       cli,
       "mcp",
     ]);
+    expect(await readFile(join(home, ".config", "opencode", "AGENTS.md"), "utf8")).toBe(agents);
+  });
+
+  it("registers MCP but skips the plugin with --no-plugin", async () => {
+    runCli(["install", "--no-plugin"]);
+    expect(existsSync(join(home, ".config", "opencode", "plugins"))).toBe(false);
+    const config = JSON.parse(await readFile(join(home, ".config", "opencode", "opencode.json"), "utf8"));
+    expect(config.mcp.servers["nix-super-skill"].type).toBe("local");
+    // The instruction block is independent of plugin registration.
+    expect(existsSync(join(home, ".config", "opencode", "AGENTS.md"))).toBe(true);
+  });
+
+  it("installs Claude Code command files and the opt-in hook into an isolated CLAUDE_CONFIG_DIR", async () => {
+    const claudeDir = join(home, ".claude");
+    await mkdir(claudeDir, { recursive: true });
+    await writeFile(join(claudeDir, "settings.json"), JSON.stringify({ theme: "dark" }, null, 2) + "\n");
+
+    const output = runCli(["install", "--host", "claude", "--claude-hook"]);
+    expect(output).toContain("commands");
+    const commandsDir = join(claudeDir, "commands");
+    expect(existsSync(join(commandsDir, "nix-eval.md"))).toBe(true);
+    expect(existsSync(join(commandsDir, "nix-flake-init.md"))).toBe(true);
+    expect(existsSync(join(commandsDir, "nix:eval.md"))).toBe(false);
+    const evalCommand = await readFile(join(commandsDir, "nix-eval.md"), "utf8");
+    expect(evalCommand).toContain("allowed-tools: mcp__nix-super-skill__nix*");
+    expect(evalCommand).toContain("nix.eval");
+    expect(evalCommand).toContain("mcp__nix-super-skill__nix_eval");
+
+    const settings = JSON.parse(await readFile(join(claudeDir, "settings.json"), "utf8"));
+    expect(settings.theme).toBe("dark");
+    expect(settings.hooks.UserPromptSubmit).toHaveLength(1);
+    expect(settings.hooks.UserPromptSubmit[0].hooks[0].command).toContain("claude-hook");
+    // Idempotency of the same install is covered by the installer unit tests.
   });
 
   it("installs a project-scope Codex config", async () => {

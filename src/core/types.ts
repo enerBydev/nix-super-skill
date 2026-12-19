@@ -6,6 +6,8 @@ export interface NixConfig {
   sandbox: boolean;
   maxBuildTime: number; // ms
   nixpkgsPath?: string;
+  // Run commands through `direnv exec <dir>` when <dir>/.envrc exists.
+  direnvExec?: boolean;
 }
 
 export interface ToolResult<T = unknown> {

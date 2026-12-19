@@ -19,22 +19,56 @@ Layers:
 |--------|---------|
 | **Validated** | Executed with evidence: a deterministic check or a recorded agent session. |
 | **Blocked** | An attempt was made, but an external condition (trust, credentials, provider errors) prevented the layer from completing. |
+| **Generated, not tested** | The installer generated the host's documented configuration or files, but the host never loaded or executed them. |
 | **Not tested** | No attempt or no evidence yet. |
 | **N/A** | The layer does not apply to that host. |
 
 ## Matrix
 
-| Host | Discovery | Instructions | MCP | Tools | Hooks / slash commands |
-|------|-----------|--------------|-----|-------|------------------------|
-| Generic MCP stdio client | N/A (manual stdio config) | N/A | Validated | Validated | N/A |
-| OpenCode | Validated | Not tested | Validated (agent session) | Validated (agent session) | Not tested |
-| Claude Code | Validated (registration) | Not tested | Blocked (directory trust) | Not tested | Not tested |
-| Codex | Validated | Not tested | Validated | Validated | N/A |
-| Gemini | Not tested | Not tested | Not tested | Not tested | Not tested |
+| Host | Discovery | Instructions | MCP | Tools | Hooks / slash commands | Skill activation |
+|------|-----------|--------------|-----|-------|------------------------|------------------|
+| Generic MCP stdio client | N/A (manual stdio config) | N/A | Validated | Validated | N/A | N/A - the MCP client decides whether and how to surface a skill |
+| OpenCode | Validated | Validated (skill expanded on plugin attach; AGENTS.md not exercised) | Validated (agent session + deterministic proof) | Validated (agent session) | Validated (plugin load + prompt hook; deterministic proof) | **Deterministic attachment**: the activation plugin's `prompt` hook attaches the skill body to Nix-related prompts (validated by the CI proof). The proof proves attachment, not that the model calls a tool |
+| Claude Code | Validated (registration) | Not tested (managed `CLAUDE.md` block and command files generated) | Validated (MCP connect with seeded trust and raised timeout; untrusted dirs stay Pending approval; the 30 s default can time out, see #184) | Not tested | Not tested (files generated; adapter verified) | **Model-decided**: instructions, generated command files and an opt-in `UserPromptSubmit` hook adapter (host invocation not tested) can steer the model, but whether it calls a tool is not proven |
+| Codex | Validated | Not tested | Validated | Validated | N/A | **Model-decided**: the managed `AGENTS.md` block is an instruction only; instruction loading was NOT tested |
+| Gemini | Generated, not tested | Generated, not tested | Generated, not tested | Generated, not tested | Generated, not tested (no hook shipped) | **Model-decided**: discovery injects only the skill name and description; the model must call `activate_skill` and the user confirms. Generated, not tested, and the tool FQN is expected, never verified |
 
 Tested on 2026-12-09 with Node.js v24.22.3, Nix 2.35.6, OpenCode v2.4.3,
-Claude Code 2.1.337, and codex-cli 0.167.2. The Gemini CLI was not installed.
-Versions matter: host behavior changes between releases.
+Claude Code 2.1.337, and codex-cli 0.167.2. The Gemini CLI was not installed,
+so every Gemini cell above is generated configuration only: the installer
+writes the files Gemini documents, but no Gemini layer was executed.
+OpenCode plugin discovery and loading were re-checked on 2026-12-13 with
+OpenCode v2.4.3 in an isolated `HOME`, and the deterministic activation proof
+was executed on 2026-12-18 with the same version. Versions matter: host
+behavior changes between releases.
+
+## Deterministic vs model-decided
+
+No host can force a model to call a tool. The strongest host-level guarantee is
+a combination of:
+
+1. **Presence and discovery** - the skill files and the MCP server entry are
+   installed where the host looks for them.
+2. **A tool-first instruction** - `SKILL.md`, the managed `AGENTS.md` /
+   `CLAUDE.md` block, and the MCP server instructions tell the agent to call a
+   `nix.*` tool before the `nix` CLI.
+3. **Deterministic attachment** - where the host exposes a hook, the skill body
+   can be attached to a matching prompt without a model call. The OpenCode
+   activation plugin does this, and the CI proof asserts it.
+4. **An optional opt-in guard** - a host hook can add a reminder, but it stays
+   advisory and is off unless the user enables it.
+
+Everything after that is **model-decided**: whether the model actually calls
+`nix.eval` instead of running `nix eval`, and whether it reads `USAGE.md`
+before a mutating tool. No host-level test can prove that, because it requires a
+model turn. The recorded agent sessions in this matrix are evidence, not a
+deterministic proof.
+
+| Evidence | Establishes | Does not establish |
+|----------|-------------|--------------------|
+| `scripts/check-opencode-plugin.mjs` (CI job `opencode-host-proof`, strict mode) | The skill is attached (id and expanded body) to a Nix prompt, a control prompt stays clean, MCP is connected, and `/api/skill` lists the skill - with `resume: false`, no credentials and no model call | That the model calls a tool |
+| `scripts/check-host-matrix.mjs` (`npm run check:hosts`) | MCP protocol behavior, tool listing, and specific tool calls through the host's own client path (for example Codex app-server) | Any model decision |
+| Agent sessions recorded in the host details | That a real agent used the tools once, on the recorded versions | Reproducibility without a model and credentials |
 
 ## Installer (`nix-super-skill install`)
 
@@ -45,19 +79,50 @@ connected by the host itself during the checks below; everything else is
 
 | Host | Generated config | Status |
 |------|------------------|--------|
-| OpenCode | `mcp.servers.nix-super-skill` (`type: local`, `command: [node, <abs cli.js>, mcp]`) in `opencode.json`/`opencode.jsonc`, skill files in `skills/nix-super-skill/` | **Verified**: `opencode debug config --standalone` resolved the installed entry with an isolated `HOME` |
+| OpenCode | `mcp.servers.nix-super-skill` (`type: local`, `command: [node, <abs cli.js>, mcp]`) in `opencode.json`/`opencode.jsonc`, skill files in `skills/nix-super-skill/`, activation plugin in `plugins/nix-super-skill/`, managed block in `AGENTS.md` | **Verified**: `opencode debug config --standalone` resolved the installed MCP entry with an isolated `HOME`, and `opencode serve` loaded the installed plugin and attached the skill to a Nix prompt (see below) |
 | Codex | `[mcp_servers.nix-super-skill]` in `config.toml`, managed block in `AGENTS.md`, skill files in `skills/nix-super-skill/` | **Verified registration**: `codex mcp list --json` with an isolated `CODEX_HOME` returned the server as enabled stdio. Instruction loading from `AGENTS.md` was not exercised |
-| Claude Code | `mcpServers.nix-super-skill` in `.mcp.json` (project) or `~/.claude.json` (global), skill files in `skills/nix-super-skill/` | **Generated config**: `claude mcp list` reads the entry but reports `Pending approval` until the directory is trusted; the server was not health-checked |
+| Claude Code | `mcpServers.nix-super-skill` in `.mcp.json` (project) or `~/.claude.json` (global), skill files in `skills/nix-super-skill/`, managed block in `CLAUDE.md`, generated command files in `commands/nix-*.md`, and with `--claude-hook` the `UserPromptSubmit` hook in `settings.json` | **Generated config; MCP connect observed**: with the directory trusted and `MCP_TIMEOUT=180000`, `claude mcp list` and `claude mcp get` reported the stdio server as Connected. The default 30 s health check can report `Failed to connect - connection timed out` under load (startup is 36-52 s, see #184), and an untrusted directory stays at `Pending approval`. Command files and the hook adapter are covered by deterministic tests, but loading them in the host was not exercised |
+| Gemini | `mcpServers.nix-super-skill` (`command`, `args`) in `~/.gemini/settings.json` (global) or `.gemini/settings.json` (project), skill files in `skills/nix-super-skill/`, managed block in `GEMINI.md` | **Generated config, not tested**: the Gemini CLI was not installed. The tool name `mcp_nix-super-skill_nix.eval` is expected from the official docs and was never observed |
 
 The installer never edits a config in a way that drops other settings. JSONC
-comments and formatting are preserved by editing only the affected span.
-Malformed configs fail with a clear message and are left untouched: JSON/JSONC
-must parse, and TOML is structurally checked (closed table headers, no duplicate
+comments and formatting are preserved in OpenCode configs by editing only the
+affected span. Claude Code's `.mcp.json` and `~/.claude.json` must be strict
+JSON: a commented file is rejected during pre-flight and left untouched,
+because the Claude Code docs state that settings files are strict JSON and do
+not document JSONC for these two files. Malformed configs fail with a clear
+message and are left untouched: JSON/JSONC must parse, and TOML is structurally checked (closed table headers, no duplicate
 tables, balanced values, no root-level `mcp_servers` key) before and after the
 merge. This TOML check is intentionally minimal, not a full TOML parser.
 Modified files get a `<file>.bak` backup first, and Codex's
 `[mcp_servers.nix-super-skill]` table is updated in place even when its header
-has a trailing comment.
+has a trailing comment. The OpenCode plugin files are managed copies from the
+same package as the CLI, so a re-install refreshes them to the CLI version
+(with a backup) even without `--force`; user-editable skill files still need
+`--force`. `--no-plugin` skips only the plugin, keeping MCP and the
+instruction block, and `--dry-run` writes nothing.
+
+Global paths follow the host environment: OpenCode uses
+`$XDG_CONFIG_HOME/opencode` (default `~/.config/opencode`), Claude Code uses
+`$CLAUDE_CONFIG_DIR` (default `~/.claude`, including the user
+`.claude.json`), and Codex uses `$CODEX_HOME` (default `~/.codex`). An empty
+variable is treated as unset. Gemini uses `$GEMINI_CLI_HOME/.gemini` when
+`GEMINI_CLI_HOME` is set and `~/.gemini` otherwise (upstream
+`packages/core/src/utils/paths.ts` and `config/storage.ts`); the install API
+also exposes `geminiConfigDir`, the `.gemini` directory itself, not its
+parent (default `~/.gemini`).
+
+The managed instruction block is written to `AGENTS.md` for OpenCode
+(`$XDG_CONFIG_HOME/opencode/AGENTS.md` globally, project root with
+`--project`) and Codex, to `CLAUDE.md` for Claude Code
+(`$CLAUDE_CONFIG_DIR/CLAUDE.md` globally, project root with `--project`), and
+to `GEMINI.md` for Gemini (`~/.gemini/GEMINI.md` globally, project root with
+`--project`). Markers are host-specific
+(`<!-- nix-super-skill:begin:opencode -->`); Codex
+keeps the original `<!-- nix-super-skill:begin -->` markers so blocks written
+by earlier releases stay managed, and OpenCode/Codex can both own a block in
+the same project `AGENTS.md`. Unrelated content is preserved, an existing
+block is replaced in place, and incomplete or duplicated markers are rejected
+during pre-flight, before any file is written.
 
 ## Host details
 
@@ -66,7 +131,7 @@ has a trailing comment.
 The reference interoperability check uses the official MCP SDK client against the
 built server (`dist/cli.js mcp`) over real stdio. Observed:
 
-- `tools/list` returned 30 tools, including `nix.eval`, `nix.devenv.generate`,
+- `tools/list` returned 32 tools, including `nix.eval`, `nix.devenv.generate`,
   and `nix.pipeline.list`.
 - `nix.eval` with `{ "expression": "1 + 1" }` returned the text `2`.
 - `nix.devenv.generate` with `{ "projectDir": <temp>, "language": "rust" }`
@@ -85,32 +150,47 @@ Version: OpenCode v2.4.3.
 
 - **Discovery: validated.** In a project with an `opencode.json` MCP entry,
   `opencode debug config` resolved the server, including its command array.
-- **Instructions: packaged for discovery, loading not tested.** OpenCode V2
-  discovers skills only from `skills/<id>/SKILL.md` (global
+- **Instructions: skill expanded when attached; AGENTS.md not exercised.**
+  OpenCode V2 discovers skills only from `skills/<id>/SKILL.md` (global
   `~/.config/opencode/skills`, project `.opencode/skills`, plus the
-  `.claude/skills` and `.agents/skills` compatibility paths). The package now
+  `.claude/skills` and `.agents/skills` compatibility paths). The package
   ships `.opencode/skills/nix-super-skill/SKILL.md` with `name` and
   `description` frontmatter, next to the legacy
   `.opencode/skill/nix-super-skill/skill.yaml` and `USAGE.md` used by other
   hosts. A probe confirmed that `skills/<id>/SKILL.md` is discovered while
   `skills/<id>/skill.yaml` and the singular `skill/<id>/skill.yaml` are not.
-  Whether OpenCode loads the shipped skill end-to-end was not exercised: there
-  is no `opencode skill` subcommand in v2.4.3 to install it, and the server's
-  `GET /api/skill` endpoint returned an empty list even with a probe `SKILL.md`
-  in the global skills directory, so it provides no evidence either way.
-- **MCP and tools: validated by an agent session.** A real agent executed MCP
-  tools from this server. The deterministic script does not repeat this because
-  it would require an LLM call. `GET /api/mcp` in standalone mode also returned
-  an empty list for a project with a resolved MCP entry, so the HTTP API is not
-  authoritative outside a live session either.
-- **Hooks / slash commands: not tested.** OpenCode hooks are declared in
-  `skill.yaml`, but they were not exercised through the host. A global plugin
-  module under `~/.config/opencode/plugin/` was executed by an isolated
-  background service (confirmed with a marker file), so the plugin runtime does
-  load local modules. `GET /api/plugin` returned an empty list for it, and the
-  `tool.execute.before` callback did not fire for a successfully executed
-  `session.shell` API call (`echo hook-probe`, exit 0), so hook invocation
-  remains unverified without a model-driven tool call.
+  The plugin attach check above shows the host expands an attached skill id
+  into the full `<skill_content>` text. The installer's `AGENTS.md` block was
+  not exercised. `GET /api/skill` lists a skill only after it is registered
+  (the plugin registers `nix-super-skill` at the first prompt admission); an
+  earlier probe with a `SKILL.md` but no registration returned an empty list,
+  and the proof now asserts the skill appears after the Nix prompt.
+- **MCP and tools: validated by an agent session and by the proof.** A real
+  agent executed MCP tools from this server; the proof does not repeat that
+  because it needs a model. The proof does poll `GET /api/mcp` until the host
+  reports `nix-super-skill` as `connected`, which it did after the lazily
+  started MCP server finished its handshake. An earlier empty `GET /api/mcp`
+  was observed before that connection completed, so treat the endpoint as
+  authoritative only after polling to a terminal status.
+- **Hooks / slash commands: plugin load and prompt hook validated.**
+  OpenCode hooks are declared in `skill.yaml`, but they were not exercised
+  through the host. The V2 activation plugin (`nix-super-skill install` copies
+  it to `plugins/nix-super-skill/`) was loaded by a real `opencode serve` in an
+  isolated `HOME`, and its `prompt` hook attached the skill to a Nix prompt:
+  the enqueued message (`resume: false`, so no model call) carried the expanded
+  `<skill_content name="nix-super-skill">` text. Plugin discovery was probed
+  empirically on v2.4.3: both `plugin/` and `plugins/` are scanned, direct
+  `.js`/`.ts` files and immediate directories load, a directory without
+  `package.json` loads `index.js`, and a directory with `package.json`
+  `exports` loads the matching export (`main` alone is not used). `GET
+  /api/plugin` returned an empty list even for a loaded plugin, so the server
+  log (`loading plugin`) is the reliable marker. The `tool.execute.before`
+  callback did not fire for a successfully executed `session.shell` API call
+  (`echo hook-probe`, exit 0), so tool-hook invocation remains unverified
+  without a model-driven tool call, as does directive injection into the model
+  context. The `/nix` command was not exercised. The deterministic proof
+  below covers the plugin load, the expanded skill body, the control prompt,
+  the MCP connection and the skill listing.
 
 `opencode mcp list` is not authoritative for discovery. With the same project
 configuration that `debug config` resolved, it has shown different results across
@@ -122,6 +202,43 @@ runs and modes:
 
 Use `opencode debug config` before concluding that MCP is unavailable.
 
+**Deterministic activation proof.** `scripts/check-opencode-plugin.mjs`
+(also run by `npm run check:hosts` and by
+`tests/integration/opencode-plugin-host.integration.test.ts`) installs the
+built skill into an isolated `HOME` with its own XDG directories, starts
+`opencode serve` on an ephemeral loopback port, and asserts, without an LLM
+call or credentials:
+
+- the installer wrote the skill and the activation plugin under
+  `$XDG_CONFIG_HOME/opencode`, and nothing under `HOME/.config/opencode`;
+- the host log shows the plugin loading from the installed
+  `plugins/nix-super-skill` directory;
+- a Nix prompt enqueued with `resume: false` has `nix-super-skill` in
+  `payload.skills` **and** the expanded body (a marker line taken from the
+  installed `SKILL.md`, so an id alone fails);
+- a control prompt ("write me a haiku about penguins"), also
+  `resume: false`, has no `nix-super-skill` entry;
+- `GET /api/mcp` reports the server `connected` (polled with a bounded
+  timeout, because the MCP server connects lazily after the HTTP server);
+- `GET /api/skill` lists `nix-super-skill`.
+
+The proof raises only the host's MCP startup budget in the throwaway project
+config; it does not change the installer, the plugin or the MCP server.
+
+Locally it skips (not fails) when the `opencode` CLI or `dist/cli.js` is
+missing. Strict mode (`--strict`, alias `--require-build`) turns both into
+failures; the CI job uses it because it builds the project and installs the CLI
+first, so a skip there would be a silent pass. `npm run check:hosts` runs the
+proof in non-strict mode on purpose, matching its other host checks, which skip
+host CLIs that are not installed.
+
+The proof is bounded. Worst case for one run is about 12 minutes: install 2,
+server start 2, Nix prompt retry 2, control prompt 1, MCP connection 3, skill
+list 1, teardown. The CI job sets `timeout-minutes: 25`, which also covers
+checkout, `npm ci`, the build and the CLI install, so a hung run fails instead
+of consuming the default limit. CI pins the OpenCode CLI exactly to
+`@opencode/cli@2.4.3`, the version verified here.
+
 ### Codex
 
 Version: codex-cli 0.167.2.
@@ -130,11 +247,12 @@ Version: codex-cli 0.167.2.
   `codex mcp add nix-super-skill -- node <path>/dist/cli.js mcp` wrote
   `config.toml`, and `codex mcp list --json` returned the server with
   `enabled: true` and a `stdio` transport.
-- **Instructions: not tested.** No `AGENTS.md` is shipped by this repository.
+- **Instructions: not tested.** The installer writes a managed
+  `AGENTS.md` block, but Codex instruction loading was not exercised.
 - **MCP: validated.** The deterministic check drives `codex app-server` over
   stdio JSON-RPC with an isolated `CODEX_HOME`. After `initialize`,
   `initialized`, and `thread/start`, `mcpServerStatus/list` reported
-  `runtimeStatus: connected` for `nix-super-skill`, with 30 tools and the
+  `runtimeStatus: connected` for `nix-super-skill`, with 32 tools and the
   server's advertised metadata. The app-server protocol is a Codex CLI
   interface, not a stable public API.
 - **Tools: validated.** Over the same app-server connection,
@@ -151,28 +269,117 @@ Version: Claude Code 2.1.337.
   `claude mcp add --scope project nix-super-skill -- node <path>/dist/cli.js mcp`
   wrote the server to the project `.mcp.json`; `claude mcp get nix-super-skill`
   reported `Scope: Project config`.
-- **Instructions: not tested.** Slash-command definitions exist in
-  `src/integrations/claudecode/slash-commands/`, but installing and loading them
-  in Claude Code was not verified.
-- **MCP: blocked by directory trust.** In a directory that Claude Code has not
-  trusted, the server stays at `⏸ Pending approval (run claude to approve)` and
-  is not health-checked. `claude mcp list` also reports other user-scope servers
-  as `Not checked (folder not trusted)`. Approval happens through the
-  interactive workspace trust dialog; this CLI version documents no
-  non-interactive command or flag that grants trust. Non-interactive `-p` mode
-  skips the trust dialog, but it runs a model turn, so it is outside this
-  no-LLM matrix. The check does not bypass the permission prompt.
+- **Instructions: not tested.** The installer writes a managed
+  `CLAUDE.md` block and one command file per catalog entry to
+  `<config>/commands/nix-*.md` (for example `/nix-eval`), but loading either
+  in Claude Code was not verified: it needs a trusted directory and a model
+  turn.
+- **MCP: validated connection with seeded trust and a raised timeout.**
+  With an isolated `HOME`/`CLAUDE_CONFIG_DIR` and the host's own trust state
+  seeded in `~/.claude.json` (`projects.<path>.hasTrustDialogAccepted: true`,
+  `enabledMcpjsonServers: ["nix-super-skill"]`), Claude Code starts the
+  registered stdio server, and `claude mcp get nix-super-skill` reports
+  `Status: Connected` when `MCP_TIMEOUT=180000` is set. Startup measured
+  36-52 s on the loaded validation host against the 30 s default, tracked in
+  #184. Without trust the server stays at `⏸ Pending approval`, and
+  `claude mcp list` reports other user-scope servers as `Not checked (folder
+  not trusted)`. The check seeds the host's own trust state; it does not bypass
+  the permission prompt. Tool listing and calls still need a model turn and
+  were not exercised.
 - **Tools: not tested.** Agent runs were blocked by provider model errors.
-- **Hooks / slash commands: not tested.** Slash-command files exist in
-  `src/integrations/claudecode/slash-commands/`, but loading them in the host
-  was not verified.
+- **Hooks / slash commands: generated and adapter-verified; host invocation not tested.**
+  `install --host claude` writes command files and, with `--claude-hook`, merges a
+  `UserPromptSubmit` hook into `settings.json`. The adapter (`nix-super-skill
+  claude-hook`) reads the documented stdin payload and prints
+  `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"..."}}`
+  only for Nix-related prompts (or when forced). Claude Code actually invoking the
+  registered hook was not exercised, because that needs a trusted directory and a
+  model turn.
+
+Verified-vs-expected for the Claude Code layers:
+
+| Layer | Status | Evidence |
+|-------|--------|----------|
+| MCP connection | **Validated with seeded trust and a raised timeout** | With `projects.<path>.hasTrustDialogAccepted: true` and `enabledMcpjsonServers: ["nix-super-skill"]`, the host starts the server and `claude mcp get` reports `Status: Connected` under `MCP_TIMEOUT=180000`; startup took 36-52 s on the loaded validation host against the 30 s default (#184). Tool listing and calls were not exercised. |
+| Slash command files | **Generated and format-checked** | 15 files under `<config>/commands/`; tests assert YAML frontmatter (`description`, `argument-hint`, the `mcp__nix-super-skill__nix*` allowed-tools glob for read-only tools), `$ARGUMENTS`, the canonical tool name, and both possible callable spellings. The host loading them was not executed. |
+| Hook registration | **Generated and merge-verified** | `settings.json` keeps pre-existing hooks and settings, stays valid JSON, and a second install is a no-op. |
+| Hook adapter | **Verified against the documented contract** | Realistic payloads from the docs produce the expected `additionalContext`; empty or invalid stdin exits 0 with no output. The host invoking it was not executed. |
+
+Activation path for Claude Code: the managed `CLAUDE.md` block (always
+loaded when the host loads instructions), the opt-in `UserPromptSubmit` hook
+(detects Nix intent with `detectNixIntent` and injects the protocol), and the
+manual `/nix-*` commands (one per catalog entry). None of the three was
+observed inside a live Claude Code session.
+
+MCP tool naming is only partly verified. The documented full name is
+`mcp__<server>__<tool>`, so the server prefix is certain, but the official
+permissions reference only says that characters such as `.` become `_` in MCP
+names (<https://code.claude.com/docs/en/permissions>) without pinning whether a
+plain server's tool segment keeps the dot in `nix.eval`. Because the MCP
+connection stays `Pending approval` until the directory is trusted (and
+listing tools needs a model turn), the dot-vs-underscore form is **UNVERIFIED**.
+The implementation therefore does not assert one spelling: command
+`allowed-tools` uses the `mcp__nix-super-skill__nix*` glob (allow-rule globs
+after a literal `mcp__<server>__` prefix are documented), the prose names the
+canonical `nix.eval` tool, and the agent is told to use the exact callable name
+shown by `/mcp`.
+
+The hook contract was verified against the official reference
+(<https://code.claude.com/docs/en/hooks>): stdin is one JSON object with
+`session_id`, `transcript_path`, `cwd`, `permission_mode`, `hook_event_name`
+and `prompt`; on exit 0, plain stdout or
+`hookSpecificOutput.additionalContext` is added as context. The adapter never
+executes the prompt.
 
 ### Gemini
 
 The Gemini CLI was not installed (`gemini: command not found`), so no layer was
-tested. This repository ships no Gemini-specific integration; only the generic
-MCP server could apply in principle. Do not claim Gemini support without running
-the matrix on a machine where the CLI is available.
+executed. What the repository ships is **generated configuration**, based on the
+official Gemini CLI documentation, not on a run:
+
+- **Discovery: generated, not tested.** `nix-super-skill install --host gemini`
+  writes `mcpServers.nix-super-skill` with `command` and `args` to
+  `~/.gemini/settings.json` (global; `$GEMINI_CLI_HOME/.gemini/settings.json`
+  when `GEMINI_CLI_HOME` is set) or `<project>/.gemini/settings.json`
+  (project), and copies `SKILL.md`/`USAGE.md` to
+  `~/.gemini/skills/nix-super-skill/` (global) or
+  `<project>/.gemini/skills/nix-super-skill/` (project). Gemini documents
+  `settings.json` as strict JSON (no JSONC), so a JSONC settings file is
+  rejected untouched with a clear error.
+- **Instructions: generated, not tested.** A managed
+  `<!-- nix-super-skill:begin:gemini -->` block is written to
+  `~/.gemini/GEMINI.md` (global) or `<project>/GEMINI.md` (project). Gemini's
+  skill discovery injects only the skill name and description into the system
+  prompt; the **model** decides to call `activate_skill`, the user confirms,
+  and only then is the SKILL.md body injected. Activation is therefore
+  model-decided, unlike the OpenCode plugin's prompt hook, and nothing here
+  proves the model will choose it.
+- **MCP: generated, not tested.** Gemini reads stdio servers from the top-level
+  `mcpServers` object. Its documented MCP tool naming is
+  `mcp_<serverName>_<toolName>`, with characters outside `[A-Za-z0-9_\-.:]`
+  replaced by `_`. This server's tools are therefore expected as
+  `mcp_nix-super-skill_nix.eval`: the dot in `nix.eval` is allowed, and the
+  server name `nix-super-skill` is untouched because hyphens are allowed.
+  Gemini's docs warn against underscores in server names because their tool
+  name parser splits the FQN on the first underscore after `mcp_`; that is
+  Gemini's rule, quoted from its documentation. Our own policy script
+  (`scripts/skill-manifest-policy.mjs`) does not parse FQNs at all: it strips
+  the hardcoded prefix `mcp_nix-super-skill_` from an example and matches the
+  remainder against the tool inventory. This is expected from the
+  documentation, never verified:
+  <https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md>.
+- **Tools: generated, not tested.** No Gemini tool listing or invocation was
+  executed.
+- **Hooks / slash commands: N/A.** No Gemini-specific hook or slash command is
+  shipped.
+
+The packaged `SKILL.md` follows the Agent Skills layout Gemini documents (a
+directory containing `SKILL.md`, with `name` and `description` frontmatter;
+the name matches its directory and is lowercase with hyphens):
+<https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/skills.md>.
+
+Do not claim Gemini support without running the matrix on a machine where the
+CLI is installed.
 
 ## Repeatable check
 
@@ -188,13 +395,21 @@ performs the deterministic, no-LLM checks:
   and `devenv.nix` artifacts, and the 7 pipelines;
 - resolves an OpenCode project MCP entry with `opencode debug config` and records
   the `opencode mcp list` status as information only;
+- runs the OpenCode activation proof (isolated `HOME`, installed plugin, Nix
+  prompt with id and expanded body, control prompt without the skill,
+  `GET /api/mcp` connection, `GET /api/skill` listing) in non-strict mode, so
+  a missing host CLI or build is skipped rather than failed. The
+  `opencode-host-proof` CI job runs the standalone script in strict mode
+  instead (`--strict`), with no credentials and no model call;
 - registers and discovers a Codex stdio server in an isolated `CODEX_HOME`,
   then drives `codex app-server` JSON-RPC to connect to it, verify the tool
   list, and call `nix.pipeline.list` and (when Nix is available) `nix.eval`;
 - registers a Claude Code project server in an isolated `HOME` and
   `CLAUDE_CONFIG_DIR`, then records the health-check status;
-- skips host CLIs that are not installed;
-- never calls an LLM.
+- skips host CLIs that are not installed; Gemini always skips, because its
+  install support is generated, not tested, and the check has no verified
+  non-LLM command for it;
+- never calls an LLM, and never reports Gemini as PASS.
 
 ```bash
 ONNXRUNTIME_NODE_INSTALL=skip npm ci
@@ -202,15 +417,23 @@ npm run build
 npm run check:hosts
 ```
 
-On the tested machine the summary was `11 passed, 0 failed, 1 skipped` (Gemini
-skipped). The script exits non-zero only when an executed deterministic check
-fails.
+On the machine used for the host proof the recorded summary was `23 passed, 0
+failed, 1 skipped` (Gemini skipped), including the 10 OpenCode proof checks. The
+script exits non-zero only when an executed deterministic check fails.
 
 ## Not claimed
 
 - Universal native support in any host.
-- Codex instruction loading (no `AGENTS.md` is shipped).
-- Claude Code MCP health or tool execution.
-- Gemini discovery, MCP, tools, or hooks.
-- OpenCode skill loading (the package ships a discoverable `SKILL.md`, but
-  loading it end-to-end was not tested), hook execution, or slash commands.
+- That any host forces the model to call a tool: attachment and instructions
+  are the limit (see Deterministic vs model-decided).
+- Codex instruction loading (the installer writes an `AGENTS.md` block, but
+  loading it was not exercised).
+- Claude Code MCP tool execution or model tool calls, `CLAUDE.md` loading, command-file
+  loading, or the registered hook actually being invoked by the host. The MCP
+  connection itself was observed as Connected with seeded trust and a raised
+  timeout (see above).
+- Gemini discovery, MCP, tools, hooks, skill activation, or `GEMINI.md` loading (the install configuration is generated only).
+- OpenCode `AGENTS.md` loading, model-context directive injection, tool-hook
+  execution, or the `/nix` slash command. What was validated is the plugin
+  loading from the installed `plugins/nix-super-skill/` directory and the
+  prompt hook attaching the skill (with `resume: false`, no model call).

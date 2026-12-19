@@ -53,6 +53,7 @@ npx -y nix-super-skill install
 # Choose the host and scope
 npx -y nix-super-skill install --host claude --project
 npx -y nix-super-skill install --host codex
+npx -y nix-super-skill install --host gemini
 
 # Preview without writing anything
 npx -y nix-super-skill install --dry-run
@@ -60,31 +61,80 @@ npx -y nix-super-skill install --dry-run
 
 | Option | Values | Default |
 |--------|--------|---------|
-| `--host` | `opencode`, `claude`, `codex` | `opencode` |
+| `--host` | `opencode`, `claude`, `codex`, `gemini` | `opencode` |
 | `--global` / `--project` | Install scope | `--global` |
 | `--dry-run` | Print the planned changes, write nothing | off |
 | `--force` | Overwrite skill files that differ from the packaged ones | off |
+| `--no-plugin` | Skip the OpenCode activation plugin; MCP is still registered | off |
+| `--claude-hook` | Also register the Claude Code `UserPromptSubmit` hook (requires `--host claude`) | off |
 
 What each host gets:
 
-| Host | Skill files | MCP registration |
-|------|-------------|------------------|
-| OpenCode | `~/.config/opencode/skills/nix-super-skill/` (global) or `.opencode/skills/nix-super-skill/` (project) | `mcp.servers.nix-super-skill` in `opencode.json`/`opencode.jsonc` |
-| Claude Code | `~/.claude/skills/nix-super-skill/` or `.claude/skills/nix-super-skill/` | `mcpServers.nix-super-skill` in `~/.claude.json` (global) or `.mcp.json` (project) |
-| Codex | `~/.codex/skills/nix-super-skill/` or `.codex/skills/nix-super-skill/` | `[mcp_servers.nix-super-skill]` in `config.toml`, plus a managed block in `AGENTS.md` |
+| Host | Skill files | MCP registration | Activation plugin | Extras | Instruction block |
+|------|-------------|------------------|-------------------|--------|-------------------|
+| OpenCode | `~/.config/opencode/skills/nix-super-skill/` (global) or `.opencode/skills/nix-super-skill/` (project) | `mcp.servers.nix-super-skill` in `opencode.json`/`opencode.jsonc` | `~/.config/opencode/plugins/nix-super-skill/` (global) or `.opencode/plugins/nix-super-skill/` (project); skip with `--no-plugin` | - | managed block in `~/.config/opencode/AGENTS.md` or `./AGENTS.md` |
+| Claude Code | `~/.claude/skills/nix-super-skill/` or `.claude/skills/nix-super-skill/` | `mcpServers.nix-super-skill` in `~/.claude.json` (global) or `.mcp.json` (project) | - | command files `commands/nix-*.md`; opt-in `UserPromptSubmit` hook in `settings.json` with `--claude-hook` | managed block in `~/.claude/CLAUDE.md` or `./CLAUDE.md` |
+| Codex | `~/.codex/skills/nix-super-skill/` or `.codex/skills/nix-super-skill/` | `[mcp_servers.nix-super-skill]` in `config.toml` | - | - | managed block in `~/.codex/AGENTS.md` or `./AGENTS.md` |
+| Gemini | `~/.gemini/skills/nix-super-skill/` or `.gemini/skills/nix-super-skill/` | `mcpServers.nix-super-skill` in `~/.gemini/settings.json` (global) or `.gemini/settings.json` (project) | - (activation is model-decided via `activate_skill`, not a plugin hook) | - | managed block in `~/.gemini/GEMINI.md` or `./GEMINI.md` |
+
+The OpenCode plugin is copied from the same package as the CLI (version-locked,
+no npm resolution at host startup) into the `plugins/` directory that OpenCode
+V2 scans, so its auto-attach hook loads without a `plugins` config entry. The
+managed instruction block (host-specific `<!-- nix-super-skill:begin:<host> -->`
+markers; Codex keeps the original un-suffixed markers) tells the agent to
+prefer the Nix tools over the `nix` CLI. Both are idempotent, and a
+pre-existing `AGENTS.md`/`CLAUDE.md` keeps its unrelated content.
+
+For Claude Code the installer also writes real command files
+(`<config>/commands/nix-*.md`, e.g. `/nix-eval`, `/nix-flake-init`) generated
+from the slash-command catalog, and with `--claude-hook` a
+`UserPromptSubmit` hook in `settings.json` that injects the Nix protocol only
+for Nix-related prompts. Command files are marked as managed: an unrelated
+file with the same name is never overwritten. The hook is off by default.
+Precedence for `claude-hook`: an explicit `--always` flag wins, then
+`NIX_SUPER_SKILL_CLAUDE_HOOK` (`never` = off, `always` = on), then Nix intent
+detection. Claude Code
+reports the MCP server as `Pending approval` until the directory is trusted,
+so the tools are not usable before that. The exact callable tool spelling
+(`mcp__nix-super-skill__nix.eval` vs `mcp__nix-super-skill__nix_eval`) is
+unverified, so `allowed-tools` uses the `mcp__nix-super-skill__nix*` glob and
+the installed text tells the agent to use the name shown by `/mcp`.
+
+Global directories honor the host environment: `XDG_CONFIG_HOME` for OpenCode
+(default `~/.config`), `CLAUDE_CONFIG_DIR` for Claude Code (default
+`~/.claude`), `CODEX_HOME` for Codex (default `~/.codex`) and
+`GEMINI_CLI_HOME` for Gemini (the config dir is `$GEMINI_CLI_HOME/.gemini`,
+default `~/.gemini`, matching upstream `paths.ts`/`storage.ts`). The install
+API also exposes `geminiConfigDir`, which is the `.gemini` directory itself,
+not its parent.
 
 The registered server launches this CLI with `node <absolute path to cli.js> mcp`;
 no npx or network lookup happens at MCP startup. OpenCode and Codex are verified
-(deterministic host checks resolve the generated configuration and connect);
-Claude Code's `.mcp.json` is read by the host but the server stays pending until
-the directory is trusted. See the
+(deterministic host checks resolve the generated configuration and connect),
+and a deterministic OpenCode activation proof runs in CI: the installed plugin
+must attach the skill id and its expanded body to a Nix prompt, leave a control
+prompt untouched, and show the MCP server connected in `GET /api/mcp` - all
+with `resume: false`, so no model call and no credentials are needed. In CI it
+runs in strict mode (a missing build or OpenCode CLI fails instead of
+skipping) inside a 25-minute job timeout. Claude Code's `.mcp.json` is read by
+the host: without directory trust the server stays pending, and with trust it
+connects (startup took 36-52 s, so raise `MCP_TIMEOUT` when the default 30 s
+times out, #184), but its tools were not exercised. Gemini
+configuration is generated but not tested: the CLI was not installed, so
+nothing was executed against the real host, and Gemini's skill activation is
+model-decided (`activate_skill` plus user confirmation), not a deterministic
+plugin hook. See the
 [host support and execution matrix](./docs/public/host-support.md).
 
-Then in OpenCode:
+Then in OpenCode (the canonical MCP names are `nix.*`; OpenCode prefixes the
+server, so direct tool names are `nix-super-skill_nix_*`, and Code Mode uses
+`tools["nix-super-skill"].nix_*` - see the
+[host support matrix](./docs/public/host-support.md) and the host-name table in
+`SKILL.md`):
 ```
-> Use tools.nix.flake.init to create a Rust project with devenv
-> Use tools.nix.devenv.up to start the dev environment
-> Use tools.nix.knowledge.query to ask "how to configure postgresql in nixos"
+> Use nix-super-skill_nix_flake_init to create a Rust project with devenv
+> Use nix-super-skill_nix_devenv_up to start the dev environment
+> Use nix-super-skill_nix_knowledge_query to ask "how to configure postgresql in nixos"
 ```
 
 ### Manual registration
@@ -106,7 +156,7 @@ args = ["-y", "nix-super-skill", "mcp"]
 
 Verify discovery with `codex mcp list`.
 
-Claude Code must trust the working directory before it health-checks the server. Slash commands such as `/nix:flake init` are available only when the host-specific integration files are installed.
+Claude Code must trust the working directory before it health-checks the server. `install --host claude` writes the command files (`/nix-eval`, `/nix-flake-init`, ...) and `--claude-hook` adds the optional prompt hook; loading them in the host was not exercised because it needs a trusted directory and a model turn.
 
 ### Standalone MCP Server
 
@@ -114,21 +164,42 @@ Claude Code must trust the working directory before it health-checks the server.
 npx nix-super-skill mcp
 ```
 
+### MCP prompts and resources
+
+Every MCP server registers the same prompts and read-only resources at startup:
+
+| Kind | Name / URI | Arguments | What it does |
+|------|------------|-----------|--------------|
+| Prompt | `nix-workflow` | `task` (required) | Prepends the tool-first protocol to the task: call `nix.*` tools before the nix CLI, and read USAGE.md before mutating operations. |
+| Prompt | `nix-knowledge` | `question` (required) | Template for `nix.knowledge.query` that asks for cited sources and honest mode/`degradedReason` reporting. |
+| Resource | `skill://nix-super-skill/SKILL.md` | - | Packaged SKILL.md quickstart (`text/markdown`, read-only). |
+| Resource | `skill://nix-super-skill/USAGE.md` | - | Packaged agent usage contract (`text/markdown`, read-only). |
+
+Hosts turn MCP prompts into user-invoked commands:
+
+- OpenCode: `/nix-super-skill:nix-workflow <task>` - verified: the connected server appears in `GET /api/command` as `nix-super-skill:nix-workflow`. Arguments are split like shell words, so quote a multi-word task: `/nix-super-skill:nix-workflow "build the dev shell"`.
+- Claude Code: `/mcp__nix-super-skill__nix-workflow` (expected naming, not verified here - the directory must be trusted first).
+- Other MCP clients: prompts appear in `prompts/list` and are invoked through the host's own UI; resources are listed with `resources/list` and read with `resources/read`.
+
+Unknown prompt names, missing required arguments, unknown resource URIs, and a missing packaged file are reported as clear errors instead of empty content.
+
 ### Host integration status
 
-Status per host and layer. "Validated" means an executable check or a recorded agent session, not universal support. See the [host support and execution matrix](./docs/public/host-support.md) for evidence and the deterministic check.
+Status per host and layer. "Validated" means an executable check or a recorded agent session, not universal support. "Generated, not tested" means the installer writes the host's documented configuration but the host never executed it. See the [host support and execution matrix](./docs/public/host-support.md) for evidence and the deterministic check.
 
 Layers: **discovery** (host finds the configuration), **instructions** (skill or instruction files loaded), **MCP** (server connection), **tools** (tool listing and invocation), **hooks / slash commands** (host-specific extensions).
 
 | Host | Discovery | Instructions | MCP | Tools | Hooks / slash commands |
 |------|-----------|--------------|-----|-------|------------------------|
 | Generic MCP client | N/A | N/A | Validated | Validated | N/A |
-| OpenCode | Validated | Not tested | Validated (agent session) | Validated (agent session) | Not tested |
-| Claude Code | Validated (registration) | Not tested | Blocked (directory trust) | Not tested | Not tested |
+| OpenCode | Validated | Validated (skill expanded on plugin attach) | Validated (agent session) | Validated (agent session) | Validated (plugin load + prompt hook) |
+| Claude Code | Validated (registration) | Not tested | Validated (connect with seeded trust and raised timeout; untrusted dirs stay Pending approval, see #184) | Not tested | Not tested (command files and hook adapter generated) |
 | Codex | Validated | Not tested | Validated | Validated | N/A |
-| Gemini | Not tested | Not tested | Not tested | Not tested | Not tested |
+| Gemini | Generated, not tested | Generated, not tested | Generated, not tested | Generated, not tested | Generated, not tested (no hook shipped) |
 
 Native discovery and loading differ by host. MCP interoperability does not imply that every host automatically installs the skill, registers hooks, or exposes slash commands. In OpenCode v2.4.3, `opencode debug config` resolves a project MCP server while `opencode mcp list` has been inconsistent (`connected`, `pending`, `failed`, or not listed); treat `debug config` as authoritative for discovery.
+
+The Gemini installer writes skill files, an `mcpServers` entry and a `GEMINI.md` block, but no Gemini layer has been executed (the CLI was not installed). Gemini discovers skills by injecting their name and description into the prompt and lets the **model** decide to call `activate_skill`; the user then confirms before the SKILL.md body is loaded. That is not deterministic like the OpenCode plugin's prompt hook.
 
 ### REST API
 
@@ -249,11 +320,18 @@ gh variable set MINING_NIXPKGS_QUERY --body postgresql
 
 ## Tools Reference
 
-The integrations expose the same 30 tools. This is the complete inventory; MCP `tools/list` (or `GET /tools` on the REST API) is authoritative for each tool's JSON Schema and argument names.
+The integrations expose the same 32 tools. This is the complete inventory; MCP `tools/list` (or `GET /tools` on the REST API) is authoritative for each tool's JSON Schema and argument names.
+
+The inventory uses the canonical MCP names (`nix.eval`). Hosts rename the same
+tool: OpenCode shows `nix-super-skill_nix_eval` directly and
+`tools["nix-super-skill"].nix_eval` in Code Mode, Claude Code is expected to use
+`mcp__nix-super-skill__<tool>` (the dot-vs-underscore form is unverified; the
+implementation allows both), and Codex/generic MCP clients keep the dotted
+name. See the [host support matrix](./docs/public/host-support.md).
 
 **Access** marks whether a tool is read-only or can mutate state. Mutating tools write files, store paths, processes, or system configuration, so they need explicit user intent and a concrete target.
 
-### Core (`tools.nix.*`)
+### Core (`nix.*`)
 | Tool | Access | Purpose |
 |------|--------|---------|
 | `eval` | Read-only | Evaluate a Nix expression or file (exactly one of `expression` or `file`) with timeout and output limits |
@@ -266,7 +344,7 @@ The integrations expose the same 30 tools. This is the complete inventory; MCP `
 
 `nix.option` note: `nixos-option` has no selective display, so the executor rejects a call when any display flag (`showType`, `showDescription`, `showDefault`, `showExample`) is `true`. The schema defaults them to `false`; setting one to `true` is rejected with an explanation that `nixos-option` always prints full details. When the executable is not on `PATH`, the tool falls back to evaluating nixpkgs locally with `nix eval` (nothing is installed) and reports `metadata.backend: "nixpkgs-eval"` with `degraded: true`; if that cannot run either, the error includes the `nix profile install nixpkgs#nixos-option` hint.
 
-### Flakes (`tools.nix.flake.*`)
+### Flakes (`nix.flake.*`)
 | Tool | Access | Purpose |
 |------|--------|---------|
 | `init` | Mutating | Initialize from a packaged template name or template flake reference into `targetDir` (`overwrite` is rejected; use an empty directory) |
@@ -275,7 +353,7 @@ The integrations expose the same 30 tools. This is the complete inventory; MCP `
 | `update` | Mutating | Update all or selected flake inputs (rewrites `flake.lock`) |
 | `template` | Read-only (`list`/`show`), Mutating (`create`) | List or show packaged templates, or create a project from one |
 
-### Devenv (`tools.nix.devenv.*`)
+### Devenv (`nix.devenv.*`)
 | Tool | Access | Purpose |
 |------|--------|---------|
 | `up` | Mutating | Start devenv processes with process-compose |
@@ -284,7 +362,15 @@ The integrations expose the same 30 tools. This is the complete inventory; MCP `
 | `validate` | Read-only | Validate `devenv.yaml` syntax and required fields |
 | `export` | Mutating | Export devenv configuration to Docker Compose or CI format |
 
-### NixOS (`tools.nix.nixos.*`)
+### Direnv (`nix.direnv.*`)
+| Tool | Access | Purpose |
+|------|--------|---------|
+| `generate` | Mutating (statically classified because `write` is a per-call argument; `write: false` only returns a preview and writes no file) | Generate `.envrc` (`use flake` or `use devenv`); returns content by default, writes only with `write: true`, and replaces an existing file only with `force` (kept as `.envrc.bak`) |
+| `status` | Read-only | Report whether direnv is on `PATH` and its version, whether `.envrc` exists, and whether it appears allowed (never executes it) |
+
+`nix.direnv.generate` never runs `direnv allow`: allowing an `.envrc` executes shell code, so trusting it stays a user action. `use flake` / `use devenv` need direnv plus nix-direnv (or devenv's direnv support). Set `nix.direnvExec: true` to run Nix commands through `direnv exec <dir>` when the command cwd has an `.envrc`.
+
+### NixOS (`nix.nixos.*`)
 | Tool | Access | Purpose |
 |------|--------|---------|
 | `rebuild` | Mutating | Rebuild the system configuration: `switch`, `boot`, `test`, `build-vm`, or `dry-activate` |
@@ -293,14 +379,14 @@ The integrations expose the same 30 tools. This is the complete inventory; MCP `
 | `hardware` | Mutating | Generate `hardware-configuration.nix` from `nixos-generate-config --show-hardware-config` |
 | `test` | Mutating | Build and run a NixOS VM test, or run `nixos-rebuild test` when `vm` is `false` |
 
-### Home Manager (`tools.nix.hm.*`)
+### Home Manager (`nix.hm.*`)
 | Tool | Access | Purpose |
 |------|--------|---------|
 | `switch` | Mutating | Apply a Home Manager configuration; requires an explicit `flake` or `config` (never an implicit one) |
 | `generate` | Mutating | Write `home.nix` for a username, with optional packages and dotfiles |
 | `news` | Read-only | Read Home Manager news entries (falls back to the releases page) |
 
-### Knowledge (`tools.nix.knowledge.*`)
+### Knowledge (`nix.knowledge.*`)
 | Tool | Access | Purpose |
 |------|--------|---------|
 | `query` | Read-only | Semantic search over indexed knowledge (docs, wiki, nixpkgs, examples) |
@@ -317,7 +403,7 @@ npx nix-super-skill knowledge --status   # only report the current index and dat
 npx nix-super-skill knowledge --force    # rebuild even when everything is already indexed
 ```
 
-### Pipelines (`tools.nix.pipeline.*`)
+### Pipelines (`nix.pipeline.*`)
 | Tool | Access | Purpose |
 |------|--------|---------|
 | `run` | Mutating (dry run is read-only) | Execute a composed YAML pipeline, or plan it with `dryRun: true` |
@@ -417,6 +503,7 @@ nix:
   experimentalFeatures: ["flakes", "nix-command", "ca-derivations"]
   sandbox: true
   maxBuildTime: 300000
+  direnvExec: false # run commands through `direnv exec <dir>` when <dir>/.envrc exists
 
 knowledgeGraph:
   embeddingsModel: "nomic-embed-text-v1"
@@ -433,7 +520,7 @@ updater:
   updateInterval: "24h"
 ```
 
-Configuration precedence is defaults → YAML → environment. Use `NIX_SUPER_SKILL_CONFIG` for a custom file. Common overrides include `NIX_SUPER_SKILL_NIX_BINARY`, `NIX_SUPER_SKILL_DATA_DIR`, `NIX_SUPER_SKILL_SANDBOX`, `NIX_SUPER_SKILL_MAX_BUILD_TIME`, `NIX_SUPER_SKILL_MIN_SCORE`, `NIX_SUPER_SKILL_VECTOR_BACKEND`, `NIX_SUPER_SKILL_LOG_LEVEL`, and `NIX_SUPER_SKILL_GITHUB_TOKEN` (or `GITHUB_TOKEN`).
+Configuration precedence is defaults → YAML → environment. Use `NIX_SUPER_SKILL_CONFIG` for a custom file. Common overrides include `NIX_SUPER_SKILL_NIX_BINARY`, `NIX_SUPER_SKILL_DATA_DIR`, `NIX_SUPER_SKILL_SANDBOX`, `NIX_SUPER_SKILL_MAX_BUILD_TIME`, `NIX_SUPER_SKILL_DIRENV_EXEC`, `NIX_SUPER_SKILL_MIN_SCORE`, `NIX_SUPER_SKILL_VECTOR_BACKEND`, `NIX_SUPER_SKILL_LOG_LEVEL`, and `NIX_SUPER_SKILL_GITHUB_TOKEN` (or `GITHUB_TOKEN`).
 
 ## Development
 
@@ -459,6 +546,7 @@ npm run rest
 - **Nix** with flakes enabled (`nix --version` ≥ 2.18)
 - **Devenv** (optional, for `nix.devenv.up`/`shell`; `nix.devenv.generate` writes `devenv.nix`)
 - **nixos-option** (optional: `nix.option`/`nix.nixos.option` use it when installed and otherwise fall back to a local nixpkgs evaluation; `nix profile install nixpkgs#nixos-option`)
+- **direnv** (optional, for `nix.direnv.*` and `nix.direnvExec`; pair it with nix-direnv)
 - Embedding models are loaded on demand through `@huggingface/transformers`; the first use may download model files
 
 ## Releases

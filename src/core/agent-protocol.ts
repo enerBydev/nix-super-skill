@@ -25,6 +25,12 @@ export interface MCPResource {
   description?: string;
   mimeType?: string;
   text?: string;
+  /**
+   * Lazily loaded content for file-backed resources, used when `text` is
+   * absent. It may throw (for example when the packaged file is missing);
+   * resources/read reports that error to the client.
+   */
+  read?: () => string | Promise<string>;
 }
 
 export interface MCPPrompt {
@@ -140,17 +146,24 @@ export class AgentProtocol {
       throw new Error(`Resource not found: ${uri}`);
     }
 
-    if (resource.text === undefined) {
+    const text = resource.text ?? (resource.read ? await resource.read() : undefined);
+    if (text === undefined) {
       throw new Error(`Resource has no text content: ${uri}`);
     }
     return {
-      contents: [{ uri, text: resource.text }],
+      contents: [{ uri, text }],
     };
   }
 
   // MCP Prompts
   listPrompts(): MCPPrompt[] {
-    return Array.from(this.prompts.values());
+    // The template is rendered by getPrompt only; listing it would duplicate
+    // the prompt text in every prompts/list response.
+    return Array.from(this.prompts.values()).map(({ name, description, arguments: args }) => ({
+      name,
+      description,
+      ...(args === undefined ? {} : { arguments: args }),
+    }));
   }
 
   async getPrompt(name: string, args: Record<string, string> = {}): Promise<{

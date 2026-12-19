@@ -5,6 +5,12 @@ import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { ClaudeCodeMCPServer } from "../../src/integrations/claudecode/mcp-server.js";
 import { CodexMCPServer } from "../../src/integrations/codex/mcp-server.js";
 import { errorResult, successResult, type Tool } from "../../src/core/types.js";
+import {
+  NIX_KNOWLEDGE_PROMPT,
+  NIX_WORKFLOW_PROMPT,
+  SKILL_MD_URI,
+  USAGE_MD_URI,
+} from "../../src/integrations/mcp-catalog.js";
 
 const tools: Tool[] = [
   {
@@ -66,11 +72,28 @@ async function exerciseServer(instance: object): Promise<void> {
     expect((invalid as { code?: number }).code).toBe(-32602);
     expect((invalid as { data?: { issues?: unknown[] } }).data?.issues?.length).toBe(1);
 
-    expect((await client.listResources()).resources).toEqual([]);
-    expect((await client.listPrompts()).prompts).toEqual([]);
+    const resources = await client.listResources();
+    expect(resources.resources.map((resource) => resource.uri)).toEqual([SKILL_MD_URI, USAGE_MD_URI]);
+    expect(resources.resources[0]).toMatchObject({ name: "SKILL.md", mimeType: "text/markdown" });
+    const usage = await client.readResource({ uri: USAGE_MD_URI });
+    expect(usage.contents[0]?.text).toContain("# Agent Usage Contract");
+
+    const prompts = await client.listPrompts();
+    expect(prompts.prompts.map((prompt) => prompt.name)).toEqual([NIX_WORKFLOW_PROMPT, NIX_KNOWLEDGE_PROMPT]);
+    const rendered = await client.getPrompt({
+      name: NIX_WORKFLOW_PROMPT,
+      arguments: { task: "inspect the flake" },
+    });
+    expect(rendered.messages[0]?.content).toMatchObject({
+      type: "text",
+      text: expect.stringContaining("inspect the flake"),
+    });
 
     await expect(client.readResource({ uri: "nix://missing" })).rejects.toThrow(/Resource not found/);
     await expect(client.getPrompt({ name: "missing" })).rejects.toThrow(/Prompt not found/);
+    await expect(client.getPrompt({ name: NIX_WORKFLOW_PROMPT, arguments: {} })).rejects.toThrow(
+      /Missing prompt argument: task/
+    );
   } finally {
     await client.close();
     await serverTransport.close();

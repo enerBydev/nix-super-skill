@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -8,7 +8,6 @@ import {
   createFlakeCheckTool,
   createFlakeUpdateTool,
   createFlakeTemplateTool,
-  createFlakeLockTool,
 } from "../../../src/skills/nix-flakes/tools/index.js";
 import { successResult } from "../../../src/core/types.js";
 
@@ -51,12 +50,6 @@ describe("nix-flakes tools", () => {
     const tool = createFlakeTemplateTool();
     expect(tool.name).toBe("nix.flake.template");
     expect(tool.parameters.required).toEqual([]);
-  });
-
-  it("should create flake.lock tool", () => {
-    const tool = createFlakeLockTool();
-    expect(tool.name).toBe("nix.flake.lock");
-    expect(tool.parameters.required).toContain("flake");
   });
 
   it("should list templates", async () => {
@@ -259,68 +252,5 @@ describe("python-pkg template output shape", () => {
     expect(flake).not.toContain("devenv.lib.mkShell");
     expect(flake).not.toContain("devenv.url");
     expect(flake).not.toContain("nixos-24.11");
-  });
-});
-
-describe("nix.flake.lock", () => {
-  let binDir: string | undefined;
-
-  afterEach(async () => {
-    vi.unstubAllEnvs();
-    if (binDir) await rm(binDir, { recursive: true, force: true });
-  });
-
-  async function installFakeNix(): Promise<string> {
-    binDir = await mkdtemp(join(tmpdir(), "fake-nix-"));
-    const argsFile = join(binDir, "args.txt");
-    const script = `#!/bin/sh
-printf '%s\\n' "$@" > "${argsFile}"
-case "$FAKE_NIX_MODE" in
-  fail) echo "lock failed" >&2; exit 1 ;;
-  invalid) echo "not json"; exit 0 ;;
-  *) echo '{"locked":true}' ;;
-esac
-`;
-    await writeFile(join(binDir, "nix"), script);
-    await chmod(join(binDir, "nix"), 0o755);
-    vi.stubEnv("PATH", `${binDir}:${process.env["PATH"] ?? ""}`);
-    return argsFile;
-  }
-
-  it("locks a flake and forwards inputs to the nix CLI", async () => {
-    const argsFile = await installFakeNix();
-    const result = await createFlakeLockTool().execute({ flake: "/tmp/flake", inputs: ["nixpkgs", "home-manager"] });
-
-    expect(result).toEqual(successResult({ locked: true }));
-    expect((await readFile(argsFile, "utf8")).trim().split("\n")).toEqual([
-      "flake", "lock", "--json",
-      "--input", "nixpkgs",
-      "--input", "home-manager",
-      "/tmp/flake",
-    ]);
-  });
-
-  it("reports CLI failures with the flake reference", async () => {
-    await installFakeNix();
-    vi.stubEnv("FAKE_NIX_MODE", "fail");
-    const result = await createFlakeLockTool().execute({ flake: "/tmp/flake" });
-
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.error).toContain("lock failed");
-      expect(result.metadata).toEqual({ flake: "/tmp/flake" });
-    }
-  });
-
-  it("reports invalid JSON output", async () => {
-    await installFakeNix();
-    vi.stubEnv("FAKE_NIX_MODE", "invalid");
-    const result = await createFlakeLockTool().execute({ flake: "/tmp/flake" });
-
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.error).toMatch(/JSON|Unexpected/i);
-      expect(result.metadata).toEqual({ flake: "/tmp/flake" });
-    }
   });
 });

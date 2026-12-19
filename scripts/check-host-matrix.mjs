@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { runOpenCodePluginProof } from "./lib/opencode-plugin-proof.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const cli = join(root, "dist", "cli.js");
@@ -146,6 +147,32 @@ async function checkGenericMcp() {
       else report(host, "tools", "FAIL", `nix.pipeline.list returned ${pipelineNames.length} pipelines`);
     } catch (error) {
       report(host, "tools", "FAIL", error instanceof Error ? error.message : String(error));
+    }
+
+    try {
+      const prompts = await client.listPrompts();
+      const promptNames = prompts.prompts.map((prompt) => prompt.name);
+      for (const required of ["nix-workflow", "nix-knowledge"]) {
+        if (!promptNames.includes(required)) throw new Error(`prompts/list is missing ${required}`);
+      }
+      const rendered = await client.getPrompt({ name: "nix-workflow", arguments: { task: "check the flake" } });
+      if (!JSON.stringify(rendered.messages).includes("check the flake")) {
+        throw new Error("prompts/get nix-workflow did not include the task argument");
+      }
+      report(host, "prompts", "PASS", `${promptNames.length} prompts listed and nix-workflow rendered the task`);
+
+      const resources = await client.listResources();
+      const resourceUris = resources.resources.map((resource) => resource.uri);
+      for (const required of ["skill://nix-super-skill/SKILL.md", "skill://nix-super-skill/USAGE.md"]) {
+        if (!resourceUris.includes(required)) throw new Error(`resources/list is missing ${required}`);
+      }
+      const usage = await client.readResource({ uri: "skill://nix-super-skill/USAGE.md" });
+      if (!usage.contents[0]?.text.includes("Agent Usage Contract")) {
+        throw new Error("resources/read USAGE.md did not return the usage contract");
+      }
+      report(host, "resources", "PASS", `${resourceUris.length} resources listed and USAGE.md read`);
+    } catch (error) {
+      report(host, "prompts/resources", "FAIL", error instanceof Error ? error.message : String(error));
     } finally {
       await client.close().catch(() => {});
       await removeDir(dataDir);
@@ -162,6 +189,12 @@ async function checkOpenCode() {
     return;
   }
   const version = versionOf("opencode");
+  // The deterministic activation proof is shared with
+  // scripts/check-opencode-plugin.mjs and the vitest host test; it reports
+  // through this matrix formatter. Non-strict on purpose: like the other host
+  // checks, the matrix skips a host CLI or build output that is absent
+  // locally. The CI job runs the standalone script in strict mode instead.
+  await runOpenCodePluginProof({ root, report });
   const projectDir = await mkdtemp(join(tmpdir(), "nss-opencode-"));
   try {
     await writeFile(
@@ -405,11 +438,19 @@ async function checkClaudeCode() {
 
 function checkGemini() {
   const host = "Gemini";
+  // The installer generates Gemini's documented configuration, but the CLI is
+  // not necessarily installed and this check has no verified non-LLM command,
+  // so Gemini is never reported as PASS.
   if (!commandExists("gemini")) {
-    report(host, "all layers", "SKIP", "gemini CLI not installed; no host-specific integration is shipped");
+    report(host, "all layers", "SKIP", "gemini CLI not installed; Gemini install support is generated, not tested");
     return;
   }
-  report(host, "all layers", "SKIP", `gemini CLI found (${versionOf("gemini")}) but this check has no verified, non-LLM command for it yet`);
+  report(
+    host,
+    "all layers",
+    "SKIP",
+    `gemini CLI found (${versionOf("gemini")}) but this check has no verified, non-LLM command; install support is generated, not tested`
+  );
 }
 
 console.log("nix-super-skill host execution checks (no LLM calls)");
