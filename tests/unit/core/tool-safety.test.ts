@@ -16,7 +16,7 @@ const manifest = parse(readFileSync(".opencode/skill/nix-super-skill/skill.yaml"
 };
 
 // Tools that exist in the codebase but are not part of the packaged manifest.
-const EXTRA_TOOLS = ["nix.flake.lock", "nix.gc"];
+const EXTRA_TOOLS = ["nix.gc"];
 
 function namedTool(name: string): Tool {
   return {
