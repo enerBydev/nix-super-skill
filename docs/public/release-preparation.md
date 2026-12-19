@@ -1,40 +1,38 @@
 # Next Release Preparation (from `develop`)
 
-Status: **prepared, not executed** (2026-12-18). This document is the working
-checklist for the next release after `v0.7.0`. It does not bump versions, create
+Status: **prepared, not executed** (2026-12-19). This document is the working
+checklist for the next release after `v0.8.0`. It does not bump versions, create
 tags or GitHub Releases, publish packages, or merge anything.
 
 ## Verified baseline
 
 | Item | Value | How it was verified |
 |------|-------|---------------------|
-| npm `latest` | `0.7.0` | `npm view nix-super-skill version` |
-| GitHub Release | `v0.7.0` (stable, latest) | `gh release list` |
-| `v0.7.0` tag commit | `0d1dbbb` (`chore(release): 0.7.0 (#155)`) | `git rev-parse v0.7.0^{commit}` |
-| `main` | `0d1dbbb` | `git log -1 origin/main` |
-| `develop` | `456ff21` (`feat(claude): install command files, strict JSON and opt-in prompt hook (#191)`) | `git log -1 origin/develop` |
-| `main..develop` | 12 commits, merge-base `0d1dbbb` | `git rev-list --count origin/main..origin/develop` |
-| Version metadata | `0.7.0` in `package.json`, `package-lock.json`, `.release-please-manifest.json`, `.opencode/skill/nix-super-skill/skill.yaml` | Direct inspection |
+| npm `latest` | `0.8.0` | `npm view nix-super-skill version` |
+| GitHub Release | `v0.8.0` (stable, latest) | `gh release list` |
+| `v0.8.0` tag commit | `35291ca` (`Merge pull request #195`, `chore(release): 0.8.0`) | `git rev-parse v0.8.0^{commit}` |
+| `main` | `35291ca` | `git log -1 origin/main` |
+| `develop` | `fdc3876` (`perf(mcp): answer initialize before building the skill context (#206)`) | `git log -1 origin/develop` |
+| `main..develop` | 10 commits, merge-base `35291ca` | `git rev-list --count origin/main..origin/develop` |
+| Version metadata | `0.8.0` in `package.json`, `package-lock.json`, `.release-please-manifest.json`, `.opencode/skill/nix-super-skill/skill.yaml` | Direct inspection |
 | `NPM_PUBLISH_ENABLED` | `true` | `gh variable list` |
 
 `main` is an ancestor of `develop` (the merge-base is `main` itself), so
 promotion carries no divergent history.
 
-The 12 commits in `main..develop`:
+The 10 commits in `main..develop`:
 
 ```text
-456ff21 feat(claude): install command files, strict JSON and opt-in prompt hook (#191)
-f473652 feat(install): add Gemini host support (unverified) (#183)
-8503f30 test(mining): wait for search start instead of a fixed sleep (#188)
-76f74b1 fix(tools): drop unregistered nix.flake.lock duplicate (#186)
-a2b9361 test(host): add deterministic OpenCode activation proof (#181)
-3478a38 feat(direnv): generate .envrc and optional direnv exec (#179)
-7386dd1 feat(mcp): register nix-workflow prompt and skill resources (#162) (#178)
-2641932 feat(install): register plugin and instruction blocks (#174)
-86fc4d2 feat(plugin): OpenCode V2 activation plugin entry (#161)
-26fd7af feat(activation): tool-first SKILL.md and MCP instructions (#160)
-534d9d4 Merge pull request #156 from enerBydev/sync/main-to-develop-v0-7-0
-fa21636 chore: merge main into develop after v0.7.0
+fdc3876 perf(mcp): answer initialize before building the skill context (#206)
+ef2bc1b test: replace fixed synchronization sleeps with deterministic waits (#190) (#205)
+39c947a test(host): prove that Codex loads the managed AGENTS.md block (#204)
+2891f15 chore(deps-dev): bump @types/node-cron from 3.0.11 to 4.6.0 (#176)
+0d7004f fix(mcp): executable bin, eval timeout and actionable startup errors (#202)
+8c00628 fix(gemini): register MCP servers where agy reads them (#201)
+23cb656 ci(deps): bump googleapis/release-please-action (#177)
+de909d6 test(host): add a repeatable Claude Code host check (#185) (#197)
+0fccc94 Merge pull request #196 from enerBydev/sync/main-to-develop-v0-8-0
+b6b5840 chore: merge main into develop after v0.8.0
 ```
 
 ## Version policy
@@ -49,13 +47,11 @@ Release Please uses the Node strategy with `bump-minor-pre-major: true`,
 | At least one `feat` | Minor (`0.8.0`) |
 | `!` or `BREAKING CHANGE:` | Minor (not `1.0.0`) |
 
-`main..develop` contains **7 `feat` commits**, 1 `fix`, 2 `test`, and 2
-merge/maintenance commits, with **no breaking-change markers**. The next
-release from `develop` is therefore **`0.8.0`** (a MINOR bump), not `0.7.1`.
+`main..develop` contains **no `feat` commits**: 2 `fix`, 3 `test`, 1 `perf`, 1 `chore` and 2 merge/maintenance commits, with **no breaking-change markers**. The next release from `develop` is therefore **`0.8.1`** (a PATCH bump), not `0.9.0`.
 
 Consequences:
 
-- `release/0.8.0` is only the intended version in the branch name; Release
+- `release/0.8.1` is only the intended version in the branch name; Release
   Please remains authoritative for the final version and changelog.
 - Do not hand-edit `package.json`, `package-lock.json`,
   `.release-please-manifest.json`, `.opencode/skill/nix-super-skill/skill.yaml`
@@ -66,17 +62,17 @@ Consequences:
 
 The branch policy in [branching.md](./branching.md) enforces:
 
-1. `release/0.8.0` is cut from `develop`.
-2. Optional QA runs on a temporary `staging/0.8.0`, which is created from the
-   release branch, accepts only the matching `release/0.8.0` as a PR source,
+1. `release/0.8.1` is cut from `develop`.
+2. Optional QA runs on a temporary `staging/0.8.1`, which is created from the
+   release branch, accepts only the matching `release/0.8.1` as a PR source,
    has no publication rights, and is deleted afterwards.
-3. `release/0.8.0` is promoted to `main` with a **merge commit** (never squash
+3. `release/0.8.1` is promoted to `main` with a **merge commit** (never squash
    or rebase). `main` requires up-to-date branches (`strict` status checks), so
    the promotion PR must be updated against its base before merging
    (`gh pr update-branch <PR>` or a merge of `main` into the release branch).
 4. After CI on `main` succeeds, Release Please opens (or updates) the release
    PR against `main`.
-5. Merging the release PR creates tag `v0.8.0` and the GitHub Release.
+5. Merging the release PR creates tag `v0.8.1` and the GitHub Release.
 6. The tag push starts `release.yml`, which verifies the tag/version match, runs
    `npm run verify`, and publishes to npm with Trusted Publishing (OIDC) and
    `--provenance`.
@@ -125,36 +121,36 @@ release prerequisite.
 
 ```bash
 git fetch origin --tags
-git switch -c release/0.8.0 origin/develop
-git push -u origin release/0.8.0
+git switch -c release/0.8.1 origin/develop
+git push -u origin release/0.8.1
 ```
 
 - [ ] Freeze `develop` for this release; stabilization fixes go to
-      `release/0.8.0` through conventional PRs.
+      `release/0.8.1` through conventional PRs.
 - [ ] Do not add features on the release branch.
 
 ### 2. QA staging
 
-`staging/0.8.0` is temporary, has no publication rights, and is deleted after
+`staging/0.8.1` is temporary, has no publication rights, and is deleted after
 QA.
 
 ```bash
-git switch -c staging/0.8.0 origin/release/0.8.0
-git push -u origin staging/0.8.0
+git switch -c staging/0.8.1 origin/release/0.8.1
+git push -u origin staging/0.8.1
 # CI triggers on the push; alternatively:
-gh workflow run ci.yml --ref staging/0.8.0
-gh run list --workflow ci.yml --branch staging/0.8.0 --limit 1
+gh workflow run ci.yml --ref staging/0.8.1
+gh run list --workflow ci.yml --branch staging/0.8.1 --limit 1
 ```
 
-- [ ] All required checks pass on `staging/0.8.0` (the same 12 contexts that
+- [ ] All required checks pass on `staging/0.8.1` (the same 12 contexts that
       protect `main`: Conventional Commit, Lint & TypeCheck, Integration Tests,
       E2E Tests, Benchmark Tests, Branch Policy, Review Dependencies,
       Unit Tests (Node 22/24), Coverage Gate and Build (Node 22/24)).
 - [ ] Delete staging when green:
 
 ```bash
-git push origin --delete staging/0.8.0
-git branch -d staging/0.8.0
+git push origin --delete staging/0.8.1
+git branch -d staging/0.8.1
 ```
 
 ### 3. Local verification on the release branch
@@ -177,7 +173,7 @@ summary on the development machine is recorded in
 ### 4. Promote to `main` with a merge commit
 
 ```bash
-gh pr create --base main --head release/0.8.0 \
+gh pr create --base main --head release/0.8.1 \
   --title "chore(release): promote 0.8.0" \
   --body-file /tmp/promotion-pr.md
 gh pr checks <PR> --watch
@@ -213,7 +209,7 @@ Review the release PR as an independent decision:
 gh pr merge <release-pr> --squash
 ```
 
-Merging this PR creates tag `v0.8.0` and the GitHub Release on `main`.
+Merging this PR creates tag `v0.8.1` and the GitHub Release on `main`.
 
 ### 6. OIDC publication
 
@@ -269,7 +265,7 @@ git merge-base --is-ancestor v0.8.0 origin/main && echo "tag is on main"
       provenance attestation is present.
 - [ ] Installed `skill.yaml` reports `version: 0.8.0` and `USAGE.md` exists.
 - [ ] CLI and package exports work from a clean consumer.
-- [ ] GitHub Release `v0.8.0` is stable, not a draft, and its tag is in `main`.
+- [ ] GitHub Release `v0.8.1` is stable, not a draft, and its tag is in `main`.
 
 ### 8. Back-merge `main -> develop`
 
@@ -291,7 +287,7 @@ git merge-base --is-ancestor v0.8.0 origin/develop && echo "develop contains v0.
 
 | Failure point | Action |
 |---------------|--------|
-| Wrong version in the release PR, before merge | Close/update the PR; fix commits on `release/0.8.0` or `develop`; let Release Please recompute |
+| Wrong version in the release PR, before merge | Close/update the PR; fix commits on `release/0.8.1` or `develop`; let Release Please recompute |
 | Tag created, verification failed before `npm publish` | Fix workflow/infrastructure issues and rerun the same tag only after a green `verify_only`; if the artifact itself is wrong, do not move the tag |
 | `npm publish` failed, version not in registry | Correct the cause, rerun `release.yml` with `release_tag=v0.8.0`; confirm the version is still absent first |
 | Published, registry readback timed out | Do not republish; the workflow already retries for 15 minutes. Verify `npm view nix-super-skill@0.8.0 version` manually |
