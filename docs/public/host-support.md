@@ -35,7 +35,8 @@ Layers:
 
 Tested on 2026-12-09 with Node.js v24.22.3, Nix 2.35.6, OpenCode v2.4.3,
 Claude Code 2.1.337, and codex-cli 0.167.2. The legacy Gemini CLI was not
-installed. On 2026-12-19 `agy` 1.6.1 was exercised for MCP registration only:
+installed system-wide; it was exercised from an isolated npm prefix. On
+2026-12-19 `agy` 1.6.1 was exercised for MCP registration only:
 with an isolated `HOME`, `agy mcp list` read the installer's entry from
 `~/.gemini/config/mcp_config.json`. Every other Gemini cell is generated
 configuration only: no authenticated agy session was run, so skill discovery,
@@ -397,9 +398,11 @@ that is **generated configuration** based on the official documentation:
 - **Project scope: not observed.** `agy mcp add` run from a project
   directory still wrote the user-level config, and `agy mcp list` from a
   project containing `.gemini/config/mcp_config.json` did not list that
-  server. The installer still writes the project-scope files because the
-  legacy gemini-cli documents project `settings.json`; agy's MCP config
-  appears to be user-level only.
+  server. The installer still writes both project-scope files (the legacy
+  CLI documents project `settings.json`), but neither CLI was observed to
+  read the project `config/mcp_config.json`: agy ignores project scope and
+  the legacy CLI reads only `settings.json`. agy's MCP config appears to be
+  user-level only.
 - **`settings.json`: legacy CLI only.** Our installer previously wrote only
   `mcpServers` in `settings.json`, which `agy mcp list` does not see. The
   legacy `@google/gemini-cli` 0.74.1, installed in an isolated prefix, did
