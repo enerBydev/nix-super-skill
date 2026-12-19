@@ -31,11 +31,16 @@ and the 32 tools). The context is built on the first `tools/list` or
 `src/integrations/opencode/lazy-skill.ts`), once per process:
 
 - a host health check completes without waiting for the stores or pipelines;
-- a broken data directory or configuration surfaces as a `-32603` error on
-  the first tool request instead of preventing the handshake;
+- logging and tracing are initialized eagerly (cheap, ~30 ms) so startup
+  warnings still reach stderr for a session that only performs the handshake;
+- a broken data directory surfaces as a `-32603` error on the first tool
+  request instead of preventing the handshake; configuration is still read
+  eagerly for logging, so an unreadable config file fails at startup;
 - `resources/*` and `prompts/*` never build it, because their catalog is
   registered eagerly and only tools need the context;
-- shutdown closes the stores only if the context was actually built.
+- shutdown closes the stores only if the context was actually built, and
+  repeated SIGINT/SIGTERM run that one shutdown and still exit with its code
+  (a rapid double SIGTERM exits 0 instead of killing the process).
 
 The OpenCode plugin path (`createOpenCodeSkill`) keeps eager initialization.
 `npm run bench:mcp-startup` measures the time to the `initialize` response.

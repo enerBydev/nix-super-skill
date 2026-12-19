@@ -181,12 +181,13 @@ npx nix-super-skill mcp
 ### MCP startup, timeouts, and npx caches
 
 The MCP server answers the `initialize` handshake before it builds the skill
-context (knowledge stores, pipeline definitions and the 32 tools); the context
-is built on the first `tools/list` or `tools/call` (#184). On the loaded
-development host (4 cores, load ~13) time to the initialize response went from
-a 5.6 s median to a 2.3 s median in a paired run (5 runs of each build,
-alternating; a second session measured 3.5 s -> 1.8 s as the load eased, and
-the within-session spread is ~1.3 s). What remains is loading the MCP SDK
+context (knowledge stores, pipeline definitions and the 32 tools); logging is
+initialized eagerly (it is cheap) and the context is built on the first
+`tools/list` or `tools/call` (#184). On the loaded
+development host (4 cores) the initialize median roughly halved in paired runs:
+5.6 s -> 2.3 s under load ~13, and 2.5 s -> 1.0 s in a later session as the
+load varied (5 runs of each build, alternating; within-session spread up to
+~1.3 s). What remains is loading the MCP SDK
 module graph - I/O bound, and not removable without replacing the server
 implementation. `npm run bench:mcp-startup` reproduces it (`--tools` also
 measures the first `tools/list`).

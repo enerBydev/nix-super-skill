@@ -12,14 +12,19 @@ import { fileURLToPath } from "node:url";
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const cli = join(root, "dist", "cli.js");
 
-// Budget for the initialize response. The host health check that motivated
-// #184 is 30 s, so a bound below it is the reliability property worth
-// enforcing; 20 s leaves 10 s of headroom for the host and for the scheduling
-// jitter of a loaded CI runner. On the development host (4 cores, load ~14)
-// the lazy path measured ~2.3 s median, so this number alone would not catch a
-// regression on a fast machine - that is what the blocked-data-directory test
-// below is for: it fails deterministically if the stores are opened before the
-// handshake. The budget catches a catastrophic slowdown on top of that.
+// Budget for the initialize response, kept at 20 s deliberately:
+// - it encodes the property the issue is about: the handshake must fit inside
+//   the 30 s host health check that #184 was filed against;
+// - the lazy path measured 1.0-3.4 s here (median ~2.3 s on a host at load
+//   ~13), so 20 s is >=6x headroom and a cold CI runner adds scheduling
+//   jitter, not a new module graph;
+// - it is a coarse ceiling, not the primary guard: on a pathologically
+//   saturated host even module loading can take tens of seconds (23.7 s was
+//   measured for a larger graph on the #184 host), so a timing flake here
+//   means the runner is as loaded as the host in the issue. The
+//   blocked-data-directory test below is the real guard: it fails
+//   deterministically, independent of machine speed, if the stores are opened
+//   before the handshake.
 const INITIALIZE_BUDGET_MS = 20_000;
 
 interface JsonRpcResponse {
@@ -133,9 +138,13 @@ function startSession(env: Record<string, string>): StdioSession {
   return session;
 }
 
-/** SIGTERM must run the CLI shutdown (exit 0) instead of hanging on the stores. */
-function terminateAndWait(session: StdioSession, timeoutMs = 10_000): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
-  session.child.kill("SIGTERM");
+/** The signals must run the CLI shutdown (exit 0) instead of hanging on the stores. */
+function terminateAndWait(
+  session: StdioSession,
+  signals: NodeJS.Signals[] = ["SIGTERM"],
+  timeoutMs = 10_000
+): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
+  for (const signal of signals) session.child.kill(signal);
   return new Promise((resolveExit, rejectExit) => {
     const timer = setTimeout(() => rejectExit(new Error("process did not exit after SIGTERM")), timeoutMs);
     session.exit.then(
@@ -217,8 +226,10 @@ describe("MCP initialize startup", () => {
         expect.arrayContaining(["nix.eval", "nix.knowledge.query", "nix.pipeline.list", "nix.devenv.generate"])
       );
 
-      // The stores built above are closed by the CLI shutdown on SIGTERM.
-      expect((await terminateAndWait(session)).code).toBe(0);
+      // The stores built above are closed by the CLI shutdown, and a rapid
+      // second SIGTERM awaits the same shutdown instead of killing the
+      // process by its default action.
+      expect(await terminateAndWait(session, ["SIGTERM", "SIGTERM"])).toEqual({ code: 0, signal: null });
     },
     120_000
   );

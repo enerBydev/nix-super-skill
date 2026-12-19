@@ -545,10 +545,10 @@ pin a version or use a global install.
 
 Since #184 the server answers `initialize` before it builds the skill context
 (knowledge stores, pipelines, 32 tools), so the handshake only waits for the
-process and the MCP SDK module graph. Measured on the loaded development host
-(4 cores, load ~13, 5 runs of alternating builds): median 5.6 s before and
-2.3 s after in one paired run, 3.5 s and 1.8 s in a second session as the load
-eased; the within-session spread is ~1.3 s. What remains is module loading,
+process, the cheap logging setup and the MCP SDK module graph. Measured on the loaded development host
+(4 cores, 5 runs of alternating builds): median 5.6 s before and 2.3 s
+after under load ~13, 2.5 s and 1.0 s in a later session as the load varied;
+the within-session spread is up to ~1.3 s. What remains is module loading,
 which is I/O bound and cannot be removed without replacing the server
 implementation. The first `tools/list` or `tools/call` pays the deferred
 skill build (median 6.3 s on the same host). `npm run bench:mcp-startup`

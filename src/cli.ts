@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import type { EventEmitter } from "node:events";
 import { realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -426,25 +427,65 @@ async function runKnowledgeCommand(args: string[]): Promise<void> {
 }
 
 /**
- * MCP stdio server. The transport starts and answers `initialize` first; the
- * skill (knowledge stores, pipelines, 32 tools) is built on the first
- * tools/list or tools/call, so a host health check never races the stores
- * (#184). Shutdown closes only the stores that were actually opened.
+ * Cheap observability init for the MCP path. The skill context is lazy, but
+ * logging and tracing must be configured before the transport starts so
+ * startup warnings (the missing pino-pretty notice, for example) still reach
+ * stderr for a session that only performs the handshake.
+ */
+async function initObservability(): Promise<void> {
+  const [{ loadConfig }, { initLogger }, { initTracing }] = await Promise.all([
+    import("./core/config.js"),
+    import("./core/logger.js"),
+    import("./core/tracing.js"),
+  ]);
+  const config = loadConfig();
+  initLogger(config.logging);
+  initTracing();
+}
+
+/**
+ * Installs SIGINT/SIGTERM handlers that run the graceful shutdown exactly
+ * once. `on` (not `once`) is deliberate: a second signal during the shutdown
+ * must not kill the process by its default action while the first one is
+ * still closing stores. Every signal awaits the same shutdown and the process
+ * exits with its code, so a rapid double SIGTERM still exits 0.
+ *
+ * `exit` and `signals` are injectable so this is tested without real signals.
+ */
+export function installShutdownHandlers(
+  skill: { shutdown: () => Promise<void> },
+  options: { exit?: (code: number) => void; signals?: EventEmitter } = {}
+): void {
+  const exit = options.exit ?? ((code: number) => process.exit(code));
+  const signals = options.signals ?? process;
+  let shuttingDown: Promise<void> | undefined;
+  const shutdown = (): void => {
+    shuttingDown ??= (async () => {
+      exit(await shutdownSkill(skill));
+    })();
+  };
+  signals.on("SIGINT", shutdown);
+  signals.on("SIGTERM", shutdown);
+}
+
+/**
+ * MCP stdio server. Logging is initialized eagerly (it is cheap), then the
+ * transport starts and answers `initialize`; the skill (knowledge stores,
+ * pipelines, 32 tools) is built on the first tools/list or tools/call, so a
+ * host health check never races the stores (#184). Shutdown closes only the
+ * stores that were actually opened.
  */
 async function runMcpCommand(): Promise<void> {
   const launchHint = mcpLaunchHint(resolveCliPath());
   if (launchHint) process.stderr.write(launchHint + "\n");
 
+  await initObservability();
   const [{ GenericMCPServer }, { createLazyOpenCodeSkill }] = await Promise.all([
     import("./integrations/generic/mcp-server.js"),
     import("./integrations/opencode/lazy-skill.js"),
   ]);
   const skill = createLazyOpenCodeSkill();
-  const shutdown = async (): Promise<void> => {
-    process.exit(await shutdownSkill(skill));
-  };
-  process.once("SIGINT", () => void shutdown());
-  process.once("SIGTERM", () => void shutdown());
+  installShutdownHandlers(skill);
 
   installStdioGuards();
   const server = new GenericMCPServer(() => skill.tools(), { transport: "stdio" });
@@ -469,11 +510,7 @@ async function runRestCommand(args: string[]): Promise<void> {
     import("./integrations/opencode/index.js"),
   ]);
   const skill = await createOpenCodeSkill();
-  const shutdown = async (): Promise<void> => {
-    process.exit(await shutdownSkill(skill));
-  };
-  process.once("SIGINT", () => void shutdown());
-  process.once("SIGTERM", () => void shutdown());
+  installShutdownHandlers(skill);
 
   const server = new RestAPI(skill.tools, {
     port,

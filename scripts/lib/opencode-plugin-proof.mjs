@@ -23,9 +23,9 @@ export const CONTROL_PROMPT = "write me a haiku about penguins";
 // arithmetic in docs/public/host-support.md).
 export const SERVER_START_TIMEOUT_MS = 120_000;
 // Since #184 the MCP server answers initialize before building the skill
-// context, so connecting is module loading only: a 2.3 s median over 5 runs
-// (2.2-3.4 s) on the loaded development host (4 cores, load ~13). 60 s keeps
-// >15x headroom for a cold runner instead of the old 180 s.
+// context, so connecting is module loading only: ~1-3 s on the loaded
+// development host (4 cores; medians 2.3 s under load ~13 and 1.0 s later).
+// 60 s keeps >15x headroom for a cold runner instead of the old 180 s.
 export const MCP_CONNECT_TIMEOUT_MS = 60_000;
 export const PROMPT_TIMEOUT_MS = 90_000;
 export const SKILL_LIST_TIMEOUT_MS = 60_000;
