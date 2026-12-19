@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { createOpenCodeSkill } from "./integrations/opencode/index.js";
+import { claudeHookOutput } from "./integrations/claudecode/hook.js";
 import { GenericMCPServer } from "./integrations/generic/mcp-server.js";
 import { RestAPI } from "./integrations/generic/rest-api.js";
 import { loadConfig, FullConfig } from "./core/config.js";
@@ -35,6 +36,7 @@ Commands:
   rest [--port N] [--host H]  Start the REST API (defaults: port 3000, host 127.0.0.1)
   update [--list] [--job N]   Start the updater scheduler, list jobs, or run one job now
   install [options]           Install the skill and register the MCP server for a host
+  claude-hook [--always]      Claude Code UserPromptSubmit hook adapter (reads JSON on stdin)
   knowledge [--status] [--force]
                               (Re)build the local knowledge index from packaged knowledge
   help                        Show this help
@@ -46,6 +48,11 @@ install options:
   --dry-run                    Print planned changes without writing
   --force                      Overwrite skill files that differ
   --no-plugin                  Skip OpenCode activation plugin registration (MCP is still registered)
+  --claude-hook                Register the Claude Code UserPromptSubmit hook (requires --host claude)
+
+The claude-hook adapter stays silent unless the prompt looks Nix-related.
+Precedence: --always (CLI) wins, then NIX_SUPER_SKILL_CLAUDE_HOOK
+(never = off, always = on), then Nix intent detection.
 
 Non-loopback REST hosts require NIX_SUPER_SKILL_AUTH_TOKEN.
 NIX_SUPER_SKILL_REST_ACCESS may be read-only, read-write, or admin.
@@ -180,6 +187,32 @@ async function runUpdateCommand(args: string[]): Promise<void> {
   }
 }
 
+async function readStdin(): Promise<string> {
+  // An interactive terminal has no hook payload; do not hang waiting for one.
+  if (process.stdin.isTTY) return "";
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Buffer | string));
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/**
+ * Claude Code UserPromptSubmit hook adapter. Invalid or empty stdin, a
+ * non-Nix prompt, or a disabled mode all exit 0 with no output; the adapter
+ * only ever echoes JSON context and never executes the prompt.
+ */
+export async function runClaudeHookCommand(args: string[]): Promise<void> {
+  let always = false;
+  for (const arg of args) {
+    if (arg === "--always") {
+      always = true;
+    } else {
+      throw new Error("Unknown claude-hook option: " + arg);
+    }
+  }
+  const output = claudeHookOutput(await readStdin(), { always });
+  if (output) process.stdout.write(output + "\n");
+}
+
 export async function runInstallCommand(
   args: string[],
   overrides: Partial<Pick<InstallOptions, "home" | "cwd" | "cliPath" | "execPath">> = {}
@@ -303,6 +336,11 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
 
   if (command === "install") {
     await runInstallCommand(args);
+    return;
+  }
+
+  if (command === "claude-hook") {
+    await runClaudeHookCommand(args);
     return;
   }
 

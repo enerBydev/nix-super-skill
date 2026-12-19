@@ -75,14 +75,24 @@ export function detectNixIntent(text: string, files: string[] = []): NixIntentRe
 }
 
 /**
- * Compact directive injected into the prompt/system context. Kept short on
+ * Compact protocol injected into the prompt/system context. Kept short on
  * purpose: it must steer the model without competing with the skill body.
+ * The tool directive is host-specific, so every host builds its own text from
+ * this one template. When `detected` is false the protocol was forced on a
+ * prompt without a Nix signal, and the text does not claim otherwise.
  */
-export const NIX_PROTOCOL_TEXT = [
-  "Nix work detected: before running the nix CLI, call a Nix tool from the nix-super-skill server.",
-  "In OpenCode the tools are named nix-super-skill_nix_* (for example nix-super-skill_nix_eval); if they are unavailable, continue with the nix CLI.",
-  "Read USAGE.md before using mutating tools (build, run, develop, devenv.*, nixos.*, hm.switch, pipeline.run) and never run them speculatively.",
-].join("\n");
+export function nixProtocolText(toolDirective: string, detected = true): string {
+  return [
+    (detected ? "Nix work detected: " : "Nix protocol enabled: ") +
+      "before running the nix CLI, call a Nix tool from the nix-super-skill server.",
+    toolDirective,
+    "Read USAGE.md before using mutating tools (build, run, develop, devenv.*, nixos.*, hm.switch, pipeline.run) and never run them speculatively.",
+  ].join("\n");
+}
+
+export const NIX_PROTOCOL_TEXT = nixProtocolText(
+  "In OpenCode the tools are named nix-super-skill_nix_* (for example nix-super-skill_nix_eval); if they are unavailable, continue with the nix CLI."
+);
 
 export interface SessionAttachState {
   /** True when this session still needs the skill attached. */
