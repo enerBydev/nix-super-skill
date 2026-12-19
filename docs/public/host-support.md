@@ -30,7 +30,7 @@ Layers:
 | Generic MCP stdio client | N/A (manual stdio config) | N/A | Validated | Validated | N/A | N/A - the MCP client decides whether and how to surface a skill |
 | OpenCode | Validated | Validated (skill expanded on plugin attach; AGENTS.md not exercised) | Validated (agent session + deterministic proof) | Validated (agent session) | Validated (plugin load + prompt hook; deterministic proof) | **Deterministic attachment**: the activation plugin's `prompt` hook attaches the skill body to Nix-related prompts (validated by the CI proof). The proof proves attachment, not that the model calls a tool |
 | Claude Code | Validated (registration) | Not tested (managed `CLAUDE.md` block and command files generated) | Validated (MCP connect with seeded trust and raised timeout; untrusted dirs stay Pending approval; the 30 s default can time out, see #184) | Not tested | Not tested (files generated; adapter verified) | **Model-decided**: instructions, generated command files and an opt-in `UserPromptSubmit` hook adapter (host invocation not tested) can steer the model, but whether it calls a tool is not proven |
-| Codex | Validated | Not tested | Validated | Validated | N/A | **Model-decided**: the managed `AGENTS.md` block is an instruction only; instruction loading was NOT tested |
+| Codex | Validated | Validated (instruction loading: the managed `AGENTS.md` block and a project `AGENTS.md` sentinel are model-visible in `codex debug prompt-input`; model behavior not tested) | Validated | Validated | N/A | **Model-decided**: the managed `AGENTS.md` block is an instruction only; loading it is validated, but whether the model follows it or calls a tool is not proven |
 | Gemini | Validated (`agy mcp list` reads the installed registration) | Generated, not tested | Not tested (connecting needs an authenticated agy session) | Not tested | N/A (no hook shipped) | **Model-decided**: discovery injects only the skill name and description; the model must call `activate_skill` and the user confirms. Generated, not tested, and the tool FQN is expected, never verified |
 
 Tested on 2026-12-09 with Node.js v24.22.3, Nix 2.35.6, OpenCode v2.4.3,
@@ -44,8 +44,9 @@ configuration only: no authenticated agy session was run, so skill discovery,
 OpenCode plugin discovery and loading were re-checked on 2026-12-13 with
 OpenCode v2.4.3 in an isolated `HOME`, and the deterministic activation proof
 was executed on 2026-12-18 with the same version. The deterministic Claude Code
-host proof was executed on 2026-12-19 with Claude Code 2.1.337. Versions matter:
-host behavior changes between releases.
+host proof was executed on 2026-12-19 with Claude Code 2.1.337, and the
+deterministic Codex instruction-loading proof was executed on 2026-12-19 with
+codex-cli 0.167.2. Versions matter: host behavior changes between releases.
 
 ## Deterministic vs model-decided
 
@@ -73,6 +74,7 @@ deterministic proof.
 |----------|-------------|--------------------|
 | `scripts/check-opencode-plugin.mjs` (CI job `opencode-host-proof`, strict mode) | The skill is attached (id and expanded body) to a Nix prompt, a control prompt stays clean, MCP is connected, and `/api/skill` lists the skill - with `resume: false`, no credentials and no model call | That the model calls a tool |
 | `scripts/check-host-matrix.mjs` (`npm run check:hosts`) | MCP protocol behavior, tool listing, and specific tool calls through the host's own client path (for example Codex app-server) | Any model decision |
+| `scripts/check-codex-instructions.mjs` | Codex renders the managed `AGENTS.md` block (global `$CODEX_HOME`) and a project `AGENTS.md` sentinel into its model-visible prompt input, and a never-written control sentinel is absent - offline, with no credentials and no model call | That the model follows the instruction or calls a tool |
 | Agent sessions recorded in the host details | That a real agent used the tools once, on the recorded versions | Reproducibility without a model and credentials |
 
 ## Installer (`nix-super-skill install`)
@@ -85,7 +87,7 @@ connected by the host itself during the checks below; everything else is
 | Host | Generated config | Status |
 |------|------------------|--------|
 | OpenCode | `mcp.servers.nix-super-skill` (`type: local`, `command: [node, <abs cli.js>, mcp]`) in `opencode.json`/`opencode.jsonc`, skill files in `skills/nix-super-skill/`, activation plugin in `plugins/nix-super-skill/`, managed block in `AGENTS.md` | **Verified**: `opencode debug config --standalone` resolved the installed MCP entry with an isolated `HOME`, and `opencode serve` loaded the installed plugin and attached the skill to a Nix prompt (see below) |
-| Codex | `[mcp_servers.nix-super-skill]` in `config.toml`, managed block in `AGENTS.md`, skill files in `skills/nix-super-skill/` | **Verified registration**: `codex mcp list --json` with an isolated `CODEX_HOME` returned the server as enabled stdio. Instruction loading from `AGENTS.md` was not exercised |
+| Codex | `[mcp_servers.nix-super-skill]` in `config.toml`, managed block in `AGENTS.md`, skill files in `skills/nix-super-skill/` | **Verified registration and instruction loading**: `codex mcp list --json` with an isolated `CODEX_HOME` returned the server as enabled stdio, and `codex debug prompt-input` rendered the managed `$CODEX_HOME/AGENTS.md` block and a project `AGENTS.md` sentinel into the model-visible prompt input (model behavior not tested) |
 | Claude Code | `mcpServers.nix-super-skill` in `.mcp.json` (project) or `~/.claude.json` (global), skill files in `skills/nix-super-skill/`, managed block in `CLAUDE.md`, generated command files in `commands/nix-*.md`, and with `--claude-hook` the `UserPromptSubmit` hook in `settings.json` | **Generated config; MCP connect observed**: with the directory trusted and `MCP_TIMEOUT=180000`, `claude mcp list` and `claude mcp get` reported the stdio server as Connected. The default 30 s health check can report `Failed to connect - connection timed out` under load (startup is 36-52 s, see #184), and an untrusted directory stays at `Pending approval`. Command files and the hook adapter are covered by deterministic tests, but loading them in the host was not exercised |
 | Gemini | `mcpServers.nix-super-skill` (`command`, `args`) in `~/.gemini/config/mcp_config.json` (agy, the current CLI) and `~/.gemini/settings.json` (legacy gemini-cli), or the same pair under `<project>/.gemini` for `--project`; skill files in `skills/nix-super-skill/`; managed block in `GEMINI.md` | **Verified registration**: `agy mcp list` with an isolated `HOME` listed `nix-super-skill` as enabled stdio after `install --host gemini`, and a second install left both files byte-identical. The legacy `@google/gemini-cli` 0.74.1 also listed the `settings.json` entry (`gemini mcp list`; disabled in an untrusted folder). The tool name `mcp_nix-super-skill_nix.eval` is expected from the official docs and was never observed |
 
@@ -259,8 +261,9 @@ Version: codex-cli 0.167.2.
   `codex mcp add nix-super-skill -- node <path>/dist/cli.js mcp` wrote
   `config.toml`, and `codex mcp list --json` returned the server with
   `enabled: true` and a `stdio` transport.
-- **Instructions: not tested.** The installer writes a managed
-  `AGENTS.md` block, but Codex instruction loading was not exercised.
+- **Instructions: validated for loading; model behavior not tested.** The
+  installer writes a managed `AGENTS.md` block, and the deterministic proof
+  below observes it in Codex's model-visible prompt input.
 - **MCP: validated.** The deterministic check drives `codex app-server` over
   stdio JSON-RPC with an isolated `CODEX_HOME`. After `initialize`,
   `initialized`, and `thread/start`, `mcpServerStatus/list` reported
@@ -272,6 +275,27 @@ Version: codex-cli 0.167.2.
   `nix.eval` with `{ "expression": "1 + 1" }` returned the text `2`.
 - **Hooks / slash commands: N/A.** No Codex-specific hooks or slash commands are
   shipped.
+
+**Deterministic instruction proof.** `scripts/check-codex-instructions.mjs`
+(also run by `npm run check:hosts`) installs the built skill with
+`nix-super-skill install --host codex` (global scope) into an isolated `HOME`
+and `CODEX_HOME`, so the real `~/.codex` is never touched, writes a
+project-level `AGENTS.md` containing a sentinel, and runs
+`codex debug prompt-input hello`, which renders the model-visible prompt input
+list as JSON offline, without credentials and without a model call. It asserts
+that:
+
+- the managed block text (`call a Nix tool before running the nix CLI`) is in
+  the rendered input;
+- the project-level sentinel is also in the rendered input, which shows Codex
+  loads `AGENTS.md` hierarchically;
+- a control sentinel that was never written is absent.
+
+The proof establishes **instruction loading only**: Codex feeds the block to
+the model. It does not prove that the model follows the instruction or calls a
+tool - that needs a model turn. It is bounded (install 120 s, prompt render
+60 s) and skips (not fails) when the `codex` CLI or `dist/cli.js` is missing;
+`--strict` (alias `--require-build`) turns both into failures for CI.
 
 ### Claude Code
 
@@ -484,6 +508,10 @@ performs the deterministic, no-LLM checks:
 - registers and discovers a Codex stdio server in an isolated `CODEX_HOME`,
   then drives `codex app-server` JSON-RPC to connect to it, verify the tool
   list, and call `nix.pipeline.list` and (when Nix is available) `nix.eval`;
+- runs the Codex instruction-loading proof (isolated `HOME`/`CODEX_HOME`,
+  managed block and project sentinel present in `codex debug prompt-input`,
+  never-written control sentinel absent) in non-strict mode, so a missing host
+  CLI or build is skipped rather than failed;
 - runs the Claude Code host proof (isolated `HOME` and
   `CLAUDE_CONFIG_DIR`, pre-seeded directory trust, raised `MCP_TIMEOUT`,
   recorded host spawn, `claude mcp get`/`mcp list`) in non-strict mode, so a
@@ -502,11 +530,7 @@ npm run build
 npm run check:hosts
 ```
 
-On the machine used for this change the summary was `30 passed, 0 failed, 0
-skipped` (agy present, legacy gemini CLI absent), including the 10 OpenCode
-proof checks, the Claude Code host proof and the Gemini registration proof. The
-script exits non-zero only when an executed deterministic check fails; a
-TIMEOUT is listed separately in the summary when it happens.
+On the machine used for this change the summary was `35 passed, 0 failed, 0 skipped` (agy present, legacy gemini CLI absent), including the 10 OpenCode proof checks, the Claude Code host proof, the Gemini registration proof, the Codex MCP check and the Codex instruction-loading proof. The script exits non-zero only when an executed deterministic check fails; a TIMEOUT is listed separately in the summary when it happens.
 
 ## MCP startup time and launcher
 
@@ -524,8 +548,9 @@ README section "MCP startup, timeouts, and npx caches" for cache cleanup and the
 - Universal native support in any host.
 - That any host forces the model to call a tool: attachment and instructions
   are the limit (see Deterministic vs model-decided).
-- Codex instruction loading (the installer writes an `AGENTS.md` block, but
-  loading it was not exercised).
+- That Codex follows the managed `AGENTS.md` instruction or calls a tool
+  because of it: the block is proven loaded into the prompt input, but model
+  behavior is not.
 - Claude Code model tool calls, `CLAUDE.md` loading, command-file loading,
   or the registered hook actually being invoked by the host. The MCP connection
   itself is covered by the deterministic proof (host spawn plus `✔ Connected`
