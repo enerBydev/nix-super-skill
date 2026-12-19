@@ -530,7 +530,7 @@ npm run build
 npm run check:hosts
 ```
 
-On the machine used for this change the summary was CHECK_HOSTS_SUMMARY, including the 10 OpenCode proof checks, the Claude Code host proof, the Gemini registration proof, the Codex MCP check and the Codex instruction-loading proof. The script exits non-zero only when an executed deterministic check fails; a TIMEOUT is listed separately in the summary when it happens.
+On the machine used for this change the summary was `35 passed, 0 failed, 0 skipped` (agy present, legacy gemini CLI absent), including the 10 OpenCode proof checks, the Claude Code host proof, the Gemini registration proof, the Codex MCP check and the Codex instruction-loading proof. The script exits non-zero only when an executed deterministic check fails; a TIMEOUT is listed separately in the summary when it happens.
 
 ## MCP startup time and launcher
 
