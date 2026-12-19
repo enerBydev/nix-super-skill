@@ -5,6 +5,42 @@ All notable changes to the Nix Super Skill will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0](https://github.com/enerBydev/nix-super-skill/compare/v0.7.0...v0.8.0) (2026-12-19)
+
+
+### Features
+
+* **activation:** tool-first SKILL.md and MCP instructions ([#160](https://github.com/enerBydev/nix-super-skill/issues/160)) ([26fd7af](https://github.com/enerBydev/nix-super-skill/commit/26fd7af42a258faa9afaf23cf455df2ec340df7b))
+* **claude:** install command files, strict JSON and opt-in prompt hook ([#191](https://github.com/enerBydev/nix-super-skill/issues/191)) ([456ff21](https://github.com/enerBydev/nix-super-skill/commit/456ff21d8acf826a195d17b1f4f5d1e1647e7367))
+* **direnv:** generate .envrc and optional direnv exec ([#179](https://github.com/enerBydev/nix-super-skill/issues/179)) ([3478a38](https://github.com/enerBydev/nix-super-skill/commit/3478a3826aa9e61619a8ee081df5ff800f43b076)), closes [#165](https://github.com/enerBydev/nix-super-skill/issues/165)
+* **install:** add Gemini host support (unverified) ([#183](https://github.com/enerBydev/nix-super-skill/issues/183)) ([f473652](https://github.com/enerBydev/nix-super-skill/commit/f473652243f9faad8f525eda38424b35f27e33ee))
+* **install:** register plugin and instruction blocks ([#174](https://github.com/enerBydev/nix-super-skill/issues/174)) ([2641932](https://github.com/enerBydev/nix-super-skill/commit/264193231545898cac59b8a45c5ca581c6e0f3c1))
+* **mcp:** register nix-workflow prompt and skill resources ([#162](https://github.com/enerBydev/nix-super-skill/issues/162)) ([#178](https://github.com/enerBydev/nix-super-skill/issues/178)) ([7386dd1](https://github.com/enerBydev/nix-super-skill/commit/7386dd1320a6a6fbe1019b8c51e10946ba56479b))
+* **plugin:** OpenCode V2 activation plugin entry ([#161](https://github.com/enerBydev/nix-super-skill/issues/161)) ([86fc4d2](https://github.com/enerBydev/nix-super-skill/commit/86fc4d2e1c085a95b8a631fa0a5e4a6fc874c57d))
+
+
+### Bug Fixes
+
+* **tools:** drop unregistered nix.flake.lock duplicate ([#186](https://github.com/enerBydev/nix-super-skill/issues/186)) ([76f74b1](https://github.com/enerBydev/nix-super-skill/commit/76f74b152c1d951e0a4b97acb95817cb5af3d97c))
+
+
+### Documentation
+
+* **hosts:** reconcile matrix with landed Claude and Gemini support ([#192](https://github.com/enerBydev/nix-super-skill/issues/192)) ([c5b207e](https://github.com/enerBydev/nix-super-skill/commit/c5b207e5c4c54706ea1c739204cc41bb53da311c))
+
+
+### Tests
+
+* **host:** add deterministic OpenCode activation proof ([#181](https://github.com/enerBydev/nix-super-skill/issues/181)) ([a2b9361](https://github.com/enerBydev/nix-super-skill/commit/a2b9361b6ed0c008f88a394c8fa9cd35f2f06ed9))
+* **mining:** wait for search start instead of a fixed sleep ([#188](https://github.com/enerBydev/nix-super-skill/issues/188)) ([8503f30](https://github.com/enerBydev/nix-super-skill/commit/8503f30b239471212c1167513d94f0cf858e5423)), closes [#180](https://github.com/enerBydev/nix-super-skill/issues/180)
+
+
+### Maintenance
+
+* merge main into develop after v0.7.0 ([fa21636](https://github.com/enerBydev/nix-super-skill/commit/fa21636ab051567661e4a0b2e646d04544d1ad41))
+* **release:** promote 0.8.0 to main ([17235ba](https://github.com/enerBydev/nix-super-skill/commit/17235ba2b48af6f35baa29f9a2252ecbe0a6874a))
+* sync main into develop after v0.7.0 ([534d9d4](https://github.com/enerBydev/nix-super-skill/commit/534d9d4f24ce40cefc49db3048949c4620b10aeb))
+
 ## [0.7.0](https://github.com/enerBydev/nix-super-skill/compare/v0.6.0...v0.7.0) (2026-12-13)
 
 
