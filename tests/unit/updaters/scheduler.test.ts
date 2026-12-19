@@ -82,17 +82,23 @@ describe("UpdaterScheduler", () => {
   it("prevents overlapping runs", async () => {
     let calls = 0;
     let release!: () => void;
+    let started!: () => void;
+    const runStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
     scheduler.registerJob({
       name: "overlap-job",
       cronExpression: "*/5 * * * *",
       run: () => new Promise<void>((resolve) => {
         calls++;
         release = resolve;
+        started();
       }),
     });
 
     const first = scheduler.runJobNow("overlap-job");
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    // Wait until the first run actually holds the overlap lock, not a guessed delay.
+    await runStarted;
     await scheduler.runJobNow("overlap-job");
     release();
     await first;

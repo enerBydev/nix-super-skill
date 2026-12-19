@@ -22,6 +22,29 @@ enforces it:
 - `notifications/initialized` before the handshake is ignored (notifications
   never get a response). After the handshake it is passed to the SDK.
 
+## Startup
+
+`nix-super-skill mcp` starts the stdio transport and answers `initialize`
+before it builds the skill context (knowledge stores, pipeline definitions
+and the 32 tools). The context is built on the first `tools/list` or
+`tools/call` (`AgentProtocol.ensureTools`, backed by
+`src/integrations/opencode/lazy-skill.ts`), once per process:
+
+- a host health check completes without waiting for the stores or pipelines;
+- logging and tracing are initialized eagerly (cheap, ~30 ms) so startup
+  warnings still reach stderr for a session that only performs the handshake;
+- a broken data directory surfaces as a `-32603` error on the first tool
+  request instead of preventing the handshake; configuration is still read
+  eagerly for logging, so an unreadable config file fails at startup;
+- `resources/*` and `prompts/*` never build it, because their catalog is
+  registered eagerly and only tools need the context;
+- shutdown closes the stores only if the context was actually built, and
+  repeated SIGINT/SIGTERM run that one shutdown and still exit with its code
+  (a rapid double SIGTERM exits 0 instead of killing the process).
+
+The OpenCode plugin path (`createOpenCodeSkill`) keeps eager initialization.
+`npm run bench:mcp-startup` measures the time to the `initialize` response.
+
 ## Error codes
 
 | Code | When |

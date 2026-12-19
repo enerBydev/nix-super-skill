@@ -10,6 +10,13 @@ import { registerMcpCatalog } from "../mcp-catalog.js";
 
 export type TransportType = "stdio";
 
+/**
+ * Tools for a server, either resolved up front or on first use. A function is
+ * called once, when tools/list or tools/call first needs the inventory, so the
+ * server can answer `initialize` before building an expensive tool set.
+ */
+export type McpToolSource = Tool[] | (() => Promise<Tool[]>);
+
 export interface GenericMCPServerConfig {
   transport: TransportType;
   /** Maximum size of a single incoming JSON-RPC message in bytes. */
@@ -21,9 +28,9 @@ export class GenericMCPServer {
   private server: Server;
   private readonly maxMessageBytes: number | undefined;
 
-  constructor(tools: Tool[], config: GenericMCPServerConfig) {
+  constructor(tools: McpToolSource, config: GenericMCPServerConfig) {
     this.maxMessageBytes = config.maxMessageBytes;
-    this.protocol = new AgentProtocol(tools);
+    this.protocol = new AgentProtocol(Array.isArray(tools) ? tools : [], Array.isArray(tools) ? {} : { loadTools: tools });
     registerMcpCatalog(this.protocol);
     this.server = createMcpServer(this.protocol);
   }

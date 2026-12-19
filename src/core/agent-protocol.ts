@@ -57,6 +57,15 @@ function measureArgumentBytes(args: Record<string, unknown>): number {
   }
 }
 
+export interface AgentProtocolOptions {
+  maxArgumentBytes?: number;
+  /**
+   * Resolves the tool inventory on first use (see ensureTools). It lets a
+   * server answer the MCP handshake before building an expensive tool set.
+   */
+  loadTools?: () => Promise<Tool[]>;
+}
+
 export class AgentProtocol {
   private tools: Map<string, Tool> = new Map();
   private validators: Map<string, ValidateFunction> = new Map();
@@ -64,12 +73,33 @@ export class AgentProtocol {
   private resources: Map<string, MCPResource> = new Map();
   private prompts: Map<string, MCPPrompt> = new Map();
   private maxArgumentBytes: number;
+  private loadTools: (() => Promise<Tool[]>) | undefined;
+  private toolsLoading: Promise<void> | undefined;
 
-  constructor(tools: Tool[] = [], options: { maxArgumentBytes?: number } = {}) {
+  constructor(tools: Tool[] = [], options: AgentProtocolOptions = {}) {
     this.maxArgumentBytes = options.maxArgumentBytes ?? DEFAULT_MAX_ARGUMENT_BYTES;
+    this.loadTools = options.loadTools;
     for (const tool of tools) {
       this.registerTool(tool);
     }
+  }
+
+  /**
+   * Registers lazily-provided tools exactly once. It is a no-op when the
+   * protocol was built with a plain tool array. A failed load is forgotten so
+   * a later request can retry instead of caching the failure forever.
+   */
+  async ensureTools(): Promise<void> {
+    if (!this.loadTools) return;
+    this.toolsLoading ??= this.loadTools()
+      .then((tools) => {
+        for (const tool of tools) this.registerTool(tool);
+      })
+      .catch((error: unknown) => {
+        this.toolsLoading = undefined;
+        throw error;
+      });
+    await this.toolsLoading;
   }
 
   registerTool(tool: Tool): void {

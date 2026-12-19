@@ -39,7 +39,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc && node scripts/copy-assets.mjs",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc && node scripts/copy-assets.mjs && node scripts/ensure-cli-mode.mjs",
     "dev": "tsx watch src/index.ts",
     "test": "vitest run --coverage",
     "test:unit": "vitest run --no-coverage tests/unit/",
@@ -47,6 +47,7 @@
     "test:e2e": "vitest run --no-coverage tests/e2e/",
     "test:benchmarks": "vitest run --no-coverage --reporter=default --reporter=json --outputFile.json=artifacts/benchmark-results.json tests/benchmarks/",
     "bench:vector": "node tests/benchmarks/vector-store-scale.bench.mjs",
+    "bench:mcp-startup": "node scripts/bench-mcp-startup.mjs",
     "test:coverage": "vitest run --coverage && node scripts/check-core-coverage.mjs",
     "test:watch": "vitest",
     "lint": "eslint src --ext .ts",
@@ -108,7 +109,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
-    "@types/node-cron": "^3.0.11",
+    "@types/node-cron": "^4.6.0",
     "@typescript-eslint/eslint-plugin": "^8.0.0",
     "@typescript-eslint/parser": "^8.0.0",
     "@vitest/coverage-v8": "5.1.2",

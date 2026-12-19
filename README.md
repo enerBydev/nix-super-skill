@@ -75,7 +75,7 @@ What each host gets:
 | OpenCode | `~/.config/opencode/skills/nix-super-skill/` (global) or `.opencode/skills/nix-super-skill/` (project) | `mcp.servers.nix-super-skill` in `opencode.json`/`opencode.jsonc` | `~/.config/opencode/plugins/nix-super-skill/` (global) or `.opencode/plugins/nix-super-skill/` (project); skip with `--no-plugin` | - | managed block in `~/.config/opencode/AGENTS.md` or `./AGENTS.md` |
 | Claude Code | `~/.claude/skills/nix-super-skill/` or `.claude/skills/nix-super-skill/` | `mcpServers.nix-super-skill` in `~/.claude.json` (global) or `.mcp.json` (project) | - | command files `commands/nix-*.md`; opt-in `UserPromptSubmit` hook in `settings.json` with `--claude-hook` | managed block in `~/.claude/CLAUDE.md` or `./CLAUDE.md` |
 | Codex | `~/.codex/skills/nix-super-skill/` or `.codex/skills/nix-super-skill/` | `[mcp_servers.nix-super-skill]` in `config.toml` | - | - | managed block in `~/.codex/AGENTS.md` or `./AGENTS.md` |
-| Gemini | `~/.gemini/skills/nix-super-skill/` or `.gemini/skills/nix-super-skill/` | `mcpServers.nix-super-skill` in `~/.gemini/settings.json` (global) or `.gemini/settings.json` (project) | - (activation is model-decided via `activate_skill`, not a plugin hook) | - | managed block in `~/.gemini/GEMINI.md` or `./GEMINI.md` |
+| Gemini | `~/.gemini/skills/nix-super-skill/` or `.gemini/skills/nix-super-skill/` | `mcpServers.nix-super-skill` in `~/.gemini/config/mcp_config.json` (agy, the current CLI) and `~/.gemini/settings.json` (legacy gemini-cli, which honors `GEMINI_CLI_HOME`); the same pair under `.gemini/` for `--project` | - (activation is model-decided via `activate_skill`, not a plugin hook) | - | managed block in `~/.gemini/GEMINI.md` or `./GEMINI.md` |
 
 The OpenCode plugin is copied from the same package as the CLI (version-locked,
 no npm resolution at host startup) into the `plugins/` directory that OpenCode
@@ -103,10 +103,14 @@ the installed text tells the agent to use the name shown by `/mcp`.
 Global directories honor the host environment: `XDG_CONFIG_HOME` for OpenCode
 (default `~/.config`), `CLAUDE_CONFIG_DIR` for Claude Code (default
 `~/.claude`), `CODEX_HOME` for Codex (default `~/.codex`) and
-`GEMINI_CLI_HOME` for Gemini (the config dir is `$GEMINI_CLI_HOME/.gemini`,
-default `~/.gemini`, matching upstream `paths.ts`/`storage.ts`). The install
-API also exposes `geminiConfigDir`, which is the `.gemini` directory itself,
-not its parent.
+`GEMINI_CLI_HOME` for the legacy Gemini CLI (its config dir is
+`$GEMINI_CLI_HOME/.gemini`, default `~/.gemini`, matching `paths.ts`/`storage.ts`).
+`agy` 1.6.1 was observed to read `~/.gemini` even when `GEMINI_CLI_HOME` is
+set, so the installer writes agy's `config/mcp_config.json` under `~/.gemini`
+and only the legacy `settings.json` (and the other legacy files) follow
+`GEMINI_CLI_HOME`. The install
+API also exposes `geminiConfigDir`, which moves every Gemini file (the
+`.gemini` directory itself, not its parent).
 
 The registered server launches this CLI with `node <absolute path to cli.js> mcp`;
 no npx or network lookup happens at MCP startup. OpenCode and Codex are verified
@@ -116,14 +120,24 @@ must attach the skill id and its expanded body to a Nix prompt, leave a control
 prompt untouched, and show the MCP server connected in `GET /api/mcp` - all
 with `resume: false`, so no model call and no credentials are needed. In CI it
 runs in strict mode (a missing build or OpenCode CLI fails instead of
-skipping) inside a 25-minute job timeout. Claude Code's `.mcp.json` is read by
-the host: without directory trust the server stays pending, and with trust it
-connects (startup took 36-52 s, so raise `MCP_TIMEOUT` when the default 30 s
-times out, #184), but its tools were not exercised. Gemini
-configuration is generated but not tested: the CLI was not installed, so
-nothing was executed against the real host, and Gemini's skill activation is
+skipping) inside a 25-minute job timeout. Claude Code starts registered servers
+only in a trusted directory; a deterministic Claude Code host proof runs in CI
+too: it installs into an isolated `HOME`/`CLAUDE_CONFIG_DIR`, pre-seeds that
+trust in the isolated config (never the real `~/.claude.json`), raises
+`MCP_TIMEOUT` and observes the host spawn the server and report `Connected`,
+with no credentials and no model call, inside a 20-minute job timeout. The
+default 30 s health check can still expire on a saturated machine: the server
+now answers the handshake before building the skill context (#184), but loading
+the MCP SDK modules is I/O bound (the pre-#184 measurement was 36-52 s under
+load), and its tools were not exercised. For Gemini, `agy` (Google
+Antigravity, the current Gemini agent CLI) was observed to read the installed
+MCP registration from `~/.gemini/config/mcp_config.json` with `agy mcp list`
+in an isolated `HOME`; `agy mcp list` needs no OAuth. Connecting to the
+server, tool listing, skill discovery and `GEMINI.md` loading still need an
+authenticated session and remain unverified, and skill activation is
 model-decided (`activate_skill` plus user confirmation), not a deterministic
-plugin hook. See the
+plugin hook. The legacy `@google/gemini-cli` 0.74.1 still reads the
+`settings.json` entry, so the installer writes both files. See the
 [host support and execution matrix](./docs/public/host-support.md).
 
 Then in OpenCode (the canonical MCP names are `nix.*`; OpenCode prefixes the
@@ -164,6 +178,45 @@ Claude Code must trust the working directory before it health-checks the server.
 npx nix-super-skill mcp
 ```
 
+### MCP startup, timeouts, and npx caches
+
+The MCP server answers the `initialize` handshake before it builds the skill
+context (knowledge stores, pipeline definitions and the 32 tools); logging is
+initialized eagerly (it is cheap) and the context is built on the first
+`tools/list` or `tools/call` (#184). On the loaded
+development host (4 cores) the initialize median roughly halved in paired runs:
+5.6 s -> 2.3 s under load ~13, and 2.5 s -> 1.0 s in a later session as the
+load varied (5 runs of each build, alternating; within-session spread up to
+~1.3 s). What remains is loading the MCP SDK
+module graph - I/O bound, and not removable without replacing the server
+implementation. `npm run bench:mcp-startup` reproduces it (`--tools` also
+measures the first `tools/list`).
+
+The server starts quickly once its modules are cached, but a **cold `npx`
+resolution can exceed a 60 s MCP client timeout**: measured on one machine,
+72 s with an empty npm cache versus 3.5 s warm (#189). Prefer a stable install
+over resolving the package at every MCP start:
+
+```bash
+npm install -g nix-super-skill && nix-super-skill install
+```
+
+Or pin the version in the client configuration
+(`npx -y nix-super-skill@0.8.0 mcp`). For development, run the built CLI
+directly - no npm resolution is involved: `node dist/cli.js mcp`.
+
+`~/.npm/_npx` keeps one directory per resolved package set and is never
+garbage-collected, so old versions accumulate; remove stale entries with
+`rm -rf ~/.npm/_npx` (the next `npx` call recreates what it needs).
+`npm cache clean --force` does not remove `_npx`.
+
+**Long evaluations:** `nix.eval` accepts an optional `timeoutMs` (integer,
+1000-3600000; default `nix.maxBuildTime`, 300000 ms = 5 min). When it expires,
+the error names the parameter to raise. The MCP client's request timeout must
+be at least as long as the server-side timeout, so raise both for long NixOS
+evaluations. If the server cannot start, the CLI prints the command, the
+resolved CLI path and mode, and the remedy on stderr.
+
 ### MCP prompts and resources
 
 Every MCP server registers the same prompts and read-only resources at startup:
@@ -194,12 +247,12 @@ Layers: **discovery** (host finds the configuration), **instructions** (skill or
 | Generic MCP client | N/A | N/A | Validated | Validated | N/A |
 | OpenCode | Validated | Validated (skill expanded on plugin attach) | Validated (agent session) | Validated (agent session) | Validated (plugin load + prompt hook) |
 | Claude Code | Validated (registration) | Not tested | Validated (connect with seeded trust and raised timeout; untrusted dirs stay Pending approval, see #184) | Not tested | Not tested (command files and hook adapter generated) |
-| Codex | Validated | Not tested | Validated | Validated | N/A |
-| Gemini | Generated, not tested | Generated, not tested | Generated, not tested | Generated, not tested | Generated, not tested (no hook shipped) |
+| Codex | Validated | Validated (instruction loading; model behavior not tested) | Validated | Validated | N/A |
+| Gemini | Validated (`agy mcp list` reads the installed registration) | Generated, not tested | Generated, not tested (connecting needs an authenticated agy session) | Not tested | N/A (no hook shipped) |
 
 Native discovery and loading differ by host. MCP interoperability does not imply that every host automatically installs the skill, registers hooks, or exposes slash commands. In OpenCode v2.4.3, `opencode debug config` resolves a project MCP server while `opencode mcp list` has been inconsistent (`connected`, `pending`, `failed`, or not listed); treat `debug config` as authoritative for discovery.
 
-The Gemini installer writes skill files, an `mcpServers` entry and a `GEMINI.md` block, but no Gemini layer has been executed (the CLI was not installed). Gemini discovers skills by injecting their name and description into the prompt and lets the **model** decide to call `activate_skill`; the user then confirms before the SKILL.md body is loaded. That is not deterministic like the OpenCode plugin's prompt hook.
+The Gemini installer writes skill files, an `mcpServers` entry to `config/mcp_config.json` (agy) and `settings.json` (legacy gemini-cli), and a `GEMINI.md` block. Only MCP registration discovery has been executed: `agy mcp list` in an isolated `HOME` listed `nix-super-skill` as enabled, and a second install was byte-identical. Whether agy loads skills or `GEMINI.md`, and whether it connects to the server, needs an authenticated session and was not tested. Gemini discovers skills by injecting their name and description into the prompt and lets the **model** decide to call `activate_skill`; the user then confirms before the SKILL.md body is loaded. That is not deterministic like the OpenCode plugin's prompt hook.
 
 ### REST API
 
@@ -334,7 +387,7 @@ name. See the [host support matrix](./docs/public/host-support.md).
 ### Core (`nix.*`)
 | Tool | Access | Purpose |
 |------|--------|---------|
-| `eval` | Read-only | Evaluate a Nix expression or file (exactly one of `expression` or `file`) with timeout and output limits |
+| `eval` | Read-only | Evaluate a Nix expression or file (exactly one of `expression` or `file`) with an optional `timeoutMs` and output limits |
 | `build` | Mutating | Build a derivation and return its store paths |
 | `run` | Mutating | Run a package ephemerally (executes the package's code) |
 | `develop` | Mutating | Run an argv command inside a flake devShell (`nix develop <flake> --command <argv...>`); returns exit code, stdout, stderr, timeout and duration |
@@ -487,7 +540,7 @@ Tool results are structured: `{ success, data?, error?, metadata? }`. Over MCP a
 | `Invalid arguments for <tool>: ... must have required property ...` (`metadata.code: INVALID_ARGUMENTS`) | The call does not match the tool's JSON Schema; nothing executed | Read the listed issues (all are reported at once), fix the arguments, and retry |
 | Pipeline `Missing required parameter: ...; Unknown parameters: ...; Parameter <name> must be ...` | Pipeline parameter validation failed; no step executed | Correct every reported value and retry |
 | `Nix binary not found: <binary>` (`metadata.code: NIX_NOT_FOUND`) | The configured Nix binary is not on `PATH` | Install Nix or set `nix.nixBinary` / `NIX_SUPER_SKILL_NIX_BINARY`; do not fake or assume the result |
-| `Nix command timed out after <ms>ms: <command>` (`metadata.code: TIMEOUT`) | The command exceeded its timeout and was killed; the process may have written partial output | Inspect whether an artifact was partially written before retrying, and raise `maxBuildTime` only if the work legitimately needs longer |
+| `Nix command timed out after <ms>ms: <command>` (`metadata.code: TIMEOUT`) | The command exceeded its timeout and was killed; the process may have written partial output | Inspect whether an artifact was partially written before retrying. For `nix.eval`, raise its `timeoutMs` parameter (max 3600000) or `nix.maxBuildTime`, and raise the MCP client request timeout to match |
 | `Nix command failed: <command>` (`metadata.code: COMMAND_FAILED`, with `exitCode` and truncated `stdout`/`stderr`) | Nix exited non-zero | Read the reported stderr; a timeout is never reported as success |
 | `Step <id> failed: <error>` | A pipeline step failed; earlier steps already ran | Inspect the `steps` array in the metadata for what completed before retrying |
 | MCP server disconnects or the client reports a transport error | The connection dropped; in-flight calls may have unknown outcome | Restart the client/server, re-list tools with `tools/list`, and re-check state before calling again |

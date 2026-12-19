@@ -22,15 +22,20 @@ export const CONTROL_PROMPT = "write me a haiku about penguins";
 // on slow module loading, but every wait is bounded (see the worst-case
 // arithmetic in docs/public/host-support.md).
 export const SERVER_START_TIMEOUT_MS = 120_000;
-export const MCP_CONNECT_TIMEOUT_MS = 180_000;
+// Since #184 the MCP server answers initialize before building the skill
+// context, so connecting is module loading only: ~1-3 s on the loaded
+// development host (4 cores; medians 2.3 s under load ~13 and 1.0 s later).
+// 60 s keeps >15x headroom for a cold runner instead of the old 180 s.
+export const MCP_CONNECT_TIMEOUT_MS = 60_000;
 export const PROMPT_TIMEOUT_MS = 90_000;
 export const SKILL_LIST_TIMEOUT_MS = 60_000;
 export const API_REQUEST_TIMEOUT_MS = 30_000;
 // OpenCode's default MCP startup budget is short enough that a slow machine can
 // turn a working connection into "Request timed out". The proof raises the host
 // budget in the throwaway project config; it does not change the installer, the
-// plugin, or the MCP server.
-export const HOST_MCP_STARTUP_TIMEOUT_MS = 180_000;
+// plugin, or the MCP server. It matches MCP_CONNECT_TIMEOUT_MS for the same
+// reason: the handshake no longer waits for the skill context (#184).
+export const HOST_MCP_STARTUP_TIMEOUT_MS = 60_000;
 
 const defaultRoot = resolve(import.meta.dirname, "..", "..");
 

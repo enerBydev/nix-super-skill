@@ -101,3 +101,45 @@ describe("AgentProtocol argument validation", () => {
     await expect(protocol.getPrompt("debug", {})).rejects.toThrow("Missing prompt argument");
   });
 });
+
+describe("AgentProtocol lazy tools", () => {
+  const tool: Tool = {
+    name: "test.lazy",
+    description: "Lazily provided tool",
+    parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
+    execute: async () => successResult("lazy"),
+  };
+
+  it("registers loadTools exactly once on first ensureTools", async () => {
+    const loadTools = vi.fn(async () => [tool]);
+    const protocol = new AgentProtocol([], { loadTools });
+    expect(protocol.listTools()).toEqual([]);
+
+    await protocol.ensureTools();
+    await protocol.ensureTools();
+
+    expect(loadTools).toHaveBeenCalledTimes(1);
+    expect(protocol.listTools().map((entry) => entry.name)).toEqual(["test.lazy"]);
+    await expect(protocol.callTool("test.lazy", {})).resolves.toMatchObject({ success: true });
+  });
+
+  it("retries after a failed load instead of caching the failure", async () => {
+    const loadTools = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("store is locked"))
+      .mockResolvedValueOnce([tool]);
+    const protocol = new AgentProtocol([], { loadTools });
+
+    await expect(protocol.ensureTools()).rejects.toThrow("store is locked");
+    await protocol.ensureTools();
+
+    expect(loadTools).toHaveBeenCalledTimes(2);
+    expect(protocol.listTools().map((entry) => entry.name)).toEqual(["test.lazy"]);
+  });
+
+  it("is a no-op without a lazy source", async () => {
+    const protocol = new AgentProtocol([tool]);
+    await protocol.ensureTools();
+    expect(protocol.listTools().map((entry) => entry.name)).toEqual(["test.lazy"]);
+  });
+});

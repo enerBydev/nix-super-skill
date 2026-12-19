@@ -29,6 +29,8 @@ Hosts rename the same tool - the suffix identifies it:
 
 Read USAGE.md before mutating tools or running pipelines.
 
+If the MCP tools are unavailable, read "MCP startup, timeouts and fallback" in USAGE.md - do not guess Nix results.
+
 ## direnv
 
 `.envrc` loads a per-directory environment: `use flake` for a flake devShell, `use devenv` for devenv. `direnv allow` trusts that file to run shell code - it is a user trust decision, so ask instead of running it yourself.
