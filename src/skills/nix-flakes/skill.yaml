@@ -6,7 +6,6 @@ tools:
   - "nix.flake.show"
   - "nix.flake.check"
   - "nix.flake.update"
-  - "nix.flake.lock"
   - "nix.flake.template"
 knowledge:
   - "flake-schema.md"
