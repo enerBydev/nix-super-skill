@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { once } from "node:events";
 import { PassThrough } from "node:stream";
 import { ResilientStdioServerTransport } from "../../src/integrations/stdio-transport.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
@@ -45,8 +46,18 @@ function repliesPush(harness: Harness, line: string): void {
   harness.replies.push(JSON.parse(line) as Record<string, unknown>);
 }
 
-async function settle(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 20));
+const WAIT_TIMEOUT_MS = 10_000;
+
+// Bounded predicate+deadline poll: waits for the observable effect of the
+// transport instead of betting that 20 ms is enough on every machine.
+async function waitFor(predicate: () => boolean, description: string): Promise<void> {
+  const deadline = Date.now() + WAIT_TIMEOUT_MS;
+  while (!predicate()) {
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out after ${WAIT_TIMEOUT_MS} ms waiting for ${description}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
 }
 
 const initialize =
@@ -56,7 +67,7 @@ describe("ResilientStdioServerTransport", () => {
   it("delivers well-formed messages and ignores blank lines", async () => {
     const harness = await createHarness();
     harness.input.write(`${initialize}\n\n{"jsonrpc":"2.0","method":"notifications/initialized"}\n`);
-    await settle();
+    await waitFor(() => harness.received.length === 2, "both messages to be delivered");
     expect(harness.received.map((message) => message["method"])).toEqual(["initialize", "notifications/initialized"]);
     expect(harness.replies).toEqual([]);
   });
@@ -65,7 +76,10 @@ describe("ResilientStdioServerTransport", () => {
     const harness = await createHarness();
     harness.input.write("this is not json\n");
     harness.input.write(`${initialize}\n`);
-    await settle();
+    await waitFor(
+      () => harness.replies.length === 1 && harness.received.length === 1,
+      "the parse error reply and the initialize delivery"
+    );
     expect(harness.replies[0]).toMatchObject({ jsonrpc: "2.0", id: null, error: { code: -32700 } });
     expect(harness.received).toHaveLength(1);
     expect(harness.closed).toBe(false);
@@ -74,7 +88,7 @@ describe("ResilientStdioServerTransport", () => {
   it("answers a structurally invalid request with invalid request, echoing its id", async () => {
     const harness = await createHarness();
     harness.input.write('{"jsonrpc":"2.0","id":9,"method":42}\n');
-    await settle();
+    await waitFor(() => harness.replies.length === 1, "the invalid request reply");
     expect(harness.replies[0]).toMatchObject({ jsonrpc: "2.0", id: 9, error: { code: -32600 } });
     expect(harness.received).toEqual([]);
   });
@@ -89,7 +103,10 @@ describe("ResilientStdioServerTransport", () => {
     });
     harness.input.write(`${oversized}\n`);
     harness.input.write(`${initialize}\n`);
-    await settle();
+    await waitFor(
+      () => harness.replies.length === 1 && harness.received.length === 1,
+      "the oversized error and the initialize delivery"
+    );
     expect(harness.replies[0]).toMatchObject({ jsonrpc: "2.0", id: 7, error: { code: -32600 } });
     expect(String((harness.replies[0] as { error: { message: string } }).error.message)).toContain("exceeds maximum size");
     expect(harness.received.map((message) => message["method"])).toEqual(["initialize"]);
@@ -100,21 +117,26 @@ describe("ResilientStdioServerTransport", () => {
     const harness = await createHarness(512);
     const head = '{"jsonrpc":"2.0","id":"big","method":"tools/call","params":{"name":"nix.eval","arguments":{"expression":"';
     const oversized = `${head}${"q".repeat(2048)}"}}}`;
+    // Stream writes are ordered, so both chunks are processed in order without a wait.
     harness.input.write(oversized.slice(0, 600));
-    await settle();
     harness.input.write(oversized.slice(600));
     harness.input.write("\n");
     harness.input.write(`${initialize}\n`);
-    await settle();
+    await waitFor(
+      () => harness.replies.length === 1 && harness.received.length === 1,
+      "the oversized error and the initialize delivery"
+    );
     expect(harness.replies[0]).toMatchObject({ id: "big", error: { code: -32600 } });
     expect(harness.received.map((message) => message["method"])).toEqual(["initialize"]);
   });
 
   it("keeps serving messages after the input ends so in-flight calls can respond", async () => {
     const harness = await createHarness();
+    const ended = once(harness.input, "end");
     harness.input.write(`${initialize}\n`);
     harness.input.end();
-    await settle();
+    await ended;
+    await waitFor(() => harness.received.length === 1, "the initialize delivery");
     // Ending stdin does not close the transport: a pending handler may still
     // need to write its response.
     expect(harness.received).toHaveLength(1);
@@ -126,7 +148,7 @@ describe("ResilientStdioServerTransport", () => {
     const harness = await createHarness();
     harness.output.destroy();
     harness.input.write(`${initialize}\n`);
-    await settle();
+    await waitFor(() => harness.received.length === 1, "the initialize delivery");
     // The message is still processed; the dead pipe is swallowed silently.
     expect(harness.received).toHaveLength(1);
 
@@ -135,7 +157,7 @@ describe("ResilientStdioServerTransport", () => {
     expect(() => {
       harness.output.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
     }).not.toThrow();
-    await settle();
+    await waitFor(() => harness.closed, "the transport to close after the output error");
     expect(harness.closed).toBe(true);
   });
 
@@ -143,7 +165,7 @@ describe("ResilientStdioServerTransport", () => {
     const harness = await createHarness();
     const failure = Object.assign(new Error("read failed"), { code: "EIO" });
     harness.input.destroy(failure);
-    await settle();
+    await waitFor(() => harness.closed, "the transport to close after the input error");
     expect(harness.closed).toBe(true);
     expect(harness.errors).toHaveLength(1);
   });
@@ -152,7 +174,6 @@ describe("ResilientStdioServerTransport", () => {
     const harness = await createHarness();
     await harness.transport.close();
     await harness.transport.send({ jsonrpc: "2.0", id: 1, result: {} });
-    await settle();
     expect(harness.replies).toEqual([]);
   });
 });

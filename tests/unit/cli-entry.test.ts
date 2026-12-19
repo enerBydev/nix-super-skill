@@ -105,8 +105,11 @@ updater:
 
     try {
       const running = main(["update"]);
-      // Give the scheduler time to start before signaling shutdown.
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      // Wait for the shutdown handler itself instead of betting on a fixed sleep.
+      await vi.waitFor(
+        () => expect(process.listeners("SIGINT").length).toBeGreaterThan(0),
+        { timeout: 30_000, interval: 10 }
+      );
       process.emit("SIGINT");
       await expect(running).resolves.toBeUndefined();
     } finally {
