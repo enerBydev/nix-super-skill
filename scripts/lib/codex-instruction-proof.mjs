@@ -35,8 +35,8 @@ export const PROMPT_INPUT_TIMEOUT_MS = 60_000;
 
 const defaultRoot = resolve(import.meta.dirname, "..", "..");
 
-export function commandExists(command) {
-  const result = spawnSync(command, ["--version"], { stdio: "ignore", timeout: 10_000 });
+export function commandExists(command, env = process.env) {
+  const result = spawnSync(command, ["--version"], { stdio: "ignore", timeout: 10_000, env });
   return !(result.error?.code === "ENOENT");
 }
 
@@ -165,15 +165,6 @@ export async function runCodexInstructionProof(options = {}) {
     return { status, passes, failures, skips, checks, evidence };
   };
 
-  if (!commandExists(codex)) {
-    record("instructions", strict ? "FAIL" : "SKIP", codex + " CLI not installed; install Codex to run this proof");
-    return finish(undefined);
-  }
-  if (!existsSync(cli)) {
-    record("instructions", strict ? "FAIL" : "SKIP", "missing " + cli + "; run npm run build first");
-    return finish(undefined);
-  }
-
   const base = await mkdtemp(join(tmpdir(), "nix-super-skill-codex-"));
   const home = join(base, "home");
   const codexHome = join(home, ".codex");
@@ -182,6 +173,18 @@ export async function runCodexInstructionProof(options = {}) {
   try {
     await mkdir(home, { recursive: true });
     await mkdir(project, { recursive: true });
+
+    // The version probe runs in the isolated environment too. Codex churns an
+    // ephemeral helper lock under $CODEX_HOME/tmp on every invocation, and the
+    // real ~/.codex must stay untouched even for that probe.
+    if (!commandExists(codex, env)) {
+      record("instructions", strict ? "FAIL" : "SKIP", codex + " CLI not installed; install Codex to run this proof");
+      return finish(undefined);
+    }
+    if (!existsSync(cli)) {
+      record("instructions", strict ? "FAIL" : "SKIP", "missing " + cli + "; run npm run build first");
+      return finish(undefined);
+    }
 
     const install = spawnSync(process.execPath, [cli, "install", "--host", "codex"], {
       cwd: project,
