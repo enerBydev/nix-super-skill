@@ -27,6 +27,7 @@ describe("nix-core tools", () => {
     expect(tool.parameters.required).toEqual([]);
     expect(tool.parameters.properties).toHaveProperty("expression");
     expect(tool.parameters.properties).toHaveProperty("file");
+    expect(tool.parameters.properties).toHaveProperty("timeoutMs");
   });
 
   it("should create nix.build tool", () => {

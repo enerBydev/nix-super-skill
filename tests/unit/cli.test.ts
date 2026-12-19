@@ -1,8 +1,8 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { main } from "../../src/cli.js";
+import { describeMcpStartupFailure, mcpLaunchHint, main, shutdownSkill } from "../../src/cli.js";
 import { scheduler } from "../../src/updaters/scheduler.js";
 
 let tempDir: string;
@@ -69,5 +69,83 @@ updater:
     });
     await main(["help"]);
     expect(output.join("\n")).toContain("update [--list] [--job N]");
+  });
+});
+
+describe("MCP launcher diagnostics", () => {
+  it("warns when the MCP server runs from an npx cache", () => {
+    const hint = mcpLaunchHint("/home/user/.npm/_npx/abc/node_modules/nix-super-skill/dist/cli.js");
+    expect(hint).toContain("npx cache");
+    expect(hint).toContain("60 s");
+    expect(hint).toContain("npm install -g nix-super-skill");
+  });
+
+  it("stays quiet for a stable install path", () => {
+    expect(mcpLaunchHint("/usr/local/lib/node_modules/nix-super-skill/dist/cli.js")).toBeUndefined();
+  });
+
+  it("explains a permission failure with the resolved path, mode and remedy", async () => {
+    const cliPath = join(tempDir, "cli.js");
+    await writeFile(cliPath, "#!/usr/bin/env node\n");
+    await chmod(cliPath, 0o644);
+    const error = Object.assign(new Error("spawn EACCES"), { code: "EACCES" });
+    const message = describeMcpStartupFailure(error, cliPath);
+    expect(message).toContain(cliPath);
+    expect(message).toContain("(mode 644)");
+    expect(message).toContain("permission denied");
+    expect(message).toContain("configuration and data directory");
+    expect(message).toContain("chmod +x");
+    expect(message).toContain("npm install -g nix-super-skill");
+  });
+
+  it("explains a missing file or binary", () => {
+    const withCode = Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" });
+    expect(describeMcpStartupFailure(withCode, "/tmp/gone/cli.js")).toContain(
+      "required file or binary is missing"
+    );
+
+    const wrapped = new Error("Unable to read configuration file x: ENOENT: no such file or directory, open 'x'");
+    expect(describeMcpStartupFailure(wrapped, "/tmp/gone/cli.js")).toContain(
+      "required file or binary is missing"
+    );
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "classifies a real in-process permission failure (unreadable config)",
+    async () => {
+      const unreadable = join(tempDir, "unreadable.yaml");
+      await writeFile(unreadable, "nix: {}\n");
+      await chmod(unreadable, 0o000);
+      vi.stubEnv("NIX_SUPER_SKILL_CONFIG", unreadable);
+
+      const error = await main(["mcp"]).then(
+        () => undefined,
+        (failure: unknown) => failure
+      );
+      expect(error).toBeInstanceOf(Error);
+      const message = describeMcpStartupFailure(error, join(tempDir, "cli.js"));
+      expect(message).toContain("permission denied");
+      expect(message).toContain("configuration and data directory");
+    }
+  );
+});
+
+describe("shutdown handling", () => {
+  it("returns 0 after a successful shutdown", async () => {
+    const skill = { shutdown: vi.fn().mockResolvedValue(undefined) };
+    expect(await shutdownSkill(skill)).toBe(0);
+    expect(skill.shutdown).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a failed shutdown and returns a non-zero exit code", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const code = await shutdownSkill({
+      shutdown: async () => {
+        throw new Error("database is locked");
+      },
+    });
+    expect(code).toBe(1);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("database is locked"));
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("data directory"));
   });
 });

@@ -49,6 +49,12 @@ A **dry run** is a plan, not an execution: the top-level result and every step c
 
 Parameter validation reports **all** errors in one response, for example `Missing required parameter: projectName; Unknown parameters: project, unknown; Parameter language must be one of: rust, python, nodejs, go, haskell`. Correct every reported value and retry.
 
+## MCP startup, timeouts and fallback
+
+- `nix.eval` accepts `timeoutMs` (integer, 1000-3600000; default `nix.maxBuildTime`, 300000 ms). Raise it for long NixOS evaluations and raise the MCP client request timeout to at least the same value; the expiry error names the parameter.
+- Cold `npx` resolution can exceed a 60 s client timeout. Prefer `npm install -g nix-super-skill && nix-super-skill install`, a pinned `npx -y nix-super-skill@<version> mcp`, or `node <cli.js> mcp`. Stale entries live in `~/.npm/_npx` and can be removed.
+- When the MCP tools are unavailable, do not guess Nix results: read the packaged knowledge documents, use the `nix` CLI only for the operation at hand (and say why), and report the MCP failure (path, mode, error) instead of silently degrading.
+
 ## Errors and recovery
 
 - A parameter error means nothing executed; correct every reported value and retry. More than one validation round may be needed.
@@ -64,7 +70,7 @@ Parameter validation reports **all** errors in one response, for example `Missin
 - OpenCode MCP tools have been executed by a real agent. `opencode debug config` resolves a project server; `opencode mcp list` is not authoritative (it has shown `connected`, `pending`, `failed`, and `No MCP servers configured` for the same project configuration depending on run and mode).
 - Codex is validated for discovery, MCP, and tools: `codex mcp list` discovers the stdio server, and the deterministic check drives `codex app-server` JSON-RPC to connect and call tools (`nix.pipeline.list`, and `nix.eval` when Nix is available). Codex instruction loading is not tested (no `AGENTS.md` is shipped).
 - Claude Code project registration is validated, but an untrusted directory leaves the server at `Pending approval`, so MCP health and tool execution remain unverified.
-- Gemini install configuration is generated (skill files, `mcpServers` in `settings.json`, a `GEMINI.md` block) but untested: the CLI was not installed. Gemini activates skills by model decision (`activate_skill` plus user confirmation), not a plugin hook, and host-specific hooks/slash commands are not verified. Do not claim universal native support.
+- Gemini: `agy` (the current Gemini agent CLI) reads MCP servers from `~/.gemini/config/mcp_config.json`; `agy mcp list` (no OAuth needed) listed the installed `nix-super-skill` registration, and the legacy `@google/gemini-cli` reads `settings.json`, so both files are written. MCP connection, tools, skill discovery and `GEMINI.md` loading remain unverified without an authenticated session. Gemini activates skills by model decision (`activate_skill` plus user confirmation), not a plugin hook, and host-specific hooks/slash commands are not verified. Do not claim universal native support.
 - In a repository checkout (not an installed package), run `npm run check:hosts` for the deterministic checks (no LLM calls); see the host support and execution matrix in the repository documentation for per-layer status.
 
 ## Knowledge updating and mining
