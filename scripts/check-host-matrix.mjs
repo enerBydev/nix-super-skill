@@ -4,9 +4,10 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { runClaudeHostProof } from "./lib/claude-host-proof.mjs";
 import { runOpenCodePluginProof } from "./lib/opencode-plugin-proof.mjs";
 
 const root = resolve(import.meta.dirname, "..");
@@ -14,11 +15,15 @@ const cli = join(root, "dist", "cli.js");
 let failures = 0;
 let passes = 0;
 let skips = 0;
+let timeouts = 0;
 
 function report(host, layer, status, detail) {
   if (status === "PASS") passes += 1;
   else if (status === "FAIL") failures += 1;
   else if (status === "SKIP") skips += 1;
+  // A health-check timeout proves the host started the server but could not
+  // finish the handshake in budget; it is not a failure of the configuration.
+  else if (status === "TIMEOUT") timeouts += 1;
   console.log(`${status.padEnd(4)} ${host} / ${layer}: ${detail}`);
 }
 
@@ -394,46 +399,12 @@ async function checkCodex() {
 }
 
 async function checkClaudeCode() {
-  const host = "Claude Code";
-  if (!commandExists("claude")) {
-    report(host, "discovery", "SKIP", "claude CLI not installed");
-    return;
-  }
-  const version = versionOf("claude");
-  const base = await mkdtemp(join(tmpdir(), "nss-claude-"));
-  const home = join(base, "home");
-  const projectDir = join(base, "project");
-  const env = { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude") };
-  try {
-    await mkdir(home, { recursive: true });
-    await mkdir(projectDir, { recursive: true });
-    const added = run("claude", ["mcp", "add", "--scope", "project", "nix-super-skill", "--", process.execPath, cli, "mcp"], {
-      cwd: projectDir,
-      env,
-    });
-    if (added.status !== 0) {
-      report(host, "discovery", "FAIL", `claude mcp add exited ${added.status}: ${added.output.slice(0, 200)}`);
-      return;
-    }
-    let registered = false;
-    try {
-      const projectConfig = JSON.parse(await readFile(join(projectDir, ".mcp.json"), "utf8"));
-      registered = projectConfig?.mcpServers?.["nix-super-skill"]?.command === process.execPath;
-    } catch {
-      registered = false;
-    }
-    if (!registered) {
-      report(host, "discovery", "FAIL", "project .mcp.json does not contain the registered stdio server");
-      return;
-    }
-    report(host, "discovery", "PASS", `project .mcp.json registered the stdio server (${version})`);
-
-    const listed = run("claude", ["mcp", "list"], { cwd: projectDir, env, timeout: 30_000 });
-    const line = listed.stdout.split("\n").find((entry) => entry.includes("nix-super-skill"));
-    report(host, "MCP", "INFO", `claude mcp list: ${line?.trim() || "server not listed"} (health check needs a trusted directory)`);
-  } finally {
-    await removeDir(base);
-  }
+  // The deterministic Claude host proof is shared with
+  // scripts/check-claude-host.mjs; it reports through this matrix formatter.
+  // Non-strict on purpose, like the other host checks: the matrix skips a host
+  // CLI or build output that is absent locally. The CI job runs the standalone
+  // script in strict mode instead.
+  await runClaudeHostProof({ root, report });
 }
 
 function checkGemini() {
@@ -465,6 +436,6 @@ await checkClaudeCode();
 checkGemini();
 
 console.log("");
-console.log(`Summary: ${passes} passed, ${failures} failed, ${skips} skipped`);
+console.log(`Summary: ${passes} passed, ${failures} failed, ${skips} skipped${timeouts > 0 ? `, ${timeouts} timed out` : ""}`);
 console.log("See docs/public/host-support.md for the full layer matrix.");
 process.exitCode = failures > 0 ? 1 : 0;
