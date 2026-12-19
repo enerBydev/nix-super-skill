@@ -5,6 +5,44 @@ All notable changes to the Nix Super Skill will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.1](https://github.com/enerBydev/nix-super-skill/compare/v0.8.0...v0.8.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **gemini:** register MCP servers where agy reads them ([#201](https://github.com/enerBydev/nix-super-skill/issues/201)) ([8c00628](https://github.com/enerBydev/nix-super-skill/commit/8c00628c262dd0917494d33a3f53574f2d236c4b))
+* **mcp:** executable bin, eval timeout and actionable startup errors ([#202](https://github.com/enerBydev/nix-super-skill/issues/202)) ([0d7004f](https://github.com/enerBydev/nix-super-skill/commit/0d7004f463d480ae6cae78a9b842353e9407b4b0)), refs [#187](https://github.com/enerBydev/nix-super-skill/issues/187) [#189](https://github.com/enerBydev/nix-super-skill/issues/189)
+
+
+### Performance
+
+* **mcp:** answer initialize before building the skill context ([#206](https://github.com/enerBydev/nix-super-skill/issues/206)) ([fdc3876](https://github.com/enerBydev/nix-super-skill/commit/fdc3876bf403dcb54de3b4e817ec71c1d3313f02))
+
+
+### Documentation
+
+* **release:** refresh the checklist for 0.8.1 ([748bd2f](https://github.com/enerBydev/nix-super-skill/commit/748bd2ffcf310cf72c35aa0f5bdeb0555b7e4862))
+
+
+### Tests
+
+* **host:** add a repeatable Claude Code host check ([#185](https://github.com/enerBydev/nix-super-skill/issues/185)) ([#197](https://github.com/enerBydev/nix-super-skill/issues/197)) ([de909d6](https://github.com/enerBydev/nix-super-skill/commit/de909d68fe1f5e6734ef378a50d8026b4ab8b40b))
+* **host:** prove that Codex loads the managed AGENTS.md block ([#204](https://github.com/enerBydev/nix-super-skill/issues/204)) ([39c947a](https://github.com/enerBydev/nix-super-skill/commit/39c947a0496e891e78e569085e10f234fa1f0a63))
+* replace fixed synchronization sleeps with deterministic waits ([#190](https://github.com/enerBydev/nix-super-skill/issues/190)) ([#205](https://github.com/enerBydev/nix-super-skill/issues/205)) ([ef2bc1b](https://github.com/enerBydev/nix-super-skill/commit/ef2bc1bdf00bb688c03a551f72fb5b9f268eb9ae))
+
+
+### Continuous Integration
+
+* **deps:** bump googleapis/release-please-action ([#177](https://github.com/enerBydev/nix-super-skill/issues/177)) ([23cb656](https://github.com/enerBydev/nix-super-skill/commit/23cb656b5a55ee2ccd2998c7f97217f74592d8e8))
+
+
+### Maintenance
+
+* **deps-dev:** bump @types/node-cron from 3.0.11 to 4.6.0 ([#176](https://github.com/enerBydev/nix-super-skill/issues/176)) ([2891f15](https://github.com/enerBydev/nix-super-skill/commit/2891f15c863d9e6e365f39c75a11461ac785e20d))
+* merge main into develop after v0.8.0 ([b6b5840](https://github.com/enerBydev/nix-super-skill/commit/b6b5840b406b17d77ec8182018ed667eb5e608ab))
+* **release:** promote 0.8.1 to main ([74705bb](https://github.com/enerBydev/nix-super-skill/commit/74705bb2f3d2ff9926b0547efc0b2d0c8f231798))
+* sync main into develop after v0.8.0 ([0fccc94](https://github.com/enerBydev/nix-super-skill/commit/0fccc94c2d7dfb8dd9268a182ed0a15d811373fb))
+
 ## [0.8.0](https://github.com/enerBydev/nix-super-skill/compare/v0.7.0...v0.8.0) (2026-12-19)
 
 
