@@ -31,3 +31,4 @@ artifacts/
 # Nix
 result/
 result-*
+nixos-config
