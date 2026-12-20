@@ -5,6 +5,14 @@ All notable changes to the Nix Super Skill will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.2](https://github.com/enerBydev/nix-super-skill/compare/v0.8.1...v0.8.2) (2026-12-20)
+
+
+### Maintenance
+
+* ignore the nixos-config path ([071dd7a](https://github.com/enerBydev/nix-super-skill/commit/071dd7a5cedac2860b78eb5fedfb163b9b9274ce))
+* ignore the nixos-config path ([99c0b25](https://github.com/enerBydev/nix-super-skill/commit/99c0b2539273d68b143b011064f15197015c4f8f))
+
 ## [0.8.1](https://github.com/enerBydev/nix-super-skill/compare/v0.8.0...v0.8.1) (2026-12-19)
 
 
